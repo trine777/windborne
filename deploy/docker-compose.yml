@@ -47,7 +47,11 @@ services:
     image: windborne/web:${IMAGE_TAG:-dev}
     restart: unless-stopped
     logging: *default-logging
-    networks: [edge]
+    # edge serves browsers; internal is only for Next rewrites to admin
+    # (/ops page -> /admin/* proxy). admin itself still has no public route.
+    networks: [edge, internal]
+    environment:
+      ADMIN_API_BASE: ${ADMIN_API_BASE:-http://admin:8087}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/"]
       interval: 15s

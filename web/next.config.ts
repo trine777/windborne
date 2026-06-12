@@ -16,7 +16,9 @@ const acceptJson = [
 const nextConfig: NextConfig = {
   output: "standalone",
   async rewrites() {
-    if (!apiBase) return [];
+    if (!apiBase) {
+      return [];
+    }
     return {
       beforeFiles: [
         { source: "/v1/:path*", destination: `${apiBase}/v1/:path*` },
