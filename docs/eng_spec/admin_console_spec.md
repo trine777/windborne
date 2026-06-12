@@ -35,7 +35,7 @@
 | A2 | `GET /admin/feedback?status=&cursor=&limit=` | ADMIN_TOKEN | status ∈ {new,triaged,resolved}（可选）；O3 游标分页（默认 20/上限 100） | `{items:[Feedback], cursor?}` 按 (created_at,id) 降序 | 400 ValidationError |
 | A3 | `GET /admin/feedback/{id}` | ADMIN_TOKEN | — | Feedback 全量 | 404 ErrNotFound |
 | A4 | `POST /admin/feedback/{id}/status` | ADMIN_TOKEN | `{status, note?}` | 200 Feedback | 404 / 409 IdentityConflict（非法流转）/ 400 |
-| A5 | `GET /admin/llm/keys` | ADMIN_TOKEN | — | `{base_url, model, max_inflight_per_key, keys:[{idx, hash, tail4, inflight?, requests_1h?:{code:n}, last_error_code?}], prometheus_ok}` | — |
+| A5 | `GET /admin/llm/keys` | ADMIN_TOKEN | — | `{base_url, model, max_inflight_per_key, keys:[{idx, hash, tail4, inflight?, requests_1h?:{code:n}, last_error_code?}], prometheus_ok}`；Prometheus 指标按 `idx+hash` 双键匹配，避免 key 顺序变化后错配；`last_error_code` 为近 1h 非 ok/200 响应的最高处置优先级信号（401/402 > 429 > 5xx/network > 其他 4xx） | — |
 | A6 | `GET /admin/overview` | ADMIN_TOKEN | — | 指标分组快照（§5），逐项 `{name, value?|error?}` + `prometheus_ok` | — |
 | A7 | `GET /healthz` / `GET /metrics` | —（不出内网） | 标准 | 标准 | — |
 | A8 | `GET /admin/material-requests?status=&limit=` | ADMIN_TOKEN | status ∈ {open,fulfilled,dismissed}（可选，缺省 open）；limit 默认 50/上限 200 | 透传 nailforge `GET /internal/ops/material-requests` 的 `{items:[{id, domain, gap_key, gap_label, detail, status, seen_count, last_forge_id, fulfilled_by, created_at, updated_at}]}`，按 seen_count 降序（运营观测面：哪些领域缺矿最严重） | 502 下游不可达 |
@@ -86,7 +86,7 @@ PII 注意：`content/contact` 是用户自由文本，**不入日志**（observ
 | forge | 成本 24h (USD) | `sum(increase(forge_deepseek_cost_usd_total[24h]))` |
 | events | outbox 积压 / 死信 | `sum by (service)(outbox_unsent_rows)` / `sum by (service)(dead_events_total)` |
 | llm_relay | 每 key 回应码 1h | `sum by (key_idx,key_hash,code)(increase(relay_requests_total[1h]))` |
-| llm_relay | 在飞 / 换 key 1h | `relay_inflight` / `increase(relay_key_switch_total[1h])` |
+| llm_relay | 在飞 / 换 key 1h | `sum by (key_idx,key_hash)(relay_inflight)` / `increase(relay_key_switch_total[1h])` |
 
 ### Grafana
 

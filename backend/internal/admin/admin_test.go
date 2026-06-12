@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -173,6 +175,11 @@ func do(t *testing.T, handler http.Handler, method, path, body string, headers m
 
 func adminHeaders() map[string]string {
 	return map[string]string{"X-Admin-Token": testAdminToken}
+}
+
+func testKeyHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:4])
 }
 
 func submitFeedback(t *testing.T, handler http.Handler, content string) string {
@@ -362,13 +369,20 @@ func TestListFeedbackPaginationAndFilter(t *testing.T) {
 // --- llm keys ---
 
 func TestLLMKeysNeverLeakKeyMaterial(t *testing.T) {
+	hash0 := testKeyHash("sk-test-aaaaaaaa1111")
+	hash1 := testKeyHash("sk-test-bbbbbbbb2222")
 	prom := &fakeProm{samples: map[string][]PromSample{
-		`sum by (key_idx) (relay_inflight)`: {
-			{Labels: map[string]string{"key_idx": "0"}, Value: 2},
+		`sum by (key_idx, key_hash) (relay_inflight)`: {
+			{Labels: map[string]string{"key_idx": "0", "key_hash": hash0}, Value: 2},
+			// Stale series for a previous key at idx=1 must not attach to
+			// the current key when the hash differs.
+			{Labels: map[string]string{"key_idx": "1", "key_hash": "deadbeef"}, Value: 99},
 		},
-		`sum by (key_idx, code) (increase(relay_requests_total[1h]))`: {
-			{Labels: map[string]string{"key_idx": "0", "code": "200"}, Value: 41},
-			{Labels: map[string]string{"key_idx": "1", "code": "429"}, Value: 3},
+		`sum by (key_idx, key_hash, code) (increase(relay_requests_total[1h]))`: {
+			{Labels: map[string]string{"key_idx": "0", "key_hash": hash0, "code": "ok"}, Value: 41},
+			{Labels: map[string]string{"key_idx": "1", "key_hash": hash1, "code": "429"}, Value: 3},
+			{Labels: map[string]string{"key_idx": "1", "key_hash": hash1, "code": "401"}, Value: 1},
+			{Labels: map[string]string{"key_idx": "1", "key_hash": "deadbeef", "code": "402"}, Value: 7},
 		},
 	}}
 	_, _, handler := newTestHandler(t, prom)
@@ -398,8 +412,17 @@ func TestLLMKeysNeverLeakKeyMaterial(t *testing.T) {
 	if resp.Keys[0].Inflight == nil || *resp.Keys[0].Inflight != 2 {
 		t.Fatalf("inflight enrichment missing: %+v", resp.Keys[0])
 	}
+	if resp.Keys[1].Inflight != nil {
+		t.Fatalf("stale hash-mismatched inflight sample attached to key 1: %+v", resp.Keys[1])
+	}
 	if resp.Keys[1].Requests1h["429"] != 3 {
 		t.Fatalf("requests enrichment missing: %+v", resp.Keys[1])
+	}
+	if resp.Keys[1].Requests1h["402"] != 0 {
+		t.Fatalf("hash-mismatched request sample attached to key 1: %+v", resp.Keys[1].Requests1h)
+	}
+	if resp.Keys[1].LastErrorCode != "401" {
+		t.Fatalf("last_error_code = %q, want highest-severity recent code 401", resp.Keys[1].LastErrorCode)
 	}
 	if !resp.PrometheusOK {
 		t.Fatal("prometheus_ok should be true")
