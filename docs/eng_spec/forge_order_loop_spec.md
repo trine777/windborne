@@ -1,4 +1,4 @@
-# 锻造订单闭环 + 原料场 RAG 检索 · 设计小节（v0.2 增量 + v0.3 转换器范式 + v0.4 混合检索 + v0.5 质源供给闭环）
+# 锻造订单闭环 + 原料场 RAG 检索 · 设计小节（v0.2 增量 + v0.3 转换器范式 + v0.4 混合检索 + v0.5 质源供给闭环 + v0.6 nail 包形态）
 
 > 状态: active。站主指令（2026-06-11）:「原料场，是rag检索的，agent执行时，先创建订单，一个agent确认锻造流程，一个agent执行 上报flag完成字段，最后验收确认流程是完整的」。
 > 站主架构裁决（2026-06-12）:「锻造 是引用原料库，然后 转换，重新看逻辑，deepseek只是转换器」+「这里的逻辑 要和操作手册一致，llm可以自动判断执行的路由」→ 本文 §8 转换器范式。
@@ -345,3 +345,82 @@ ALTER TABLE materials
 - 蒸馏质量真验归 TBD-B 总口：mock E2E 只证接线；真 LLM 蒸馏的判则形态/溯源忠实度需站主复核首批矿后回签。
 - gap 上报为旁路（fire-and-forget）：control 面不可达时缺口丢失，不重试——缺口会在后续同域锻造中再现，聚合计数天然补偿。
 - 蒸馏端点无并发防重：同一工单并发蒸馏后写胜（幂等 external_id 兜底）；运营单人操作面，不加锁。
+
+## 11. nail 包形态（v0.6 增量 · 站主 2026-06-12 两道裁决）
+
+> 裁决一原话：「data-pipeline-forge@/Users/trine/agent_course/data-pipeline-forge 最后要生产这种文件夹，agent来运维」——锻造产物从单文件 nail 升级为完整项目包。
+> 裁决二澄清原话：「agent 运维，指的是 hermesagent根据环境上下文，来执行对应操作，不是内嵌」——包不是给人看的 runbook 集合，而是给执行 agent 消费的**环境上下文**：包内给判断规则 + 环境状态读取方式，操作由 agent 临场路由（与本文 §8.1「手册是规则书、LLM 是路由器」同构，降到产物层）。
+
+### 11.1 Hermes agent 调研结论（诚实登记）
+
+- 全量检索（`rg -i hermes`）三处：`/Users/trine/agent_course/` 0 命中；NailForge 与 windborneos 的命中全部位于 SkillsMP 市场矿数据（第三方 GitHub repo 名巧合，非定义）；windborne 仓内唯一第一方出处 = `windborne_nail_forge_deck_plan.json`（产品叙事 deck）：「Nail（技能）是 Hermes Agent 的可复用扩展包，每个 Nail 包含完整的意图声明、执行步骤、输入输出定义和 SKILL.md」「打包交付——输出可以直接导入 Hermes Agent 的完整 skill 包」「零配置」。
+- **结论**：Hermes agent 当前无形式化接口定义，是产品叙事中的通用 agent 执行器（Claude Code / Cursor 同类）。包形态按「通用 agent 执行器 + 环境上下文驱动」设计；入口文件约定对齐 agent 生态既成约定（`SKILL.md` 带 YAML frontmatter `name/description` = agent-skills 约定，`AGENTS.md` = 通用 agent 执行上下文约定）——任一遵循这两个约定的执行器（含未来 Hermes）零配置可读。Hermes 具体加载协议/工具面/沙箱边界**待站主补充**，登记 OPEN_ISSUES。
+
+### 11.2 参照样本契约表（data-pipeline-forge 解剖 · 按「agent 环境上下文」主轴）
+
+| 参照样本文件 | 受众 | 职责（什么使它 agent 可运维） | nail 包对应物 |
+|---|---|---|---|
+| `操作手册.md`（自标「本手册面向 agent」） | **agent** | 总契约（user 给什么→agent 交付什么）+ **路由判据而非死步骤**（数据形态→stream/batch/reuse 自动判定、澄清决策算法、门控条件不过不落地、自检铁律、进化触发器） | `AGENTS.md`（运维上下文核心） |
+| `init/init.sh` + `init/状态.yaml` | **agent** | 环境探测器 + 机读环境状态（机器上限/当前占用/端口/依赖/就绪结论 绿黄红）——agent 每次执行前刷新，按当时状态决定能不能跑、跑多大 | `AGENTS.md` §Context Probe（v0.6 以判据文本形态承载；可执行探测脚本登记演进 TBD） |
+| `NAIL.yaml`（数据源注册表 available/unavailable 闭集）、`指标字典.yaml`（口径唯一定义） | **agent** | 意图约束 + 口径锚——agent 操作字典 | `SKILL.md` IO/Acceptance 段（口径与边界内联） |
+| `clarify_config.yaml`、`模版/SOP` | **agent** | 解译/澄清规则书 | `SKILL.md` Execution Steps + `AGENTS.md` 路由表 |
+| `执行日志.yaml`（agent 写 agent 读） | **agent** | 执行痕迹 + 进化数据 | `AGENTS.md` §State 约定（运行痕迹读写协议，见 11.3） |
+| 可执行工具（gen_dashboard/元数据扫描/聚合模板） | agent 调用 | 确定性工具 + 内建门控（--check/--audit） | v0.6 不强制（执行 agent 自带工具面）；演进 TBD |
+| `README.md`、用户指南 html、分发 docx、课件 | **人** | 三步快速上手 / FAQ / 目录表 | `README.md`（water 产，人类层） |
+| `requirements.txt`、`CHANGELOG.md` | 双 | 依赖清单 / 演进记录 | `manifest.json`（机读包描述）承载依赖声明位 |
+
+提炼：「agent 可运维」= ① 自描述双入口（人/agent 分层）② 环境探测约定 ③ **情形→判据→操作**路由表（操作临场判，不内嵌死序列）④ 验收自检判据 ⑤ 故障分级处置（何时自修/何时升级报告人）⑥ 执行痕迹协议。
+
+### 11.3 包结构契约
+
+```
+skills/<forge_id>/            ← MinIO 前缀（= 解包后的项目文件夹）
+├── SKILL.md        必备·fire 产   入口 + 任务契约本体（六段契约全保留，见 11.6）
+├── AGENTS.md       必备·fire 产   agent 运维上下文（执行 agent 进入文件夹后的规则书）
+├── README.md       可选·water 产  人类层说明（water 失败→包降级 nail_only，缺它仍可验收）
+├── <附加文件>      可选·LLM 产    reference/examples 等（路径安全校验内）
+├── manifest.json   必备·Go 产     机读包清单
+└── nail_pack.zip   必备·Go 产     整包归档（= artifact_ref 指向的交付对象）
+```
+
+**AGENTS.md 内容契约**（prompt 契约层强制，earth 审计维度）——面向"打开此文件夹、无任何其他上下文"的执行 agent：
+
+1. **Context Probe**：动手前必读的环境上下文清单——输入在哪、假设何种依赖/工具面、如何探测当前状态（产物存在性、格式有效性、上次运行痕迹）。
+2. **Situation Routing**：「环境情形 → 探测判据 → 对应操作」路由表，**禁止写死固定步骤序列**——首次运行/重复运行/输入缺失/部分完成/上次失败残留等情形必须各有判据行，具体操作由执行 agent 按当时环境状态临场决定（§8.1 路由器范式在产物层的同构）。
+3. **Acceptance Self-Check**：执行后如何自证成功（SKILL.md Acceptance 段的可操作化）。
+4. **Failure Handling & Escalation**：何种故障按何判据自修、何种情形停下升级给人并带什么报告。
+5. **State 约定**：建议执行 agent 在工作目录维护运行痕迹（何处记、记什么），供下次 Situation Routing 探测。
+
+**manifest.json 形**（Go 生成，LLM 不产）：`{name, version, forge_id, entry:"SKILL.md", agent_context:"AGENTS.md", files:[{path, bytes, sha256}], spec:<wind 产 spec>, generated_at}`。
+
+### 11.4 生产方式（最小改动路径：节点闭集不扩新 LLM 节点）
+
+- **fire 单次 LLM 调用产多文件**：输出按哨兵行分隔——`=== FILE: <path> ===` 起、`=== END FILE ===` 止（选哨兵行而非 fenced block：nail 正文自带 ``` 围栏，嵌套即破）。Go 侧 `parsePackage` 解析；块外散落文本忽略（容 LLM 前后缀闲话）。
+- **包结构确定性 lint**（与 symbollint 同语义层）：必备文件缺失 / 无任何文件块 / 路径不安全（绝对路径、`..`、`\`、保留名 manifest.json/nail_pack.zip）/ 重复路径 / 超限（文件数、单文件字节）→ 驳回该 fire attempt，critique 回炼，trace node=`lint`，不耗 earth tokens——「必备文件缺失→驳回」的落点。
+- **symbol lint 升级为全包扫描**：legend 在 SKILL.md，覆盖判定跑在全包拼接文本上（AGENTS.md 用到的符号同样必须有 legend 条目）。
+- **earth 审包**：输入 = fire 原始输出（带文件结构），审计维度增——AGENTS.md 写死固定步骤序列而非情形路由判据 = fail；缺 Context Probe / Acceptance Self-Check / Escalation = fail。
+- **water 产 README.md**：同哨兵格式（可附加文件，不得覆写 fire 产文件与 Go 保留名）；lenient——无哨兵块时整输出视为 README.md（water 是降级容忍段，不驳回）。失败语义不变：documented 非验收必备，包缺 README 仍 accepted（L3）。
+- **附带修复（诚实登记）**：trace node `lint` 自 symbollint 落地起即在 worker 上报，但 nailforge `validNodes` 与 forge_steps DDL CHECK 闭集均未含它——真实 LLM 触发 lint 驳回时 phase 回调会被 422 拒绝→worker 报错→redelivery 循环（mock 恒过故 E2E 未暴露）。本次 forge-0007 扩 CHECK + validNodes 收口（节点闭集 11→12，受控扩展同 §2 先例）。
+
+### 11.5 存储与交付
+
+- **逐文件落对象** `skills/<id>/<path>`（按扩展名 content-type）+ `manifest.json` + **`nail_pack.zip`**（archive/zip，固定时间戳保证可重放，含 manifest + 全部文件）。
+- **artifact_ref 改指 zip**：`skills/<id>/bundle.json` → `skills/<id>/nail_pack.zip`；bundle.json 退役不再写。entitlement 买家下载与 owner 下载契约**外形不变**（单 URL = 整包 zip，最贴现状）；water 成功后重打 zip（含 README）+ manifest 更新，同 key 覆盖，artifact_ref 不变。
+- 兼容：既有已落 bundle.json 的 skill 行不迁移（artifact_ref 仍指旧对象，Head/签名照常）；新锻一律包形态。单文件↔包兼容策略登记 OPEN_ISSUES 演进 TBD。
+
+### 11.6 既有契约在包内的落点
+
+| 既有契约 | 包内落点 |
+|---|---|
+| 六段契约（Intent/Legend/IO/Steps/Acceptance/Failure）+ Style & Voice + Provenance 溯源表 | `SKILL.md`（一字不丢，自包含契约原样） |
+| 符号 lint | 全包拼接扫描（legend 居 SKILL.md） |
+| 受众分层（Ω9/Ω3） | SKILL.md + AGENTS.md = agent 协议层（可用符号，须有 legend）；README.md = 人类层（零协议词汇——water 契约已含） |
+| 验收 flag 闭集 / 计费不变量 / fire⇄earth 回炼 | 全部不变（包结构 lint 复用 attempt 语义） |
+| Failure Handling 段 | SKILL.md 保留 + AGENTS.md §4 升维成环境驱动处置判据 |
+
+### 11.7 演进 TBD（诚实登记）
+
+- Hermes agent 具体接口（加载协议/工具面/沙箱）待站主补充；现按双约定（SKILL.md frontmatter + AGENTS.md）兜底任意通用执行器。
+- 包内可执行探测脚本（参照样本 init.sh 位）v0.6 不强制——执行 agent 自带工具面，探测以 AGENTS.md 判据文本承载；真实运维回路反馈后再评估脚本化。
+- AGENTS.md 路由判据的真实质量（真 LLM 是否产出可路由判据而非套话步骤）归 TBD-B 总口。
+- 单文件旧产物与包形态长期共存策略（是否补锻迁移）待站主。

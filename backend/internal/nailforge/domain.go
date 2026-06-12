@@ -27,13 +27,16 @@ const (
 )
 
 // Node execution closed set (R1 9 nodes + order-loop extension
-// forge_order_loop_spec.md: materials RAG retrieval + confirm supervisor).
+// forge_order_loop_spec.md: materials RAG retrieval + confirm supervisor;
+// + lint = the worker's deterministic guards between fire and earth --
+// symbol coverage and package structure, forge_order_loop_spec §11.4).
 const (
 	NodeWind        = "wind"
 	NodeMaterials   = "materials"
 	NodeConfirm     = "confirm"
 	NodeReserve     = "reserve"
 	NodeFire        = "fire"
+	NodeLint        = "lint"
 	NodeEarth       = "earth"
 	NodeEngrave     = "engrave"
 	NodeWater       = "water"
@@ -147,7 +150,7 @@ const PaidForgeAmount int64 = 500
 
 var validNodes = map[string]bool{
 	NodeWind: true, NodeMaterials: true, NodeConfirm: true, NodeReserve: true,
-	NodeFire: true, NodeEarth: true, NodeEngrave: true, NodeWater: true,
+	NodeFire: true, NodeLint: true, NodeEarth: true, NodeEngrave: true, NodeWater: true,
 	NodeVoid: true, NodeEscalate: true, NodeFailRelease: true,
 }
 

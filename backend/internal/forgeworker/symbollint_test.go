@@ -131,9 +131,9 @@ func TestPipelineSymbolLintRejectionReforges(t *testing.T) {
 	llm := &scriptedFireLLM{inner: &MockDeepSeek{}, fire: func() string {
 		calls++
 		if calls == 1 {
-			return lintNailMissingSymbols
+			return asPackage(lintNailMissingSymbols)
 		}
-		return lintNailFullCoverage
+		return asPackage(lintNailFullCoverage)
 	}}
 	pipe, _ := newTestPipeline(control, llm)
 	if err := pipe.Run(context.Background(), events.ForgeJobMessage{ForgeID: "f-lint", AccountID: "a1", IntentBrief: "intent"}); err != nil {
@@ -163,6 +163,14 @@ func TestPipelineSymbolLintRejectionReforges(t *testing.T) {
 	if earthCalls != 1 {
 		t.Fatalf("earth should run only for the compliant attempt, got %d ok reports", earthCalls)
 	}
+}
+
+// asPackage wraps a nail body into the §11 multi-file package form (the
+// symbol-lint fixtures predate the package contract; the lint now scans
+// the whole package with the legend living in SKILL.md).
+func asPackage(skill string) string {
+	return "=== FILE: SKILL.md ===\n" + skill + "\n=== END FILE ===\n" +
+		"=== FILE: AGENTS.md ===\n# Agent Operations Context\n\nContext probe, situation routing, self-check, escalation.\n=== END FILE ===\n"
 }
 
 // scriptedFireLLM overrides fire-phase content and delegates the rest.

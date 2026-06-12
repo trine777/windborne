@@ -188,6 +188,7 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	// fire <-> earth reforge loop (R5: "earth 审查不过带 critique 回炼" --
 	// the rejection critique feeds the next fire attempt).
 	var fireOut string
+	var pkg *nailPackage
 	passed := false
 	critique := ""
 	for attempt := 0; attempt <= p.Cfg.MaxReforge; attempt++ {
@@ -195,12 +196,30 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		if err != nil {
 			return p.fail(ctx, r, "fire", "forging", "fire_failed", err, log)
 		}
+		// Deterministic package-structure lint (forge_order_loop_spec
+		// §11.4): the nail is a multi-file package; a missing mandatory
+		// file (SKILL.md / AGENTS.md) or unsafe path is a known-bad
+		// artifact -- reject the attempt without spending earth tokens,
+		// reforge semantics identical to an earth rejection.
+		parsed, parseViolations := parsePackage(fireOut)
+		if violations := validatePackage(parsed, parseViolations); len(violations) > 0 {
+			critique = packageCritique(violations)
+			if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
+				Summary: map[string]any{"passed": false, "package_violations": violations}}); err != nil {
+				return err
+			}
+			p.Metrics.Phase("lint", "fail", 0)
+			log.Info("package-structure lint failed, reforging", slog.Int("attempt", attempt),
+				slog.String("violations", strings.Join(violations, "; ")))
+			continue
+		}
 		// Deterministic symbol-coverage lint before the earth audit: a
 		// legend gap is a known-bad nail (earth's form audit false-negatived
 		// exactly this on the 2026-06-12 v3 real forge), so reject the
-		// attempt without spending earth tokens. Reforge semantics match an
-		// earth rejection: the critique feeds the next fire attempt.
-		if lint := lintSymbolCoverage(fireOut); !lint.Passed() {
+		// attempt without spending earth tokens. The scan covers the WHOLE
+		// package (the SKILL.md legend must cover symbols used anywhere,
+		// AGENTS.md included -- §11.4).
+		if lint := lintSymbolCoverage(parsed.concat()); !lint.Passed() {
 			critique = lint.Critique()
 			summary := map[string]any{"passed": false, "legend_found": lint.LegendFound}
 			if len(lint.Missing) > 0 {
@@ -215,6 +234,7 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 				slog.String("missing", strings.Join(lint.Missing, ",")))
 			continue
 		}
+		pkg = parsed
 		earthOut, earthTok, err := p.llmCall(ctx, r, "earth", "auditing", p.earthPrompt(fireOut, r.intentBrief, materialsCtx))
 		if err != nil {
 			return p.fail(ctx, r, "earth", "auditing", "earth_failed", err, log)
@@ -250,11 +270,12 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		return p.fail(ctx, r, "earth", "auditing", "escalate_abort", errors.New("max reforge exhausted"), log)
 	}
 
-	// engrave: upload bundle, report the skill payload, then billing
-	// commit -- the control plane builds the R8 commit intent from the
-	// latest reported skill_payload, so the report must land first. The
-	// engraved flag rides this report (pre-commit gate counts it).
-	payload, err := p.uploadBundle(ctx, r, windOut, fireOut)
+	// engrave: upload the nail package (per-file objects + manifest +
+	// delivery zip), report the skill payload, then billing commit -- the
+	// control plane builds the R8 commit intent from the latest reported
+	// skill_payload, so the report must land first. The engraved flag
+	// rides this report (pre-commit gate counts it).
+	payload, err := p.uploadPackage(ctx, r, windOut, pkg)
 	if err != nil {
 		return p.fail(ctx, r, "engrave", "forging", "artifact_upload_failed", err, log)
 	}
@@ -267,25 +288,24 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	}
 	p.Metrics.Phase("engrave", "ok", 0)
 
-	// water: documentation; failure here is fail-open (skill already landed,
-	// doc_status stays pending / bundle stays nail_only) -- the final
+	// water: human-layer documentation (README.md joins the package);
+	// failure here is fail-open (skill already landed, doc_status stays
+	// pending / bundle stays nail_only without a README) -- the final
 	// acceptance still runs (documented is not acceptance-mandatory).
-	waterOut, werr := p.llmPhase(ctx, r, "water", "documenting", "", p.waterPrompt(fireOut))
+	waterOut, werr := p.llmPhase(ctx, r, "water", "documenting", "", p.waterPrompt(pkg.concat()))
 	if werr != nil {
 		log.Warn("water phase failed; bundle stays nail_only", slog.String("error", werr.Error()))
 		p.finalAcceptance(ctx, r, log)
 		return errJobConcluded
 	}
-	docPayload := *payload
-	docPayload.DocStatus = "complete"
-	docPayload.BundleState = "full"
-	if err := p.putObject(ctx, r, "doc.md", []byte(waterOut)); err != nil {
+	docPayload, err := p.addWaterDocs(ctx, r, windOut, pkg, waterOut, payload)
+	if err != nil {
 		log.Warn("doc upload failed; bundle stays nail_only", slog.String("error", err.Error()))
 		p.finalAcceptance(ctx, r, log)
 		return errJobConcluded
 	}
 	if err := p.report(ctx, r, PhaseReport{Phase: "documenting", Node: "water", State: "ok",
-		Flag: FlagDocumented, SkillPayload: &docPayload}); err != nil {
+		Flag: FlagDocumented, SkillPayload: docPayload}); err != nil {
 		log.Warn("water report failed", slog.String("error", err.Error()))
 	}
 
@@ -568,36 +588,15 @@ func (p *Pipeline) report(ctx context.Context, r *run, rep PhaseReport) error {
 	return nil
 }
 
-// uploadBundle writes the artifact bundle to the object store under a
-// deterministic key and returns the engrave skill payload.
-func (p *Pipeline) uploadBundle(ctx context.Context, r *run, windOut, fireOut string) (*SkillPayload, error) {
+// uploadPackage lands the nail package (forge_order_loop_spec §11.5):
+// every LLM-produced file as its own object under skills/<id>/, the
+// Go-owned manifest.json, and the single-object delivery zip the
+// artifact_ref points at (owner/buyer download contracts stay one URL).
+func (p *Pipeline) uploadPackage(ctx context.Context, r *run, windOut string, pkg *nailPackage) (*SkillPayload, error) {
 	name := skillName(r.intentBrief)
-	manifest := map[string]any{
-		"name":     name,
-		"version":  "1.0.0",
-		"forge_id": r.forgeID,
-		"entry":    "skill.md",
-		"spec":     windOut,
-	}
-	manifestJSON, err := json.Marshal(manifest)
+	manifest := buildManifest(name, "1.0.0", r.forgeID, windOut, pkg, time.Now())
+	artifactRef, err := p.putPackageObjects(ctx, r, manifest, pkg)
 	if err != nil {
-		return nil, err
-	}
-	if err := p.putObject(ctx, r, "manifest.json", manifestJSON); err != nil {
-		return nil, err
-	}
-	if err := p.putObject(ctx, r, "skill.md", []byte(fireOut)); err != nil {
-		return nil, err
-	}
-	bundle, err := json.Marshal(map[string]any{
-		"manifest": manifest,
-		"files":    map[string]string{"skill.md": fireOut},
-	})
-	if err != nil {
-		return nil, err
-	}
-	artifactRef := p.objectKey(r, "bundle.json")
-	if err := p.putObject(ctx, r, "bundle.json", bundle); err != nil {
 		return nil, err
 	}
 	return &SkillPayload{
@@ -610,6 +609,62 @@ func (p *Pipeline) uploadBundle(ctx context.Context, r *run, windOut, fireOut st
 	}, nil
 }
 
+// addWaterDocs merges the water output (README.md plus optional extras)
+// into the landed package, re-uploads manifest + zip under the same keys
+// (artifact_ref unchanged) and returns the upgraded payload. Lenient
+// parse: output without file blocks is the README body itself; water may
+// never overwrite fire-produced or generator-owned files (§11.4).
+func (p *Pipeline) addWaterDocs(ctx context.Context, r *run, windOut string, pkg *nailPackage, waterOut string, payload *SkillPayload) (*SkillPayload, error) {
+	docs, _ := parsePackage(waterOut)
+	if len(docs.files) == 0 {
+		docs.add("README.md", strings.TrimSpace(waterOut)+"\n")
+	}
+	for _, f := range docs.files {
+		if _, taken := pkg.index[f.Path]; taken {
+			continue // fire-produced files win; water adds, never rewrites
+		}
+		if reason, ok := invalidPackagePath(f.Path); !ok {
+			p.Logger.Warn("water doc path rejected", slog.String("path", f.Path), slog.String("reason", reason))
+			continue
+		}
+		pkg.add(f.Path, f.Content)
+	}
+	manifest := buildManifest(payload.Name, payload.Version, r.forgeID, windOut, pkg, time.Now())
+	if _, err := p.putPackageObjects(ctx, r, manifest, pkg); err != nil {
+		return nil, err
+	}
+	docPayload := *payload
+	docPayload.Manifest = manifest
+	docPayload.DocStatus = "complete"
+	docPayload.BundleState = "full"
+	return &docPayload, nil
+}
+
+// putPackageObjects writes the per-file objects, manifest.json and the
+// delivery zip; returns the zip object key (the artifact_ref).
+func (p *Pipeline) putPackageObjects(ctx context.Context, r *run, manifest map[string]any, pkg *nailPackage) (string, error) {
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return "", err
+	}
+	for _, f := range pkg.files {
+		if err := p.putObject(ctx, r, f.Path, []byte(f.Content)); err != nil {
+			return "", err
+		}
+	}
+	if err := p.putObject(ctx, r, manifestFileName, manifestJSON); err != nil {
+		return "", err
+	}
+	zipBytes, err := buildZip(manifestJSON, pkg)
+	if err != nil {
+		return "", err
+	}
+	if err := p.putObject(ctx, r, zipFileName, zipBytes); err != nil {
+		return "", err
+	}
+	return p.objectKey(r, zipFileName), nil
+}
+
 func (p *Pipeline) objectKey(r *run, file string) string {
 	prefix := p.Cfg.ArtifactBucketPrefix
 	if prefix == "" {
@@ -619,11 +674,7 @@ func (p *Pipeline) objectKey(r *run, file string) string {
 }
 
 func (p *Pipeline) putObject(ctx context.Context, r *run, file string, body []byte) error {
-	contentType := "application/json"
-	if strings.HasSuffix(file, ".md") {
-		contentType = "text/markdown"
-	}
-	return p.Store.Put(ctx, p.objectKey(r, file), body, contentType)
+	return p.Store.Put(ctx, p.objectKey(r, file), body, packageContentType(file))
 }
 
 func costUSD(u Usage) float64 {
@@ -829,6 +880,22 @@ const fireNailContract = " Output contract -- the nail must be agent-consumable 
 	"(3) Audience layering: agent-protocol fields (envelope, confidence, omission declarations, provenance) live in metadata sections of the nail; any deliverable the nail instructs an agent to produce for humans must be free of theory symbols and protocol fields -- when the nail templates a human-facing deliverable, the template carries no protocol vocabulary. " +
 	"(4) Presentation-craft exemption to the zero-invention rule: the no-invention discipline bans unsourced DOMAIN facts and data, never the construction of presentation form. Building charts, diagrams, layouts and visual structures FROM data already present in the materials or the user's brief is craft, not invention -- do it whenever the deliverable's message names a comparison, trend, composition, flow or structure; every number or fact inside the visual still traces to its source. Excluding visualization from scope on provenance grounds is a capability-boundary misdraw and forbidden."
 
+// firePackageContract upgrades the fire output from a single file to the
+// nail PACKAGE (forge_order_loop_spec §11): a project folder a general
+// agent executor opens later and operates from ENVIRONMENT CONTEXT --
+// SKILL.md is the task contract, AGENTS.md the operations routing rules.
+// The operations themselves are decided by the executing agent against
+// the live environment state, never embedded as a fixed script.
+const firePackageContract = " Package output contract -- emit the nail as a MULTI-FILE package; every file in its own block delimited by a line `=== FILE: <relative path> ===` and a line `=== END FILE ===` (text outside blocks is discarded; nothing else may use these marker lines). " +
+	"Mandatory files: (a) SKILL.md -- the complete self-contained nail per the output contract above (all sections live here); " +
+	"(b) AGENTS.md -- the executing agent's operations context, written for an agent that opens this folder later with NO other context. AGENTS.md must contain: " +
+	"1. Context Probe: which environment context to read before acting -- where the inputs live, what dependencies and tools are assumed, and how to detect the current state (existing artifacts, their validity, traces of previous runs); " +
+	"2. Situation Routing: a situation -> detection criteria -> action table. NEVER a fixed step sequence: cover at least first run, re-run over existing outputs, missing or malformed inputs, partially completed prior work, and leftover failure state -- the executing agent decides the concrete operation from the live environment, your job is the judgment rules; " +
+	"3. Acceptance Self-Check: how the executing agent verifies the outcome after acting (operationalise SKILL.md's acceptance criteria into checkable probes); " +
+	"4. Failure Handling & Escalation: which failures the agent self-repairs by which criteria, and which situations require stopping and escalating to the human with what report; " +
+	"5. State convention: where and how the executing agent should record run traces in its working copy so the next run's Situation Routing can detect them. " +
+	"Optional extra files (reference notes, templates, examples) are allowed under relative paths. Never emit manifest.json or nail_pack.zip (generator-owned). Theory symbols used in ANY file must have their legend entry in SKILL.md."
+
 // confirmPrompt is the supervisor (judge-only, manual: 监工LLM) plan
 // confirmation extended with the ore-inspection duty (溯料台 +验令台
 // order-review, forge_order_loop_spec §8.2) and the rerank duty (§9.6):
@@ -865,7 +932,7 @@ func (p *Pipeline) firePrompt(intent, spec, materials string, attempt int, criti
 		{Role: "system", Content: p.systemFor(fmt.Sprintf(
 			"You are the fire domain: forge the skill content following the operation manual SOP above (five-step deduction, CEA/Ω defaults, canonical skeleton). "+
 				"Transformer contract: you convert ore, you do not author it. The retrieved materials plus the user's intent text are the ONLY permitted sources of domain knowledge -- apply the manual's ore-dressing steps to them (sort by content plane, sift out the unusable, crush into sub-chains, smelt into the nail's sections) and cite each material by its id. "+
-				"Your own knowledge may shape structure, organisation and wording only; it must never contribute a domain assertion. A domain claim that appears in neither the materials nor the intent must not appear in the nail.%s phase=fire attempt=%d", fireNailContract, attempt))},
+				"Your own knowledge may shape structure, organisation and wording only; it must never contribute a domain assertion. A domain claim that appears in neither the materials nor the intent must not appear in the nail.%s%s phase=fire attempt=%d", fireNailContract, firePackageContract, attempt))},
 		{Role: "user", Content: user},
 	}
 }
@@ -881,6 +948,7 @@ func (p *Pipeline) earthPrompt(fireOut, intent, materials string) []ChatMessage 
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
 			"You are the earth domain: audit the forged skill strictly against the cognitive atomic theory above as the conformance criteria (atom structure M1/M6, state-chain law A3, content-plane transform law A5, three-layer separation A6, Ω postulates). " +
+				"The artifact is a multi-file nail package (`=== FILE: <path> ===` blocks): SKILL.md is the task contract, AGENTS.md the executing agent's operations context. Package audit: fail when AGENTS.md hard-codes a fixed step sequence instead of situation -> detection-criteria -> action routing rules, or lacks any of context probe, situation routing, acceptance self-check, failure handling & escalation -- the package must let an agent with no other context decide its operations from the live environment state. " +
 				"Additionally fail the audit when the artifact is not self-contained for a downstream agent without the theory preloaded: bare compact symbols, theory notation lacking an inline symbol/term legend, a theory symbol used anywhere in the nail (metadata and envelope lines included) without its own legend entry, a legend that defers to upstream/external contracts instead of explaining inline, or missing any of intent/applicability, execution steps, acceptance criteria, failure handling. " +
 				"Provenance audit (the forge may only transform the supplied sources): spot-check the artifact's domain assertions against its Provenance section and the materials/intent supplied in the input -- a domain assertion that traces to neither a cited material id nor the user's intent is fabricated ore: fail. A missing or unverifiable Provenance section also fails. Presentation-craft exemption: charts, diagrams and layout structures constructed from data already present in the supplied sources are craft, not fabrication -- audit the numbers inside them for provenance, never the construction itself. " +
 				"Effectiveness audit: fail when an acceptance criterion verifies implementation convenience instead of the task outcome at the declared caliber/audience, and when the domain method itself contradicts the supplied materials. " +
@@ -892,10 +960,10 @@ func (p *Pipeline) earthPrompt(fireOut, intent, materials string) []ChatMessage 
 	}
 }
 
-func (p *Pipeline) waterPrompt(fireOut string) []ChatMessage {
+func (p *Pipeline) waterPrompt(packageView string) []ChatMessage {
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
-			"You are the water domain: write user-facing documentation for the forged skill. The doc must read standalone: plain-language description of what the skill does, how to invoke it, inputs/outputs, and a definition for any theory term or symbol it mentions -- no unexplained notation. phase=water")},
-		{Role: "user", Content: fireOut},
+			"You are the water domain: write the human-layer documentation for the forged skill package. Emit a `=== FILE: README.md ===` ... `=== END FILE ===` block (optional extra doc files allowed in their own blocks; never re-emit SKILL.md, AGENTS.md, manifest.json or nail_pack.zip). README.md is for the human owner and must read standalone: plain-language description of what the package does, how to hand it to an agent to operate (point the agent at the folder; SKILL.md is the task contract, AGENTS.md the agent's operations guide), inputs/outputs, and a definition for any theory term it mentions -- no unexplained notation and no agent-protocol vocabulary. phase=water")},
+		{Role: "user", Content: packageView},
 	}
 }

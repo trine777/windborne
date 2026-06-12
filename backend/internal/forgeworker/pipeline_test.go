@@ -255,20 +255,33 @@ func TestPipelineSuccessPath(t *testing.T) {
 	if engrave == nil || engrave.SkillPayload == nil {
 		t.Fatalf("engrave payload missing")
 	}
-	if engrave.SkillPayload.ArtifactRef != "skills/forge-1/bundle.json" {
+	if engrave.SkillPayload.ArtifactRef != "skills/forge-1/nail_pack.zip" {
 		t.Fatalf("artifact_ref = %s", engrave.SkillPayload.ArtifactRef)
 	}
-	for _, key := range []string{"skills/forge-1/bundle.json", "skills/forge-1/manifest.json", "skills/forge-1/skill.md", "skills/forge-1/doc.md"} {
+	// Package form (§11): per-file objects + Go-owned manifest + zip.
+	for _, key := range []string{"skills/forge-1/nail_pack.zip", "skills/forge-1/manifest.json",
+		"skills/forge-1/SKILL.md", "skills/forge-1/AGENTS.md", "skills/forge-1/README.md"} {
 		exists, err := store.Head(context.Background(), key)
 		if err != nil || !exists {
 			t.Fatalf("object %s missing (err=%v)", key, err)
 		}
 	}
+	// The delivery zip carries manifest + mandatory files + README.
+	zipBytes, _ := store.Get("skills/forge-1/nail_pack.zip")
+	members := zipMembers(t, zipBytes)
+	for _, want := range []string{"manifest.json", "SKILL.md", "AGENTS.md", "README.md"} {
+		if !members[want] {
+			t.Fatalf("zip missing %s (members=%v)", want, members)
+		}
+	}
 
-	// Water upgraded the bundle.
+	// Water upgraded the bundle and the manifest gained README.md.
 	last := control.phases[len(control.phases)-1]
 	if last.Node != "water" || last.SkillPayload == nil || last.SkillPayload.BundleState != "full" {
 		t.Fatalf("water upgrade missing: %+v", last)
+	}
+	if !manifestListsPath(last.SkillPayload.Manifest, "README.md") {
+		t.Fatalf("water manifest missing README.md: %+v", last.SkillPayload.Manifest)
 	}
 
 	// Phase seq is strictly increasing.

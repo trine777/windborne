@@ -93,6 +93,11 @@ type MockDeepSeek struct {
 	// ReportGaps makes every approved confirm verdict carry one
 	// material_gaps entry (forge_order_loop_spec §10.2 wiring tests).
 	ReportGaps bool
+	// PackageBreakFirst makes the first N fire outputs miss the mandatory
+	// AGENTS.md file to exercise the package-structure reforge path
+	// (forge_order_loop_spec §11.4).
+	PackageBreakFirst int
+	fireCalls         atomic.Int64
 }
 
 func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatResponse, error) {
@@ -112,6 +117,26 @@ func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 	digest := hex.EncodeToString(sum[:8])
 
 	content := fmt.Sprintf("mock-output %s", digest)
+	if ContainsPhase(req, "fire") {
+		// Deterministic nail package (forge_order_loop_spec §11): SKILL.md
+		// task contract + AGENTS.md operations context, sentinel-delimited.
+		skill := "# Mock Nail " + digest + "\n\n## Intent & Scope\nmock intent distilled from the brief.\n\n" +
+			"## Symbol & Term Legend\n(no theory symbols used)\n\n## Inputs & Outputs\nmock io.\n\n" +
+			"## Execution Steps\n1. mock step.\n\n## Acceptance Criteria\n- mock criterion.\n\n" +
+			"## Failure Handling & Escalation\nmock handling.\n\n## Provenance\n[source: user intent]\n"
+		agents := "# Agent Operations Context " + digest + "\n\n## Context Probe\nmock probe: check inputs exist.\n\n" +
+			"## Situation Routing\n| situation | detection | action |\n|---|---|---|\n| first run | no prior output | run the steps |\n| re-run | output exists | verify then refresh |\n\n" +
+			"## Acceptance Self-Check\nmock self-check.\n\n## Failure Handling & Escalation\nmock escalation rules.\n\n## State\nrecord run trace in run_log.md.\n"
+		if int(m.fireCalls.Add(1)) <= m.PackageBreakFirst {
+			content = "=== FILE: SKILL.md ===\n" + skill + "=== END FILE ===\n"
+		} else {
+			content = "=== FILE: SKILL.md ===\n" + skill + "=== END FILE ===\n" +
+				"=== FILE: AGENTS.md ===\n" + agents + "=== END FILE ===\n"
+		}
+	}
+	if ContainsPhase(req, "water") {
+		content = "=== FILE: README.md ===\n# Mock README " + digest + "\n\nmock human-layer doc.\n=== END FILE ===\n"
+	}
 	if ContainsPhase(req, "earth") {
 		if int(m.auditCalls.Add(1)) <= m.AuditFailFirst {
 			content = `{"audit_verdict":{"passed":false},"critique":"mock critique ` + digest + `"}`
