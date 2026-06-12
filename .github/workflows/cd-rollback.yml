@@ -1,11 +1,17 @@
 # CD：生产回滚（手动触发）。载体 = scripts/rollback.sh（runbook docs/ops/runbooks/rollback.md）。
 # 不传 tag = 自动回 .env.image_tag.prev（release.sh 写入的上一发布 tag）。
 # Secrets 同 cd-deploy.yml（Environment "production"）。
+# 审批闸现状（2026-06-12）：Free 私库无 Deployment protection rules——confirm 必填
+# 输入（须手输 ROLLBACK）作免费替代闸；升 Pro 勾 required reviewers 即叠加双闸（见 cd-deploy.yml 注释）。
 name: cd-rollback
 
 on:
   workflow_dispatch:
     inputs:
+      confirm:
+        description: 确认闸：必须输入 ROLLBACK（大写）才会执行
+        required: true
+        default: ""
       tag:
         description: 回滚目标镜像 tag（留空 = 上一发布 tag）
         required: false
@@ -24,6 +30,14 @@ jobs:
     environment: production
     timeout-minutes: 20
     steps:
+      # Free 私库无 required reviewers——确认输入即替代闸，误触发零成本失败
+      - name: confirm gate
+        run: |
+          if [ "${{ github.event.inputs.confirm }}" != "ROLLBACK" ]; then
+            echo "confirm 输入不是 ROLLBACK，拒绝执行（误触发保护）" >&2
+            exit 1
+          fi
+
       - name: setup ssh
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
