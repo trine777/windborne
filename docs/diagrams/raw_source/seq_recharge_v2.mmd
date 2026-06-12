@@ -1,0 +1,96 @@
+%% =====================================================================
+%% windborne - Sequence: RECHARGE v2 (credits_pack) - amount loss-cluster CLOSED
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% SUPERSEDES seq_recharge.mmd (v1). v1 flagged GAP-S (expiry had no Order consumer),
+%% GAP-R (amount mismatch had no policy), and F0 slot reuse risk. This v2 closes them
+%% per L2 v3 §4 (amount loss-cluster) + state_payment_v2.mmd.
+%% grammar=mermaid sequenceDiagram - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any rendered label (a6 ★). NO semicolon in labels.
+%% Solid (->>) = REST sync, dashed (-->>) = NATS async event.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant CM as Commerce (Order)
+    participant PM as Payment (Intent + AmountLock)
+    participant EXT as Provider (V免签 / BTCPay)
+    participant BUS as NATS JetStream (outbox)
+    participant WL as Account (Wallet)
+
+    Note over User,WL: HAPPY = blue - FAILURE / TIMEOUT / QUARANTINE = red - amount-as-key cluster closed
+
+    rect rgb(232,240,254)
+    Note over User,PM: Place order + create payment intent (unique amount)
+    User->>GW: POST /v1/orders {credits_pack, provider}
+    GW->>CM: createOrder (X-Account-Id)
+    CM->>CM: Order.place() [status=placed, amount=snapshot]
+    CM-->>BUS: OrderPlaced {orderNo, accountId, amount}
+    CM->>PM: CreateIntent(order)
+    PM->>PM: AmountAllocator: base + unused tail [INV unique tail among pending]
+    PM->>PM: AmountLock.hold(amount, ttl) then Intent.create()
+    PM-->>BUS: PaymentIntentCreated {intentId, orderNo, expectedAmount}
+    PM-->>CM: PayInfo {qr / redirect, providerRef}
+    CM-->>User: render QR / redirect
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,User: FAILURE F0 - slot exhaustion - REJECT the new order, NEVER reuse a tail
+    PM->>PM: AmountAllocator -> no free tail -> ErrAmountSlotExhausted [INV no tail reuse]
+    PM-->>CM: error: amount_slot_exhausted (retryable busy)
+    CM-->>User: 503 try again shortly (short intent TTL frees slots - USDT rail has no amount-key limit)
+    end
+
+    User->>EXT: pay (external rail, off-system)
+
+    rect rgb(232,240,254)
+    Note over EXT,WL: Webhook -> verify -> EXACT amount-match -> settle -> fulfil -> credit
+    EXT-->>PM: webhook (V免签 notify GET / BTCPay InvoiceSettled)
+    PM->>PM: verify signature (md5 / HMAC raw-bytes, constant-time)
+    PM->>PM: amount EXACT-match expectedAmount == paid AND slot owned
+    PM->>PM: PaymentIntent.settle() [INV settle-once] then AmountLock.release()
+    PM-->>EXT: ack (V免签 MUST return literal success)
+    PM-->>BUS: PaymentSettled {orderNo, paidAmount}
+    BUS-->>CM: PaymentSettled (durable, at-least-once)
+    CM->>CM: Order.markPaid() [INV paid-once idempotent by orderNo]
+    CM-->>BUS: OrderFulfilled {accountId, kind=credits_pack, credits=N}
+    BUS-->>WL: OrderFulfilled
+    WL->>WL: Wallet.credit(N, refNo=orderNo) [INV refNo idempotent, real ledger dedup not stub]
+    WL-->>BUS: WalletCredited {accountId, credits=N}
+    WL-->>User: balance +N (via poll / push)
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,PM: FAILURE F1 - signature verify FAIL (no settle, no event)
+    EXT-->>PM: webhook (tampered / wrong key)
+    PM->>PM: verify signature -> MISMATCH
+    PM-->>EXT: Vmianqian - do NOT return success (re-notify) / BTCPay - 400
+    PM->>PM: log + alert (no settle, no event published)
+    Note over PM: GAP-Q (P2, STILL-OPEN): bounded re-notify / dead-letter ledger still deferred (L1 P2)
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,PM: QUARANTINE F2 - sig OK BUT amount under/over OR wrong slot (GAP-R CLOSED)
+    EXT-->>PM: webhook (paid amount != expectedAmount OR landed on wrong slot)
+    PM->>PM: sig OK BUT amount-match FAIL -> PaymentIntent.quarantine(paid, kind)
+    PM-->>BUS: PaymentAmountMismatched {intentId, expected, paid, kind}
+    PM->>PM: escalate to operator [INV never auto-settle the wrong amount]
+    Note over PM: underpay -> topup OR refund - overpay -> refund excess (seq_refund.mmd) - wrong_slot -> manual reconcile
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,CM: TIMEOUT F3 - user never pays -> intent TTL expires (GAP-S CLOSED)
+    PM->>PM: scheduler: intent TTL elapsed -> Intent.expire() -> release tail, free slot
+    PM-->>BUS: PaymentIntentExpired {intentId}
+    BUS-->>CM: PaymentIntentExpired (durable)
+    CM->>CM: Order.expire() [INV idem by intentId] placed -> expired, slot freed
+    Note over CM: released tail not reused until grace window - a late webhook for an expired intent is rejected by intentId, not by amount alone
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,WL: DUPLICATE F4 - provider re-delivers same webhook (at-least-once) -> idempotent
+    EXT-->>PM: webhook (REPEAT of an already-settled intent)
+    PM->>PM: Intent already settled -> no-op, ack success again
+    PM-->>EXT: success (idempotent ack)
+    Note over WL: downstream credit idempotent (refNo=orderNo, real ledger dedup) -> no double-credit
+    end

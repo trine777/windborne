@@ -1,0 +1,78 @@
+%% =====================================================================
+%% windborne - L3 Sequence: linkIdentity (bind a second identity to one account)
+%% technical_diagram_forge.S0.1-E0-A0-L1 - caller_family=ddd_design_forge
+%% grammar=mermaid sequenceDiagram - diagram_type=sequence_uml
+%% audience=engineer - abstraction_level=component_l3 - medium=mermaid (markdown_embed)
+%% SOURCE: tech_design.md §2.1 (POST /v1/account/identities) + §1.1 (linkIdentity)
+%%         + §5.1 (NonceStore anti-replay) + §0.1 (one account binds many identities)
+%%         reuse-of: docs/ddd/diagrams/seq_account_merge.mmd + seq_login.mmd (nonce slice)
+%% INTRO: A signed-in account links a second provider identity (e.g. wallet). The nonce
+%%        challenge is consumed once (consumeOnce burns it) to defeat signature replay.
+%%        Before attach, the owner of (provider, providerUid) is looked up: owned by ANOTHER
+%%        account -> 409 IdentityConflict (no silent merge or steal) - already on THIS account
+%%        -> idempotent 200 - free -> linkIdentity attaches it (one account, many identities).
+%% LINT(a6): NO U+00B7 mid-dot - NO semicolon in labels - parens balanced -
+%%           punctuated labels quoted - solid (->>) sync REST/domain - dashed (-->>) reply/NATS.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant ACC as Account Identity
+    participant NS as NonceStore (domain port)
+    participant DBA as account_db
+    participant BUS as NATS JetStream (outbox)
+
+    rect rgb(232,240,254)
+    Note over User,NS: Signed-in account (JWT) links a second identity - nonce challenge issued
+    User->>GW: POST /v1/auth/login/wallet/challenge {address, chain}
+    GW->>ACC: issueChallenge(address)
+    ACC->>NS: NonceStore.Issue(address) [INV single-use short TTL]
+    NS-->>ACC: nonce
+    ACC-->>User: 200 {nonce, expires_at}
+    end
+
+    rect rgb(255,247,230)
+    Note over User,DBA: Consume nonce once (anti-replay) then recover signer
+    User->>GW: POST /v1/account/identities {address, chain, nonce, signature} (Authorization JWT)
+    GW->>ACC: linkIdentity(X-Account-Id, walletIdentity)
+    ACC->>NS: NonceStore.ConsumeOnce(address, nonce)
+    alt nonce already used or expired
+        NS-->>ACC: rejected (burned or stale)
+        ACC-->>User: 401 NonceReplay OR NonceExpired (captured signature cannot replay)
+    else nonce valid and now burned
+        NS-->>ACC: ok burned once [INV at most one consume]
+        ACC->>ACC: recover signer from signature [INV signer equals address]
+    end
+    end
+
+    rect rgb(255,247,230)
+    Note over ACC,BUS: Conflict guard BEFORE attach - lookup owner of (provider, providerUid)
+    ACC->>DBA: SELECT owner of (provider=wallet, provider_uid=address)
+    alt identity owned by ANOTHER account
+        DBA-->>ACC: owned by other account
+        ACC-->>User: 409 IdentityConflict {ownedByOtherAccount} [INV no silent merge or steal]
+    else identity already on THIS account
+        DBA-->>ACC: owned by this account
+        ACC-->>User: 200 already linked (idempotent no-op)
+    else identity free
+        DBA-->>ACC: no owner
+        ACC->>DBA: BEGIN serializable single_aggregate(Account)
+        ACC->>DBA: INSERT identities (account_id, provider=wallet, provider_uid=address) [uq_identity_provider UNIQUE(provider, provider_uid) - INV-A1]
+        ACC->>DBA: INSERT outbox (IdentityLinked) same tx
+        ACC->>DBA: COMMIT
+        ACC-->>BUS: IdentityLinked {accountId, provider=wallet, providerUid}
+        ACC-->>User: 201 linked
+    end
+    end
+
+    Note over ACC: One account binds MANY identities (password + wallet + wechat). No cross-account merge in scope (single-user).
+    Note over ACC: A taken identity yields 409 IdentityConflict at the unique floor uq_identity_provider, never a silent steal.
+
+    %% LEGEND
+    %%   solid (->>)   = synchronous REST or domain call or SQL
+    %%   dashed (-->>) = reply or NATS publish
+    %%   nonce         = single-use challenge - ConsumeOnce burns it (anti-replay)
+    %%   409 conflict  = (provider, provider_uid) owned by another account (no merge)
+    %%   200 no-op     = (provider, provider_uid) already on this account (idempotent)
+    %%   INV-A1        = uq_identity_provider UNIQUE(provider, provider_uid) global

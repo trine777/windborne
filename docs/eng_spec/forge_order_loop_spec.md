@@ -1,0 +1,347 @@
+# 锻造订单闭环 + 原料场 RAG 检索 · 设计小节（v0.2 增量 + v0.3 转换器范式 + v0.4 混合检索 + v0.5 质源供给闭环）
+
+> 状态: active。站主指令（2026-06-11）:「原料场，是rag检索的，agent执行时，先创建订单，一个agent确认锻造流程，一个agent执行 上报flag完成字段，最后验收确认流程是完整的」。
+> 站主架构裁决（2026-06-12）:「锻造 是引用原料库，然后 转换，重新看逻辑，deepseek只是转换器」+「这里的逻辑 要和操作手册一致，llm可以自动判断执行的路由」→ 本文 §8 转换器范式。
+> 站主架构裁决（2026-06-12 第二道）: 数万条规模的混合检索 → 本文 §9 四层架构（pgvector 语义通道 / BGE-M3 embedding 服务 / FTS+向量 RRF 混合召回 / confirm 精排）。
+> 站主架构裁决（2026-06-12 第三道）:「不局限ppt，就是如何面对不同的意图，能补充对应的源质」→ 本文 §10 通用质源供给闭环（缺口发现 → 补矿工单 → 蒸馏 → 复核）。
+> 本文是该指令到现有架构的映射设计与契约登记，权威链位置 = eng_spec 层（与 api_spec/migration_plan 同级，端点/DDL 已回写彼处，本文承载设计语义）。
+> 理论参照（只读）: NailForge `theory/0_atomic_base/BLUEPRINT.md`（七大区域/四台质控/两种 LLM 角色/选矿厂四步）、FORGE_RUNTIME.md §3.6（原 materials 边界）、materials/CLAUDE.md（原料字段形）。
+
+---
+
+## 1. 规格核对结论
+
+| # | 指令要素 | NailForge 理论锚点 | Windborne 现状 | 结论 |
+|---|---|---|---|---|
+| 1 | 原料场 = RAG 检索 | BLUEPRINT 原料场（采集/溯源/去重）+ 选矿厂四步（分拣/筛选/碾碎/熔炼）+「矿很重要，不能凭空生产」；materials/CLAUDE.md 给出原料字段形（id/name/author/description/全文 md/source/fetched_at） | FORGE_RUNTIME §3.6 原裁决「materials 不加载进锻造」**被本指令推翻**；enqueue 载荷已有 `materials_ref?` 挂点但 worker 未消费 | 新建 forge_db `materials` 表 + 控制面检索端点，worker 锻造前检索注入。**spec 变更登记**: §3.6 该行语义由本文取代 |
+| 2 | 先创建订单 | BLUEPRINT 柜台→验令台(订单审核)→交付流水线 | `POST /v1/forge` 受理 = 订单创建已存在: ForgeJob 聚合 + 同步 reserve（billing hold, R2）+ `at_most_one_charge` 三触点 | **复用不重造**: ForgeJob = 锻造订单，reservation = billing hold。commerce orders 是充值/nail_pack 商品订单，与锻造订单分属两域，不混用 |
+| 3 | 双 agent（确认者/执行者） | BLUEPRINT 两种 LLM 角色: 流程线LLM（铁匠，只做不判）/ 监工LLM（质检官，只判不做）；验令台=订单审核+交付验收 | 铁匠侧 = wind/fire/water；监工侧 = earth（土审）。**缺**: 开工前的流程确认节点（验令台·订单审核位） | 新增 `confirm` LLM 节点（监工角色，只判不做），位于 wind 之后、fire 之前；执行者 = 现有流水线，phase callback 增设结构化 `flag` 完成字段 |
+| 4 | 终局验收 | BLUEPRINT 验令台·交付验收 | done 门槛 = earth pass + commit landing（R6③）；**缺**: 流程完整性终检 | 新增 `accept` 终局验收: 校验 flag 完成字段闭集齐全。两级守卫: ① commit 前（扣钱前）flag 守卫，不齐拒绝 commit → fail_release（可重锻=新 forge_id）; ② done 后终检端点，不齐 → `acceptance_state=failed`（已扣费不回滚，L3 语义）→ 人工介入（ops 面） |
+
+## 2. 角色与状态机
+
+```
+POST /v1/forge（订单创建: ForgeJob + reserve billing hold ← 现有, 复用）
+  → enqueue → forge-worker:
+     wind(铁匠·意图澄清, spec 含所需原料类型清单+交付形态/口径假设登记, §8)
+       → materials(确定性·RAG 检索原料场, material_id 结构化注入, flag=materials_retrieved)
+       → confirm(监工·确认锻造流程+判原料充分度: spec+原料 → plan_verdict, flag=plan_confirmed)
+            ├─ materials_sufficient=false → fail_release(insufficient_materials)  # 缺料驳回提示补矿, 扣 0 (§8.3)
+            ├─ confirmed=false → fail_release(plan_rejected)   # 进火前, release 扣 0
+       → reserve(守卫·现有)
+       → fire ⇄ earth(现有重锻循环 ≤MAX_REFORGE; earth pass → flag=forged+audited)
+       → engrave(现有; 控制面 commit 前校验 pre-commit flag 闭集 → flag=engraved)
+       → water(现有, 失败降级不退费; ok → flag=documented)
+       → accept(终局验收: POST /internal/forge/:id/acceptance)
+            ├─ 必备 flag 全齐 → acceptance_state=accepted, flag=accepted
+            └─ 缺失 → acceptance_state=failed + missing 列表 → 人工介入(ops)
+```
+
+- 双 agent 映射: `confirm` = 监工LLM（只判不判后不改产物），`fire/water` = 流程线LLM（只做）；earth 仍是质量监工，confirm 是**流程**监工，二者判据不同（confirm 判"该不该按此计划开工"，earth 判"锻出来的东西合不合理论"）。
+- phase 闭集（enum6）**不扩**: materials/confirm 映射 phase=`clarifying`（进火前段），accept 不走 phase callback（专用端点）。节点闭集（forge_steps.step CHECK）扩 9→11: +`materials` +`confirm`。这是对 FORGE_RUNTIME §11.2 九节点锚点的受控扩展，登记于 OPEN_ISSUES。
+- 计费不变量全部保持: `at_most_one_charge` / `wind_free_before_fire`（materials/confirm 均在 reserve 守卫之前的免费段，confirm 拒绝 → release 扣 0）/ `reserve_commit_release` / `ErrResNotHeld` 不动。
+
+## 3. flag 完成字段表（forge_jobs.flags jsonb · 闭集）
+
+| flag | 置位者 | 置位时机 | 验收必备 |
+|---|---|---|---|
+| `materials_retrieved` | worker materials 节点 | RAG 检索完成（0 命中也算检索过, summary 记 hits） | ✅ |
+| `plan_confirmed` | worker confirm 节点 | 监工 agent 判 `plan_verdict.confirmed=true` | ✅ |
+| `forged` | worker fire 节点 | 土审通过那一轮的 fire 产出锁定 | ✅ |
+| `audited` | worker earth 节点 | `audit_verdict.passed=true` | ✅ |
+| `engraved` | worker engrave 节点 | bundle 上传 + skill_payload 上报完成（commit 之前置位——commit 守卫要查它） | ✅ |
+| `documented` | worker water 节点 | 用户文档完成 | ❌（L3 降级语义: 缺它仍可验收, bundle 留 nail_only） |
+| `accepted` | 控制面 acceptance | 终局验收通过时由控制面置位 | —（验收自身产物） |
+
+- 落库机制: phase callback（`POST /internal/forge/:id/phase`）body 增可选字段 `flag: string`；控制面在 `state=ok` 时合并进 `forge_jobs.flags`（jsonb `{flag:true}`），与 step 行同 tx。闭集外 flag 拒绝（ValidationError）。
+- **commit 前守卫**（验收前置到扣钱前）: `POST /internal/forge/:id/billing {action:commit|commit_free}` 在调 wallet 前校验 `{materials_retrieved, plan_confirmed, forged, audited, engraved}` ⊆ flags，缺失 → 422 `VALIDATION_ERROR`（message 带 missing 列表）→ worker 走 fail_release（释放，重锻=新 forge_id）。
+
+## 4. 端点契约（增量, 已同步 api_spec §5.2/§9）
+
+| 方法 | 路径 | 调用方 | 语义 |
+|---|---|---|---|
+| GET | `/internal/materials/search?q=&limit=` | forge-worker → nailforge | 原料场 RAG 检索。v0.2 = Postgres FTS（`websearch_to_tsquery('simple')` + ILIKE 关键词兜底），返回 `{items:[{id,source,title,excerpt,score}]}`，limit 默认 5 上限 20 |
+| POST | `/internal/forge/:id/acceptance` | forge-worker → nailforge | 终局验收（幂等）。校验 status=done + 必备 flag 闭集 → `{acceptance_state: accepted\|failed, missing_flags?:[]}`；failed 不回滚 billing（L3），落 acceptance_state 供 ops 巡检 |
+| POST | `/internal/ops/materials` | operator | 入料（upsert on (source, external_id) 去重——原料场「同一 id 不重复入场」原则）|
+| GET | `/internal/ops/materials` | operator | 原料列表（分页） |
+
+`GET /v1/forge/:id` 响应增 `flags` 与 `acceptance_state` 字段（owner 可见流程完整性）。
+
+## 5. materials 表（forge_db · migration forge/0003）
+
+```
+materials(id uuid PK, source text, external_id text, title text, description text,
+          content text, tags text[], fetched_at timestamptz, created_at timestamptz,
+          UNIQUE(source, external_id),
+          tsv tsvector GENERATED (simple: title+description+content) + GIN)
+```
+
+- **IP 边界**: 表内只入「市场化可入仓」内容。本迁移仅带 3 条自写的通用工程方法种子样例（演示检索形态）；NailForge `materials/warehouse/`、`theory_formal/` 内容**零进入**。真实矿入库走 ops 入料端点，由站主侧筛选后投喂。
+- **演进路径登记**（诚实 v0.2 形态）: v0.2 = Postgres FTS 关键词/全文检索（无 embedding）; v0.3 = pgvector + embedding 语义检索（检索端点契约不变，实现替换）; 选矿厂四步（分拣/筛选/碾碎/熔炼）在 v0.2 不自动化——入料即原始形态（「只采集，不加工」），四步工序属后续 ore-dressing 流水线，OPEN_ISSUES 挂账。
+
+### 5.1 批量入料（NailForge 原料库迁移 · 2026-06-12 站主指令「把 nailforge 的原料库迁移」）
+
+- **正本**: `docs/ops/materials_import_manifest.{md,yaml}`（源头清单 + IP 分级 + 用法 + 持久化形态）。真矿已迁：SkillsMP 主矿 46,969 条（`source=skillsmp`，`domain_reference/commercial`）+ 质源 3 条（`nailforge_theory` 1 条 commercial、`nailforge_warehouse` 2 条 internal_only）。warehouse 来源默认 internal_only——锻造检索面恒过滤，永不进商品 nail。
+- **入料链**: `scripts/materials_sync.sh`（NailForge → 本地 git-ignored `data/materials/`，正文不入仓不入镜像）→ `backend/cmd/materials-import`（读 manifest + 本地目录，经 `POST /internal/ops/materials` 批量 upsert；幂等键 (source, external_id)，支持 `--dry-run`/`--limit`/`--concurrency`；正文含 NUL 字节的脏外源矿清洗后入库）。
+- **与 §9 混合检索的关系**: 入料走同一 ops 端点，embedding 列由入料钩子按 §9.5 填充；embedding 服务缺位时本批矿落 NULL embedding（FTS 通道照常覆盖），向量补全 = 幂等重跑导入（§9.5 重入料语义）。
+
+## 6. 失败语义汇总
+
+| 失败点 | 语义 | 计费 |
+|---|---|---|
+| confirm 判 materials_sufficient=false | fail_release(`insufficient_materials`)，缺料清单在 confirm step summary（`missing_materials`）与 fail cause 上报——需补矿后新订单重锻（§8.3） | release, 扣 0 |
+| confirm 判 confirmed=false | fail_release(`plan_rejected`)，job=failed；重锻 = 新 forge_id 新订单 | release, 扣 0 |
+| materials 检索接口错误 | 检索是流程必备（矿不能凭空），接口错 → redeliver 重试，重试耗尽 → DLQ（现有 worker 语义） | 未扣 |
+| commit 前 flag 缺失 | 控制面拒绝 commit → worker fail_release(`flags_incomplete`) | release, 扣 0 |
+| done 后终检 flag 缺失 | acceptance_state=failed + missing_flags；产物已落、费已扣，不回滚（L3）→ ops 人工介入 | 已扣不退 |
+
+## 7. 开口（诚实登记）
+
+- FORGE_RUNTIME §3.6「materials 不加载进锻造」与本指令冲突——本文按站主新指令取代该行语义，FORGE_RUNTIME 原文未改写（设计文档归档态），以本文为准；FORGE_RUNTIME §11.2 节点锚点 9→11 扩展同此。
+- 溯料台（原料有效性质检）v0.2 未实现——入料无 LLM 审查，依赖 ops 人工筛选；挂 OPEN_ISSUES。
+- confirm 监工的真实判别质量归 TBD-B 总口（mock 恒过，仅验接线）。
+
+## 8. 转换器范式（v0.3 增量 · 站主 2026-06-12 裁决）
+
+> 裁决原话:「锻造 是引用原料库，然后 转换，重新看逻辑，deepseek只是转换器」「这里的逻辑 要和操作手册一致，llm可以自动判断执行的路由」。
+> 统一此前两次裁决（「矿很重要，不能凭空生产」「质源锻造时注入内联」），回应两轮三臂实验病根（nail 内容 = 模型自产常识 → 对盲打负增益，见 `docs/experiments/2026-06-12_nail_quality_three_arm{,_r2}/UNBLIND.md` 与 OPEN_ISSUES §7.12）。
+
+### 8.1 范式定义与职责三分
+
+```
+原料库（人工沉淀的质源/领域知识 = 内容的唯一领域来源）
+   │ materials 节点按 spec 检索（带 material_id 结构化注入）
+   ▼
+DeepSeek = 转换器（按手册规则把原料蒸馏/重组成 nail 形态；
+                   模型自有常识只准用于组织结构与语言表达）
+   ▼
+nail（领域断言全部可溯源至注入原料或用户 intent；凭空领域断言 = 缺陷）
+```
+
+- **手册是路由规则书，LLM 是路由器，Go 只是执行器**：转换过程中的业务分支（原料充分度、推演路径、蒸馏重组方式、是否需补矿）由 LLM 按 Tier0 内的操作手册在节点内自judge，输出**结构化路由结论**；Go 状态机只消费结论做硬性流转（驳回/放行/重锻/重试），不替 LLM 预判业务分支。具体地：Go **不**以"命中数=0"硬判缺料——intent 自带料是手册认可的路线（见 8.3 confirm 行），充分与否归 confirm 监工判。
+- 与 §1 行 1「矿不能凭空生产」的关系：v0.2 只做到"检索并注入"；v0.3 把"不许凭空"升级为四节点强约束（wind 列料单 → confirm 判料 → fire 限转换 → earth 审溯源）。
+
+### 8.2 手册锚定表（每条新契约 ↔ 手册出处；冲突以手册为准）
+
+| 节点新契约 | 手册出处（Tier0 已注入文本） | 锚定说明 |
+|---|---|---|
+| wind: spec 必含「所需原料类型清单」 | OPERATION_MANUAL_v0_4 §4 Step 2 原料粉碎（按关键词从原料库选真原料、记录 path+role）；BLUEPRINT 物料总流向（原料场→溯料台→锻造间） | 选料以 spec 列出的类型清单为检索依据，Step 2 的"选哪些原料"前移为 wind 的显式产出 |
+| wind: 交付形态问询（plan vs 成品）+ 领域口径问询（时间边界/计量口径/受众） | v0.3 §0.16 Ω9 Audience-Conditioned（受众显式）、Ω8 Omission-Declaration（缺省必显式声明+rationale）、Ω6 Ambiguity-Escalation；BLUEPRINT 验令台（订单审核·规格合理性） | v0.2 无交互通道 → 问询降级为「显式假设登记」：不可问则按 Ω6/Ω8 选缺省并在 spec 声明，禁止隐式缺省（第一轮实验改进 c 的落点） |
+| materials: 检索结果带 material_id + 类目 + 正文结构化注入 | v0_4 §4 Step 2「记录 path + 行数 + role」；v0.3 §0.16 Ω3 Provenance-Envelope | material_id = path 的库化对应物，是下游溯源标注与 earth 审计的依据 |
+| confirm: 增「原料充分度」判定（料不足以锻 → 驳回 + 缺料清单） | BLUEPRINT 四台·溯料台（原料场→锻造间关口，验原料有效性，只判不做）+ 验令台（订单审核）；v0_4 §13「真扎根背书」；手册锻造记录先例：「原料来源：用户需求文档，无需查原料场」（第二次锻造记录）与「无原料时五步推演法可用」（首次锻造记录·经验 4） | 溯料台职能并入 confirm（v0.2 无独立溯料节点，登记为受控合并）。判定规则=手册路线闭集: ① 注入原料覆盖；② 用户 intent 正文自带领域内容；③ 纯通用方法/结构钉（五步推演反向路径）。三路皆不通 → 模型只能凭空编 → insufficient |
+| fire: 转换器契约（领域内容必须源自注入原料/intent 的蒸馏重组；自有常识只准做组织与表达；内容段标注 source material_id） | BLUEPRINT 选矿厂四步（分拣/筛选/碾碎/熔炼——"引用原料库→转换"的正本出处）+「选矿厂产出通用原子材料 → 锻造间绑定场景参数」；v0.3 §0.5 修订五步推演法；Ω3（溯源信封） | 四步工序作为转换动词写进 fire 契约：对注入原料分拣（按内容面归堆）/筛选（剔不可用）/碾碎（拆子链）/熔炼（重组成 nail 段落），每段标注来源 |
+| fire: 受众分层（agent 协议层与人类交付物层分离，信封做随附元数据） | v0.3 §0.16 Ω9 Audience-Conditioned + Ω3（envelope = 随附元数据而非报告章节）+ Ω7 canonical_skeleton | 第一轮实验改进 a：Ω3/Ω8/Ω5 协议字段泄入人类交付物正文被裁判判噪音——手册本意即元数据随附，非正文 |
+| fire: 验收判据对齐任务目标、scope 慎排除 | Ω1 Bridge-Judge（判据须可判真伪）+ Ω8（排除必带 rationale，只排能力边界外的） | 第一轮实验改进 d/e |
+| earth: 审计加溯源维度（抽查领域断言能否追溯注入原料/intent；凭空领域断言 → fail） | BLUEPRINT 观火台（锻造间→成品库，验认知纯度）；Ω3 Provenance；v0_4 §13「真审计」 | 「认知纯度」在转换器范式下的含义 = 内容出处纯净：领域断言出处闭集 {material_id, user intent}，结构/表达可出自模型 |
+| earth: 审效（领域方法正确性）+ 受众分层检查 | Ω1（judge 原子前置）+ Ω9（受众错层 = 缺陷）+ v0_4 §12 反模式表 | 第一轮实验改进 b：从审形扩到审效 |
+| water / acceptance | 不变（§2/§3） | — |
+
+**手册未覆盖、登记为扩展的点**：① material_id 溯源标注的具体记法（`[source: material <id>]`，手册只有 path+role 先例）；② 缺料驳回的计费语义（fail_release 扣 0，属 windborne 订单域，手册无对应物）；③ 溯料台职能合并进 confirm 节点（手册中是独立工台）。
+
+### 8.3 结构化路由结论（LLM 路由器 → Go 执行器的唯一接口）
+
+| 节点 | 路由结论（LLM 输出，JSON） | Go 硬性流转 |
+|---|---|---|
+| confirm | `{"plan_verdict":{"confirmed":bool,"materials_sufficient":bool,"missing_materials":[string],"reason":string}}` | `materials_sufficient=false` → fail_release(`insufficient_materials`)，缺料清单入 step summary 上报（提示需补矿）；`confirmed=false` → fail_release(`plan_rejected`)；双 false 时缺料优先（先补料再谈计划） |
+| earth | `{"audit_verdict":{"passed":bool,"critique":string}}`（critique 须含溯源抽查结论） | 不变：fail → 带 critique 回炼 ≤ MAX_REFORGE |
+| wind / fire | 自由 markdown（spec / nail），契约约束节内容 | Go 不解析业务语义，仅透传下游 prompt（wind 的 `material_query:` 行例外——供 materials 节点优化检索词，缺失则回退 intent） |
+
+- 解析姿态沿用既有 lenient 口径：confirm 输出非 JSON 时按显式 token 判（`PLAN_REJECT`/`MATERIALS_INSUFFICIENT`），缺省放行——与 auditVerdict 同型。
+- fail_reason 闭集扩 1: `insufficient_materials`（R3 受控扩展，纯应用层语义，无 DDL CHECK）。
+
+### 8.4 materials 表治理增量（forge/0004）
+
+```
+ALTER TABLE materials
+  ADD COLUMN category text NOT NULL DEFAULT 'generic'
+    CHECK (category IN ('quality_source','domain_reference','generic')),
+  ADD COLUMN ip_grade text NOT NULL DEFAULT 'commercial'
+    CHECK (ip_grade IN ('commercial','internal_only'));
+```
+
+- `category='quality_source'` = 质源（人工沉淀的领域判断力/方法论矿，站主裁决「质源锻造时注入内联」的承载类目）；`domain_reference` = 领域事实参考；`generic` = 通用工程方法（v0.2 种子）。
+- `ip_grade`：`commercial` = 可进商品 nail；`internal_only` = 仅内部参照——**锻造检索面（`/internal/materials/search`）恒过滤 `ip_grade='commercial'`**（商品 nail 的内容出处必须全部可商用），ops 列表面两级都可见。
+- 检索增强：FTS AND 不中时先退 OR-token 召回（websearch `OR` 拼接），再退 ILIKE——保证 smoke intent 这类长句检得到种子矿。
+- 种子矿扩充：自写质源样例（笔记蒸馏方法、演示文稿叙事方法等，含 1 条 internal_only 演示分级过滤）；**warehouse/ 与 theory_formal/ 内容零拷贝**（IP 边界不变）。
+- 检索响应增字段：`category` + `content`（正文截断注入用）；`excerpt` 保留。
+
+## 9. 混合检索四层架构（v0.4 增量 · 站主 2026-06-12 拍板「数万条规模的混合检索」）
+
+> 收口 TBD-C（FTS 关键词检索的中文分词与语义短板）。检索端点契约外形不变（`GET /internal/materials/search` 返回 `{items:[...]}`），实现升级为四层；
+> 每层独立可降级，**embedding 服务不可用时优雅降级为纯 FTS 召回（WARN 日志），绝不阻塞锻造**。
+
+### 9.1 四层总览
+
+```
+┌ L4 confirm 精排（监工LLM）: 在充分度判定的同时输出「选用矿清单+理由」（结构化）；
+│                            fire/earth 只注入被选中的矿（路由结论归 LLM，Go 执行硬流转）
+├ L3 混合召回（nailforge-control 服务层）: 元数据预过滤(ip_grade 恒 commercial + category?)
+│        → FTS 通道 top-50（AND→OR-token→ILIKE 三级瀑布，仅父矿行）
+│        + 向量通道 top-50（HNSW 余弦近邻，块命中归并到父矿取最优距离）
+│        → RRF 融合（k=60, score = Σ 1/(k+rank)）→ top-N（默认 5，上限 20）
+├ L2 Embedding 服务（compose 独立小服务）: TEI(text-embeddings-inference) cpu 镜像跑 BAAI/bge-m3，
+│        CPU 推理，dense 1024 维；Go 侧 shared/embedclient（HTTP，超时+重试，单测 fake）
+└ L1 pgvector 存储（forge_db）: postgres 镜像 → pgvector/pgvector:pg17（drop-in），
+         forge-0005: materials + embedding vector(1024) + HNSW(cosine) + 切块列 parent_id/chunk_idx
+```
+
+### 9.2 L1 · pgvector 与 forge-0005 迁移
+
+- **镜像路径**：prod/test compose 与 migrate_dryrun.sh 的 `postgres:17` 统一换 `pgvector/pgvector:pg17`（官方 pgvector 镜像 = postgres:17 + 扩展文件，entrypoint/env 完全兼容，**既有数据卷可直接换镜像**）。
+- **扩展创建权属**：pgvector **不是 trusted 扩展**（control 文件无 `trusted=true`），`CREATE EXTENSION vector` 需超管。归属：`deploy/postgres/init.sh` 由超管在 forge_db 上建（与 payment btree_gist 同先例）；迁移 up 内保留 `CREATE EXTENSION IF NOT EXISTS vector;` 兜底（dryrun 中 windborne 即超管→真建；prod 中 init.sh 已建→IF NOT EXISTS 空转通过）。**既有 prod 卷**需手工 `psql -d forge_db -c 'CREATE EXTENSION vector;'`（同 admin_db 手工建库先例，ops_and_deploy 登记）。
+- **down 可逆性**：down 只删块行/列/索引，**不 DROP EXTENSION**（扩展属超管所有，windborne drop 会失败；留扩展不影响 up→down→up 对称）。
+- **DDL（forge-0005）**：
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+ALTER TABLE materials
+  ADD COLUMN embedding vector(1024),          -- BGE-M3 dense 维度，迁移定死；换模型/换维 = 新迁移重建索引
+  ADD COLUMN embedding_model text NOT NULL DEFAULT '',
+  ADD COLUMN content_hash text NOT NULL DEFAULT '',   -- sha256(title|description|content)，入库幂等依据
+  ADD COLUMN parent_id uuid REFERENCES materials(id) ON DELETE CASCADE,  -- NULL=父矿；非 NULL=块行
+  ADD COLUMN chunk_idx int NOT NULL DEFAULT 0;
+CREATE INDEX ix_materials_embedding ON materials USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX ix_materials_parent ON materials (parent_id) WHERE parent_id IS NOT NULL;
+```
+
+- **切块即行**：长矿的块作为 materials 附加行存（`parent_id` 指父矿、`chunk_idx` 递增、`external_id = <父external_id>#<idx>` 保 UNIQUE 不破），category/ip_grade 随父复制；**FTS 通道、ops 列表、检索响应只见父矿行**（`parent_id IS NULL`），向量通道可命中块行、命中后归并返回父矿信息。
+- 迁移种子矿 embedding 为 NULL（迁移内无法调用 embedding 服务）——FTS 通道照常覆盖；向量通道补全走 ops 重入料（§9.5），诚实登记。
+
+### 9.3 L2 · Embedding 服务与 embedclient
+
+- **选型**：TEI `ghcr.io/huggingface/text-embeddings-inference:cpu-1.2` + `--model-id BAAI/bge-m3`。理由：(a) cpu-1.5/1.8 对 bge-m3 有已知 ONNX 加载缺陷（TEI #417），cpu-1.2 走 candle 后端是社区在产锚点（trieve 同款钉法）；(b) 镜像体积远小于 ollama 全家桶；(c) CPU 推理即可（查询单条 ~几十 ms，入料批量秒级）。模型权重（~2.3GB）首次启动从 HF 拉取，缓存进 `embedding-model-cache` 卷。
+- **接口**：TEI 原生 `POST /embed {"inputs":[...]} → [[f32;1024],...]`（cpu-1.2 的 OpenAI 兼容路由不齐，钉原生路由）。
+- **Go 客户端**：`backend/internal/shared/embedclient`——`Client` 接口 `Embed(ctx, texts) ([][]float32, error)`；HTTP 实现带超时（按调用方 ctx：查询侧 3s、入料侧 60s）与重试（网络/5xx 重试 2 次，500ms/1s 退避）、维度校验（返回维 ≠ EMBEDDING_DIM → 错误，防 HNSW 索引写坏）；`Fake` 供单测（确定性向量）。
+- **配置键**（config.go / .env.example / config_reference）：`EMBEDDING_URL`（**空 = 语义通道关闭**，默认空；prod 设 `http://embedding:80`）、`EMBEDDING_MODEL`（默认 `BAAI/bge-m3`，记账入 embedding_model 列）、`EMBEDDING_DIM`（默认 1024，必须与迁移列维一致）。消费方 = nailforge-control（查询侧 + 入料侧）。
+- **降级语义（硬要求）**：`EMBEDDING_URL` 未设 → 语义通道静默关闭（启动 INFO）；已设但调用失败 → 该次检索 WARN 日志 + `forge_materials_search_total{result="degraded"}` 计数 + 纯 FTS 结果返回——检索永不因 embedding 服务 5xx/超时而报错，锻造不被阻塞。compose.test **不带 embedding 服务**（smoke 走「未设=关闭」降级路径，9.4c 检索步骤兼容由 FTS 通道保证；避免 smoke 依赖 2.3GB 模型下载）。
+
+### 9.4 L3 · 混合召回流程（服务层）
+
+1. 入参：`q`（必填）、`limit`（默认 5 上限 20）、`category?`（闭集校验，预过滤）；`ip_grade='commercial'` 恒过滤（§8.4 不变）。
+2. FTS 通道：现有三级瀑布（websearch AND → OR-token → ILIKE）加 `parent_id IS NULL` 与 category 过滤，取 top-50。
+3. 向量通道（embedder 可用时）：query embed → `embedding <=> $vec` HNSW 余弦近邻 top-50（父+块行同查，`COALESCE(parent_id,id)` 归并父矿、取每父最优距离；块命中返回父矿 id/title/content）。HNSW 过滤为后过滤（ef_search 默认 40，数万行规模 + 50 倍超采样足够；不够时 pgvector 0.8 `hnsw.iterative_scan` 是登记的调优旋钮）。
+4. RRF 融合：`score(d) = Σ_channel 1/(60 + rank_channel(d))`，按融合分降序取 top-N。响应外形不变（score 字段语义从 ts_rank 变为 RRF 融合分——纯排序用途，下游无人消费绝对值）。
+5. 中文 FTS：`simple` 配置保留（zhparser/jieba 需自编译镜像，非「顺手」路径）——中文语义召回主短板由向量通道补足，登记于 OPEN_ISSUES。
+
+### 9.5 入库侧 embedding（ops 入料钩子）
+
+- `POST /internal/ops/materials` upsert 时：算 `content_hash = sha256(title|description|content)`；**hash 不变 → 不重算 embedding、不重切块**（幂等，SQL 侧 `CASE WHEN content_hash 不变 THEN 保留旧 embedding` 双保险）；hash 变 → 重 embed + 删旧块行重建。
+- **切块策略**：正文 ≤ 2400 rune → 不切，仅父矿行整体 embed（embed 文本 = title+description+正文前 6000 rune，对齐注入 cap）；> 2400 rune → 按段落边界切 ~1600 rune/块（硬上限 2000），块数上限 32（超出截断登记 WARN）；块行只存所属正文片段，检索命中块返回父信息（§9.2）。
+- embedding 服务不可用时入料**不失败**：WARN + 落 NULL embedding（FTS 仍覆盖该矿），向量通道待重入料补全——与检索侧同一降级哲学。
+
+### 9.6 L4 · confirm 精排契约（§8.3 路由结论增量）
+
+- confirm 监工在充分度判定同时输出**选用矿清单**：`plan_verdict` 增 `selected_materials: [{"id": string, "reason": string}]`——从检索注入的 top-N 中按 spec 需求挑选实际要用的矿并给一行理由。
+- Go 硬流转：fire 与 earth 的 materials 块**只注入被选中的矿**（earth 溯源审计与 fire 所见同份）；选中清单与理由落 confirm step summary（`selected_material_ids`）。lenient 兜底：字段缺失/空/id 全不匹配 → 回退注入全部检索结果（旧 verdict 形态不挡道）。
+- 计费/失败语义不变：confirm 仍在免费段，insufficient/reject 路径同 §8.3。
+
+### 9.7 降级矩阵（诚实登记）
+
+| 故障点 | 行为 | 可观测 |
+|---|---|---|
+| EMBEDDING_URL 未设 | 语义通道关闭，纯 FTS | 启动 INFO |
+| embedding 服务超时/5xx（查询侧） | 该次检索纯 FTS | WARN + `forge_materials_search_total{result=degraded}` |
+| embedding 服务超时/5xx（入料侧） | 入料成功、embedding=NULL | WARN（入料响应不变） |
+| 返回维度 ≠ EMBEDDING_DIM | 同服务失败处理（防索引写坏） | WARN |
+| confirm 不出 selected_materials | fire/earth 注入全部检索结果 | confirm summary 无 selected 字段 |
+
+## 10. 通用质源供给闭环（v0.5 增量 · 站主 2026-06-12 裁决「不局限ppt，就是如何面对不同的意图，能补充对应的源质」）
+
+> 回应 `docs/experiments/2026-06-12_nail_quality_three_arm_r2/v3_vs_ppt_v5_diff.md` 的根因 A（质源缺矿）——但解的是**通用机制**，PPT 只是首个用例：任意领域意图进来，系统能发现该域缺哪类质源、聚合成补矿工单、并能从既有矿蒸馏出候选质源（站主复核后入检索面）。
+
+### 10.1 闭环总览
+
+```
+锻造订单（任意领域 intent）
+   │ confirm 监工（已有充分度判定，扩缺口发现职责）
+   ├─ 料不够锻 → insufficient_materials 驳回（§8.3 不变）────┐
+   └─ 料够锻、放行 → 额外输出 material_gaps[]（限质量的缺口）─┤
+                                                            ▼
+                        material_requests 补矿工单表（聚合去重：同域同类缺口合并计数，
+                        count 越高 = 该域缺矿越严重 → admin 只读观测面排序依据）
+                                                            │ 站主/运营挑工单
+                                                            ▼
+                        蒸馏 job（forge-worker /internal/distill）：
+                        检索同域 domain_reference 矿 top-N + 缺口描述
+                        → LLM 按手册蒸馏成判则形态 quality_source 矿
+                        → 标 origin=machine_distilled + review_status=pending_review
+                        → 带 distilled_from 源矿 id 溯源（不凭空生产：蒸馏自真矿）
+                                                            │
+                                                            ▼
+                        站主复核（review 端点 approve/reject）
+                        → approved 才进锻造检索面（§9 混合检索恒过滤 review_status='approved'）
+                        → 该域下一次锻造即检得到 → 缺口闭合
+```
+
+- **职责三分不变**（§8.1）：缺口判定（本域缺哪类质源会限制质量）是业务判断 → LLM 路由器按手册判；Go 只做落库/聚合/状态机。
+- **「不凭空生产」在蒸馏环节的体现**：蒸馏输入 = 同域 domain_reference 真矿（46,969 条 SkillsMP 是主原料池）+ 缺口描述；输出质源的每条判则蒸馏自源矿，`distilled_from` 字段携带源矿 material id 闭集；检索 0 命中 → 蒸馏拒绝执行（蒸不出 → 自写路线，矿体注明自写）。
+
+### 10.2 缺口发现（confirm 契约增量）
+
+- confirm `plan_verdict` 增字段：`material_gaps: [{"domain": string, "gap": string, "detail": string}]`——**即便放行也输出**：本域缺哪类质源会限制 nail 质量（例 domain=presentation, gap=正面语感范式）。`domain` 是 LLM 给的领域 slug（小写短词）；材料表无 domain 列，「同域」由 LLM 判 + 蒸馏检索相关性近似（诚实登记 §10.7）。
+- 落库路径：worker confirm 节点解析后调 `POST /internal/forge/:id/material-gaps {items:[...]}`（新内部端点）；**上报失败只 WARN 不阻塞锻造**（缺口登记是旁路观测，不是流程必备）。insufficient 驳回路径同样把 `missing_materials` 作为 gaps 上报（domain 同 verdict、detail=缺料描述），让驳回缺料与放行缺口汇入同一工单池。
+- lenient 解析姿态沿用 §8.3：字段缺失 = 无缺口，旧 verdict 形态不挡道。
+
+### 10.3 material_requests 补矿工单表（forge-0006）
+
+```sql
+CREATE TABLE material_requests (
+  id uuid PRIMARY KEY,
+  domain text NOT NULL,                 -- LLM 报的领域 slug（规范化小写）
+  gap_key text NOT NULL,                -- gap 规范化键（小写、空白折叠）——聚合去重依据
+  gap_label text NOT NULL DEFAULT '',   -- 首次上报的原始 gap 文本
+  detail text NOT NULL DEFAULT '',      -- 最近一次上报的描述
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','fulfilled','dismissed')),
+  seen_count int NOT NULL DEFAULT 1,    -- 同域同类缺口出现次数（优先级信号）
+  last_forge_id uuid,                   -- 最近触发的 forge
+  fulfilled_by uuid,                    -- 蒸馏/自写补上的 material id
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX uq_material_requests_open ON material_requests (domain, gap_key) WHERE status = 'open';
+```
+
+- **聚合去重**：上报时若存在同 (domain, gap_key) 的 open 行 → `seen_count+1` + 更新 detail/last_forge_id/updated_at；否则插新行。fulfilled/dismissed 后同类缺口再现 → 开新行（旧工单是历史，复现是新信号）。
+- 端点：`GET /internal/ops/material-requests?status=&limit=`（nailforge，按 seen_count DESC 排序——观测面要的是"哪缺得最狠"，非游标分页，limit 默认 50 上限 200）；`POST /internal/ops/material-requests/{id}/status {status: fulfilled|dismissed, fulfilled_by?, note?}`（人工处置 + 蒸馏回写）。
+- admin 观测面：`GET /admin/material-requests`（X-Admin-Token）= admin 服务以 INTERNAL_TOKEN 代理 nailforge 上述只读端点（admin 不直连 forge_db，沿用 admin 不重造数据面的先例——LLM keys 同型）。
+
+### 10.4 蒸馏管线（转换器范式的自举应用）
+
+- **架构选型**：独立轻管线落 **forge-worker** 新内部端点 `POST /internal/distill`（同步，一次 LLM 调用）。理由：LLM 客户端/key 池/Tier0 常驻全在 worker 进程；不走 forge 流水线（蒸馏是运营侧补矿，无订单/计费/审计循环语义，复用 ForgeJob 反而引入钱不变量噪音）；nailforge 不引 LLM 依赖。
+- 请求：`{request_id?, domain, gap, detail?, query?}`——`request_id` 给了则成功后回写工单 fulfilled；`query` 缺省由 domain+gap 拼接。
+- 流程：① 检索 `category=domain_reference` 的同域矿 top-8（走既有混合检索端点，category 过滤为既有契约能力）；**0 命中 → 422 拒绝**（蒸不出，走自写路线）；② LLM 单次调用：system = Tier0 + 蒸馏契约（输出判则形态质源、每条判则须可溯源至注入矿、JSON 外形 `{title, description, content, tags}`，`phase=distill` 标记供 mock 判路由）；③ 产物经 `POST /internal/ops/materials` 入库：`source=machine_distilled`、`external_id=distilled-<domain>-<gap_key>`（幂等：同缺口重蒸=覆盖旧候选）、`category=quality_source`、`ip_grade=commercial`、`origin=machine_distilled`、`review_status=pending_review`、`distilled_from=[检索注入的全部源矿 id]`、`origin_request_id`；④ 回写工单 fulfilled（带 material id）。
+- 失败语义：LLM 输出非 JSON/缺必填字段 → 502 上抛（运营侧端点，严格姿态；无 lenient 必要）；蒸馏不触碰计费面（零 reserve/commit）。
+
+### 10.5 复核门（materials 治理增量 · forge-0006）
+
+```sql
+ALTER TABLE materials
+  ADD COLUMN review_status text NOT NULL DEFAULT 'approved'
+    CHECK (review_status IN ('approved','pending_review','rejected')),
+  ADD COLUMN origin text NOT NULL DEFAULT 'human'
+    CHECK (origin IN ('human','machine_distilled')),
+  ADD COLUMN distilled_from uuid[],
+  ADD COLUMN origin_request_id uuid;
+```
+
+- **锻造检索面双重硬过滤**：`ip_grade='commercial' AND review_status='approved'`（FTS 与向量两通道同钉）——机器蒸馏矿在站主复核前**永不**进商品 nail；存量矿默认 approved（人工沉淀即复核过）。
+- 复核端点：`POST /internal/ops/materials/{id}/review {action: approve|reject, note?}`；ops 列表带 review_status/origin 字段供筛查。
+- 蒸馏矿持久化：test 栈即抛（§5.1 同理）——蒸馏产出经站主复核后，若要长期保留应导出矿体文件 + manifest `files` 组登记（importer 支持 review_status/origin 字段），重入料幂等恢复；生产栈则随 forge_db 备份走。
+
+### 10.6 契约通用修复（diff 报告 B 类 · prompt 契约层 · 全域生效）
+
+| # | 修改 | 锚定 |
+|---|---|---|
+| B-1 | fire 加**表现工艺豁免**：图示/版式/图型选择属表现形式（presentation craft），允许以质源规则+通用工艺为已有数据构造可视化；禁的是无源**数据/领域断言**，不是图示构造本身；scope 把图示构造排除在外视为能力边界误划 | 修 V4「溯源纪律过度泛化成不构造图示」；Ω8（排除只准排能力边界外项） |
+| B-2 | fireNailContract 六段扩 **Style & Voice 段位**：从语感/视觉质源蒸馏正面范式+负面清单；检索面无此类矿时显式声明降级（缺矿可见而非沉默） | 修 W3；与 §10 闭环联动——该声明同时是 material_gaps 的自然证据 |
+| B-3 | wind 必需原料清单显式含**表现工艺质源类型**：交付物为人读媒介（deck/报告/页面）时强制追加 [yard] 行（视觉判则/语感判则/图示构造矿） | 修 W1/V2 检索侧缺口；检索不到 → confirm 走 §10.2 缺口上报 |
+| B-4 | earth 加**审美/反 slop 维度**：人读交付物模板违反质源负面清单（AI 惯用视觉痕迹/空话风格）→ fail | 修 W4/V3 审计侧缺口 |
+
+- **slop lint 确定性化判定（歧义登记）**：词表扫描（中英空话词）对 nail 文本**不可确定性判定**——nail 的质源段会"提及"禁词作为负面清单（use-mention 不可分），symbollint 模式的硬 lint 会对教反 slop 的矿本身假阳性。裁定：slop 审查**归 earth LLM 维度**（B-4 已含），不做确定性 lint；若后续 nail 形态把负面清单段结构化隔离（可机读跳过），再评估硬 lint。
+
+### 10.7 诚实登记（v0.5 开口）
+
+- materials 表无 domain 列：「同域」由 confirm LLM 报 slug + 蒸馏检索按相关性近似。若工单量大到 slug 漂移成噪音（同域多 slug），升级路径 = materials 加 domain 列 + 入料时 LLM 判域（挂 OPEN_ISSUES，不预做）。
+- 蒸馏质量真验归 TBD-B 总口：mock E2E 只证接线；真 LLM 蒸馏的判则形态/溯源忠实度需站主复核首批矿后回签。
+- gap 上报为旁路（fire-and-forget）：control 面不可达时缺口丢失，不重试——缺口会在后续同域锻造中再现，聚合计数天然补偿。
+- 蒸馏端点无并发防重：同一工单并发蒸馏后写胜（幂等 external_id 兜底）；运营单人操作面，不加锁。

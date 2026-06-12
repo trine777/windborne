@@ -1,0 +1,65 @@
+%% =====================================================================
+%% windborne - State Machine: PAYOUT (Payment BC, v3, GAP-Y closed)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% grammar=mermaid stateDiagram-v2 - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any label (a6 ★). NO semicolon in labels (no classDef here).
+%% NEW lifecycle for the L1 first-class P1 USDT payout (previously ZERO model).
+%% requested -> signing -> broadcast -> confirmed | failed | frozen.
+%% Hot wallet debited ONLY on confirmed. Idempotent by payoutNo, txHash on-chain anchor.
+%% Mirrors L2 v3 state_payout.mmd. Operator out-edge (frozen->failed) + poll TTL are modeled
+%% (these were the v1 review gap: frozen had no operator out-edge, broadcast had no poll TTL).
+%% =====================================================================
+stateDiagram-v2
+    direction LR
+
+    [*] --> requested : Payout.request(payoutNo, toAddress, amount)
+
+    requested --> frozen : address risk-flagged OR amount over policy cap
+    requested --> failed : hot-wallet balance insufficient
+    requested --> signing : preflight OK (balance + address clean)
+
+    signing --> broadcast : PayoutProvider signs + submits TRON tx
+    signing --> failed : signing error OR provider rejects
+
+    broadcast --> confirmed : on-chain confirmations reach threshold
+    broadcast --> failed : tx dropped after max rebroadcast retries
+    broadcast --> frozen : no confirmation within poll TTL (poll worker escalates to operator)
+
+    confirmed --> [*]
+    failed --> [*]
+    frozen --> failed : operator resolves - cancel or write-off
+
+    note right of requested
+        idempotent by payoutNo
+        re-request same payoutNo is a no-op returning prior state
+    end note
+    note right of broadcast
+        emits PayoutBroadcast {payoutNo, txHash}
+        poll worker (scheduler) owns confirmation polling + rebroadcast with backoff
+        txHash is the on-chain idempotency anchor
+        no confirmation within poll TTL escalates to frozen, never a silent hang
+    end note
+    note right of confirmed
+        terminal HAPPY - emits PayoutConfirmed {payoutNo, txHash, confirmations}
+        hot wallet debited exactly once here
+    end note
+    note right of failed
+        terminal - emits PayoutFailed {payoutNo, reason}
+        reason in (insufficient_hot_wallet, broadcast_failed, signing_error)
+        balance never debited until confirmed
+    end note
+    note right of frozen
+        operator-pending (NOT a dead-end)
+        emits PayoutFrozen {payoutNo, reason in (address_flagged, no_confirm_ttl)}
+        operator resolves - cancel/write-off goes to failed, OR re-issue to a clean address as a NEW payoutNo
+        balance never debited while frozen
+    end note
+
+    %% -- LEGEND --
+    %% requested : payout intent recorded, idempotent by payoutNo, not yet signed
+    %% signing   : PayoutProvider (ACL) is signing the TRON transfer
+    %% broadcast : signed tx submitted, awaiting confirmations, rebroadcast on drop, poll worker owned
+    %% confirmed : enough confirmations, hot-wallet debited, PayoutConfirmed (HAPPY terminal)
+    %% failed    : insufficient hot wallet OR broadcast/signing failure, PayoutFailed (terminal, no debit)
+    %% frozen    : address flagged/over-cap OR no-confirm-TTL, operator resolves -> failed OR re-issue NEW payoutNo
+    %% Arrow direction: forward lifecycle; only operator edge is frozen --> failed (resolution to terminal).

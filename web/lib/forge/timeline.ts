@@ -1,0 +1,214 @@
+/**
+ * 锻造时间轴六节点常量表（UX_DESIGN §1.5 / INTERACTION_SPEC §2.3 ✅裁决 M1·全站唯一版；
+ * 2026-06-11 换肤裁决 K5：五器官色退役——已完成=navy 实心、当前=accent 实心+opacity 脉动、
+ * 未到=line 空心；器官色映射降级为「P2 暗色主题备选」（UX_DESIGN 文末登记）。
+ * 组件层从本表读取，禁止散写。
+ */
+import type { ForgePhase, ForgeStatus } from "@/lib/api/types";
+
+export type TimelineNodeId =
+  | "queue"
+  | "parse"
+  | "forge"
+  | "audit"
+  | "document"
+  | "settle";
+
+export interface TimelineNode {
+  /** 节点序（1-6） */
+  index: 1 | 2 | 3 | 4 | 5 | 6;
+  id: TimelineNodeId;
+  /** 对用户展示名（UX §1.5） */
+  label: string;
+  /** 节点活跃文案（INTERACTION §2.3） */
+  activeText: string;
+  /** 锻造域（SYSTEM_DESIGN ①）；排队未入域 = null */
+  domain: "wind" | "fire" | "earth" | "water" | "void" | null;
+}
+
+export const TIMELINE_NODES: readonly TimelineNode[] = [
+  { index: 1, id: "queue", label: "排队", activeText: "排队中", domain: null },
+  { index: 2, id: "parse", label: "解析", activeText: "解析意图", domain: "wind" },
+  { index: 3, id: "forge", label: "锻造", activeText: "锻造中", domain: "fire" },
+  { index: 4, id: "audit", label: "审查", activeText: "质量审查", domain: "earth" },
+  {
+    index: 5,
+    id: "document",
+    label: "成文",
+    activeText: "生成文档",
+    domain: "water",
+  },
+  { index: 6, id: "settle", label: "沉淀", activeText: "沉淀", domain: "void" },
+] as const;
+
+/** K5 节点状态色（全站唯一来源；--ws-* token 逐字引用） */
+export const NODE_DONE_COLOR = "var(--ws-navy)"; // 已完成 = navy 实心
+export const NODE_ACTIVE_COLOR = "var(--ws-accent)"; // 当前 = accent 实心 + opacity 脉动
+export const NODE_TODO_COLOR = "var(--ws-line)"; // 未到 = line 空心
+
+/** phase → 节点序（enum6 进行态对位） */
+const PHASE_NODE: Partial<Record<ForgePhase, number>> = {
+  clarifying: 2,
+  forging: 3,
+  auditing: 4,
+  documenting: 5,
+};
+
+export const TERMINAL_STATUSES: ReadonlySet<ForgeStatus> = new Set([
+  "done",
+  "failed",
+  "rejected",
+]);
+
+/**
+ * 当前活跃节点序：
+ * - pending/queued → 1（✅裁决 C：pending 按 queued 同等处理）
+ * - forging → 按 phase 对位（缺省回 2，等 worker 首个 phase 回调）
+ * - done → 6（沉淀为旁路收尾：status=done 即解锁下载 CTA，动画不阻塞 ✅裁决 M1）
+ * - failed/rejected → null（终态静止——风停了，只留语义色）
+ */
+export function activeNodeIndex(
+  status: ForgeStatus,
+  phase?: ForgePhase,
+): number | null {
+  switch (status) {
+    case "pending":
+    case "queued":
+      return 1;
+    case "forging":
+      return (phase && PHASE_NODE[phase]) || 2;
+    case "done":
+      return 6;
+    case "failed":
+    case "rejected":
+      return null;
+  }
+}
+
+export type NodeVisualState = "done" | "active" | "todo";
+
+/** 单节点视觉态（INTERACTION §2.3 节点视觉规则） */
+export function nodeVisualState(
+  node: TimelineNode,
+  status: ForgeStatus,
+  phase?: ForgePhase,
+): NodeVisualState {
+  if (status === "done") return "done"; // 六点全亮静止
+  const active = activeNodeIndex(status, phase);
+  if (active === null) {
+    // failed/rejected：已到达段静止实心，其余 todo（无任何动效）
+    const reached = (phase && PHASE_NODE[phase]) || 1;
+    return node.index <= reached ? "done" : "todo";
+  }
+  if (node.index < active) return "done";
+  if (node.index === active) return "active";
+  return "todo";
+}
+
+/**
+ * 历史炉次/列表的状态 chip（UX §3.3；R1.5-F3 裁决：状态展示全站中文，enum 仅 wire）。
+ * 注：/me/forge-jobs 列表项无 phase（开口#2 brief_excerpt 同源），
+ * 进行中以 accent 表达（K5 当前态色）；终态语义色静止。
+ */
+export function statusChip(status: ForgeStatus): {
+  label: string;
+  color: string;
+  pulse: boolean;
+} {
+  switch (status) {
+    case "pending":
+    case "queued":
+      return { label: "排队中", color: "var(--ws-ink-faint)", pulse: true };
+    case "forging":
+      return { label: "锻造中", color: "var(--ws-accent)", pulse: true };
+    case "done":
+      return { label: "已锻成", color: "var(--ws-success)", pulse: false };
+    case "failed":
+      return { label: "失败", color: "var(--ws-error)", pulse: false };
+    case "rejected":
+      return { label: "已取消", color: "var(--ws-error)", pulse: false };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// steps[] 行展示映射（M7：node/phase → 中文节点名，state → 中文态；未知值跳过不渲染）
+// ---------------------------------------------------------------------------
+
+/**
+ * phase enum → 节点名（PHASE_NODE 对位复用）；node id → 节点名（六节点表）。
+ * R2 联调实测 wire node 词表 = wind|reserve|fire|earth|engrave|water|void|escalate
+ * （backend/internal/nailforge/domain.go）：五域名经 domain 对位映射；
+ * reserve/engrave/escalate 等辅助节点返回 null，由调用方回落 step.phase。
+ */
+export function stepNodeLabel(value?: string): string | null {
+  if (!value) return null;
+  const byId = TIMELINE_NODES.find((n) => n.id === value);
+  if (byId) return byId.label;
+  const byDomain = TIMELINE_NODES.find((n) => n.domain === value);
+  if (byDomain) return byDomain.label;
+  const idx = PHASE_NODE[value as ForgePhase];
+  if (idx) return TIMELINE_NODES[idx - 1].label;
+  return null;
+}
+
+/** step.state → 中文展示（R1.5-F3 同源：未知值不渲染该段） */
+export const STEP_STATE_TEXT: Record<string, string> = {
+  started: "进行中",
+  ok: "完成",
+  error: "出错",
+};
+
+// ---------------------------------------------------------------------------
+// 步骤流时间工具（✅R2-4 步骤流升级：steps[].at / created_at 推导，单源禁散写）
+// ---------------------------------------------------------------------------
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** ISO → 本地 "HH:mm:ss"（步骤流时戳列）；不可解析返回 null */
+export function stepClock(iso?: string): string | null {
+  if (!iso) return null;
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return null;
+  return `${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`;
+}
+
+/** 步间耗时紧凑形："<1s" / "42s" / "3m12s" / "1h02m"；负值/NaN 返回 null */
+export function stepDuration(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const s = Math.round(ms / 1000);
+  if (s < 1) return "<1s";
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rs = s % 60;
+  if (m < 60) return rs > 0 ? `${m}m${pad2(rs)}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  return `${h}h${pad2(m % 60)}m`;
+}
+
+/** 已进行计时钟形："mm:ss"，满小时 "h:mm:ss"（跳动行/头部计时共用） */
+export function elapsedClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(sec)}` : `${pad2(m)}:${pad2(sec)}`;
+}
+
+/** fail_reason 8 值文案表（INTERACTION §2.4；FORGE_DOMAIN_RESOLUTION 闭集，未知值走兜底） */
+export const FAIL_REASON_TEXT: Record<string, string> = {
+  ttl_release: "锻造超时已终止",
+  pipeline_error: "锻造执行出现异常",
+  audit_failed: "质量审查未通过，本次锻造未达交付标准",
+  token_budget_exceeded: "锻造规模超出预算被终止",
+  accept_timeout: "受理超时，任务未能开始",
+  enqueue_lost: "任务投递失败",
+  escalate_abort: "锻造需要人工裁夺而中止",
+  artifact_upload_failed: "产物保存失败",
+};
+
+export const FAIL_REASON_FALLBACK = "锻造未能完成";
+
+export function failReasonText(reason?: string): string {
+  if (!reason) return FAIL_REASON_FALLBACK;
+  return FAIL_REASON_TEXT[reason] ?? FAIL_REASON_FALLBACK;
+}

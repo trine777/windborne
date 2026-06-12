@@ -1,0 +1,12 @@
+DROP TABLE IF EXISTS dead_events;
+DROP TABLE IF EXISTS one_time_tokens;
+DROP TABLE IF EXISTS idempotency_keys;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS outbox;
+DROP TABLE IF EXISTS nonces;
+DROP TABLE IF EXISTS reservations;
+DROP TABLE IF EXISTS credit_ledger;
+DROP TABLE IF EXISTS wallets;
+DROP TABLE IF EXISTS credentials;
+DROP TABLE IF EXISTS identities;
+DROP TABLE IF EXISTS accounts;

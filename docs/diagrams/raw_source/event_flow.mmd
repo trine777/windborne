@@ -1,0 +1,97 @@
+%% =====================================================================
+%% windborne - Event / Data-flow Diagram (NATS topics, producers, consumers)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid flowchart · audience=architect/engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Each event carries EventMetadata {event_id, occurred_at, causation_id,
+%% correlation_id, version}. Delivery = at-least-once -> consumers idempotent.
+%% Idempotency key labelled on each consumed edge.
+%% =====================================================================
+flowchart LR
+    classDef prod fill:#fde2e2,stroke:#c0392b,stroke-width:1.5px,color:#3d0a0a;
+    classDef topic fill:#fff3d6,stroke:#b9770e,stroke-width:1.5px,color:#3d2a05;
+    classDef cons fill:#e8f0fe,stroke:#3367d6,stroke-width:1.5px,color:#0b1d51;
+    classDef ob fill:#eafbea,stroke:#1e8449,stroke-width:1px,color:#0c2b16;
+
+    %% ---- outbox seam (every producer writes outbox in same tx, relay -> NATS) ----
+    OB["outbox table (per service db)<br/>relay polls -> publish -> mark sent<br/>solves dual-write atomicity"]:::ob
+    OB == "relay drains -> NATS JetStream (durable)" ==> JS
+
+    JS{{"NATS JetStream<br/>durable streams - ack/nak - retry<br/>at-least-once delivery"}}:::topic
+
+    %% ---- producers ----
+    PMp["Payment"]:::prod
+    CMp["Commerce"]:::prod
+    WLp["Account/Wallet"]:::prod
+    ENTp["Entitlement"]:::prod
+    FRGp["Forge"]:::prod
+    DSCp["Discovery"]:::prod
+    ACCp["Account/Identity"]:::prod
+
+    %% ---- topics (subjects) ----
+    T1(["payment.settled"]):::topic
+    T2(["order.placed"]):::topic
+    T3(["order.fulfilled"]):::topic
+    T4(["wallet.credited"]):::topic
+    T5(["skill.published"]):::topic
+    T6(["skill.indexed"]):::topic
+    T7(["intent.submitted"]):::topic
+    T8(["recommendations.generated"]):::topic
+    T9(["asset.granted / course / subscription granted"]):::topic
+    T10(["forge.completed / forge.failed"]):::topic
+    T11(["credits.reserved / committed / released"]):::topic
+    T12(["payment.intent.expired (RESOLVED v3 - consumer wired below)"]):::topic
+    %% ---- D3 fix (v2 review): account/identity topics were missing; v3 defines them ----
+    T13(["account.registered (v3)"]):::topic
+    T14(["identity.linked (v3)"]):::topic
+
+    %% ---- producers -> topics (via outbox+JS) ----
+    PMp --> T1
+    PMp --> T12
+    CMp --> T2
+    CMp --> T3
+    WLp --> T4
+    WLp --> T11
+    FRGp --> T5
+    FRGp --> T10
+    DSCp --> T6
+    DSCp --> T7
+    DSCp --> T8
+    ENTp --> T9
+    ACCp --> T13
+    ACCp --> T14
+
+    %% ---- consumers (idempotency key on each edge) ----
+    T1 -- "consume: idem key = orderNo" --> CMc["Commerce: Order.markPaid (paid-once)"]:::cons
+    T3 -- "consume{credits_pack}: idem key = orderNo(refNo)" --> WLc["Account: Wallet.credit +N"]:::cons
+    T3 -- "consume{course|subscription|file}: idem key = (accountId, ref)" --> ENTc["Entitlement: grant"]:::cons
+    T5 -- "consume: idem key = skillId" --> CMc2["Commerce: Product.fromSkill (kind=file)"]:::cons
+    T5 -- "consume: idem key = skillId" --> DSCc["Discovery: SkillIndex.index"]:::cons
+
+    %% ---- v3 RESOLVED edges (additive; supersede the v1 GAP markers below) ----
+    %% GAP-S RESOLVED: PaymentIntentExpired now has a Commerce consumer (Order placed -> expired, slot freed)
+    T12 -- "consume: idem key = intentId<br/>Order placed to expired, free amount slot" --> CMc3["Commerce: Order.expire()"]:::cons
+    %% GAP-T RESOLVED: CreditsReleased{cause=ttl_sweep} now consumed by Forge to kill the dead forging state
+    T11 -- "consume{cause=ttl_sweep}: idem key = reservationId<br/>ForgeJob forging to failed (reason=ttl_release)" --> FRGc["Forge: ForgeJob.fail(ttl_release)"]:::cons
+
+    %% ---- terminal / read-model events (audit, no further saga) ----
+    T4 -. "read-model / notify" .-> RM1["balance view"]:::cons
+    T8 -. "read-model" .-> RM2["buyer reco view"]:::cons
+    T9 -. "read-model / audit" .-> RM3["entitlement + access audit"]:::cons
+    T10 -. "read-model / memory sink" .-> RM4["forge history"]:::cons
+    %% ---- D3 fix: account/identity events as audit read-models ----
+    T13 -. "read-model / audit: idem key = accountId" .-> RM5["account + identity audit"]:::cons
+    T14 -. "read-model / audit: idem key = (provider, providerUid)" .-> RM5
+
+    %% ---- v1 GAP markers (NOW RESOLVED in v3 - kept for traceability, superseded by edges above) ----
+    %% GAP-S was: T12 had no consumer. RESOLVED v3: see T12 -> Commerce Order.expire() above.
+    %% Full v3 event picture (payout, account, sweeps, unpublish) lives in event_flow_v2.mmd.
+
+    %% =====================================================================
+    %% LEGEND (see legend.md)
+    %%   thick ==>  outbox relay drain into bus
+    %%   solid -->  durable event consumed by a saga step (idempotency key labelled)
+    %%   dotted -.->  read-model / audit / terminal (no further saga branch)
+    %%   red = producer service · yellow = topic/subject · blue = consumer handler
+    %%   ALL deliveries at-least-once -> every consumer dedups on its idempotency key
+    %% =====================================================================

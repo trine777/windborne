@@ -1,0 +1,52 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - payment L3 - PaymentIntent State Machine (v0.2) - medium=mermaid stateDiagram
+%% audience=engineer - caller_family=other (payment service L3) - forged by technical_diagram_forge.S0.1
+%% SOURCE: docs/services/payment/tech_design.md S1.2 + S6.2 (literal v0.2 truth).
+%% v0.2 corrections over ddd/diagrams/state_payment_v3.mmd: NO mismatched->settled edge,
+%%   NO refunded state (Refund removed from system in v0.2). Terminals are settled / expired / mismatched.
+%% Invariants shown: amount-as-key, settle-once, no-silent-settle. mismatch goes to quarantine, never silent settle.
+%% LINT: no U+00B7 mid-dot in labels - no semicolon in labels - balanced parentheses - one arrow style - punctuated labels quoted.
+%% ─────────────────────────────────────────────────────────────────────────
+stateDiagram-v2
+    direction LR
+
+    [*] --> created : "Order.place + CreateIntent (assign unique tail base + delta)"
+
+    created --> processing : "provider QR or checkout issued + AmountLock held"
+    created --> expired : "intent TTL elapsed before any payment"
+    processing --> expired : "intent TTL elapsed before settlement"
+
+    processing --> settled : "webhook sig OK AND amount exact-match including delta AND slot owned"
+    processing --> mismatched : "webhook sig OK BUT underpay or overpay or wrong_slot"
+
+    settled --> [*]
+    expired --> [*]
+    mismatched --> [*]
+
+    note right of settled
+        settle-once terminal guard
+        idempotent by providerRef - repeat webhook is a no-op returning success
+        releases delta slot then emits PaymentSettled in same tx
+    end note
+
+    note right of expired
+        TTL sweep terminal
+        emits PaymentIntentExpired then releases AmountLock and frees the delta slot
+        Commerce consumes then Order placed to expired
+    end note
+
+    note right of mismatched
+        QUARANTINE terminal - no silent settle (financial red line)
+        emits PaymentAmountMismatched {kind in (underpay, overpay, wrong_slot)}
+        releases delta slot then escalates to operator (email manual)
+        never auto-settles and never auto-refunds a wrong amount
+    end note
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% created      : intent minted, AmountLock reserved (base + unique delta), awaiting payment
+    %% processing   : payer has the QR or checkout, webhook pending
+    %% settled      : sig OK and exact-match payment verified, settle-once, PaymentSettled emitted (HAPPY terminal)
+    %% expired      : TTL swept before settlement, PaymentIntentExpired emitted, delta slot freed
+    %% mismatched   : sig-valid payment whose amount or slot does not match -> quarantine, operator escalation (no silent settle)
+    %% Arrow direction: forward time only (source-state --> target-state). No backward edges - all three terminals are absorbing.
+    %% v0.2 note: there is NO refunded state and NO mismatched->settled recovery edge - Refund is out of system, mismatch is email-manual.

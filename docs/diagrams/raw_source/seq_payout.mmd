@@ -1,0 +1,97 @@
+%% =====================================================================
+%% windborne - Sequence: USDT PAYOUT (v3, GAP-Y closed) - system altitude
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% grammar=mermaid sequenceDiagram - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any rendered label (a6 ★). NO semicolon in labels.
+%% Solid (->>) = REST sync, dashed (-->>) = NATS async event / reply.
+%% System altitude: surfaces the gateway entry, the poll worker (scheduler),
+%% and the external TRON chain. Domain semantics mirror L2 v3 seq_payout.mmd +
+%% state_payout.mmd (requested -> signing -> broadcast -> confirmed|failed|frozen).
+%% L1 anchor: USDT payout is a first-class P1 (ARCHITECTURE.md §0).
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor Operator
+    participant GW as Gateway
+    participant PAY as Payment (Payout)
+    participant ACLP as [ACL] PayoutProvider
+    participant TRON as TRON network (external)
+    participant PW as Payout Poll Worker (scheduler)
+    participant BUS as NATS JetStream (outbox)
+
+    Note over Operator,BUS: HAPPY = blue - REJECT / FAILURE / FROZEN = red - hot wallet debited ONLY on confirmed
+
+    rect rgb(232,240,254)
+    Note over Operator,PAY: Request (idempotent by payoutNo)
+    Operator->>GW: POST /v1/payouts {payoutNo, toAddress, amount}
+    GW->>PAY: requestPayout(payoutNo, toAddress, amount) (X-Account-Id)
+    PAY->>PAY: Payout.request() [INV idempotent by payoutNo, re-request returns prior state]
+    PAY-->>BUS: PayoutRequested {payoutNo, toAddress, amount}
+    end
+
+    rect rgb(253,226,226)
+    Note over PAY,Operator: PREFLIGHT P0 - hot-wallet balance insufficient
+    PAY->>PAY: preflight balance check -> insufficient [INV no debit]
+    PAY-->>BUS: PayoutFailed {payoutNo, reason=insufficient_hot_wallet}
+    PAY-->>Operator: 409 insufficient hot wallet (top up then retry same payoutNo)
+    end
+
+    rect rgb(253,226,226)
+    Note over PAY,Operator: PREFLIGHT P1 - address flagged OR amount over policy cap
+    PAY->>PAY: address risk / cap check -> Payout to frozen [INV no debit]
+    PAY-->>BUS: PayoutFrozen {payoutNo, reason=address_flagged}
+    PAY-->>Operator: 423 frozen (operator review - resolve to failed OR re-issue new payoutNo)
+    end
+
+    rect rgb(232,240,254)
+    Note over PAY,TRON: Preflight clean -> sign + submit
+    PAY->>PAY: Payout to signing (preflight balance + address OK)
+    PAY->>ACLP: sign(toAddress, amount, payoutNo)
+    ACLP->>TRON: submit signed TRC20 transfer
+    TRON-->>ACLP: txHash (pending)
+    ACLP-->>PAY: txHash
+    PAY->>PAY: Payout to broadcast [INV txHash is on-chain idempotency anchor]
+    PAY-->>BUS: PayoutBroadcast {payoutNo, txHash}
+    end
+
+    rect rgb(253,226,226)
+    Note over ACLP,PAY: FAILURE B0 - signing OR submit rejected
+    ACLP-->>PAY: SignError (translated, no TRON SDK leak)
+    PAY->>PAY: Payout to failed [INV no debit]
+    PAY-->>BUS: PayoutFailed {payoutNo, reason=signing_error}
+    end
+
+    rect rgb(232,251,232)
+    Note over PW,TRON: Confirmation poll (poll worker owns it - rebroadcast on drop, bounded retries)
+    PW->>ACLP: getConfirmations(txHash) (scheduled tick)
+    ACLP->>TRON: query tx status
+    TRON-->>ACLP: confirmations n
+    ACLP-->>PW: n
+    alt tx dropped from mempool
+        PW->>ACLP: rebroadcast(txHash) [backoff]
+    end
+    end
+
+    rect rgb(232,240,254)
+    Note over PW,Operator: SUCCESS - confirmations reach threshold
+    PW->>PAY: Payout.confirm(payoutNo) [INV debit hot wallet exactly once now]
+    PAY-->>BUS: PayoutConfirmed {payoutNo, txHash, confirmations}
+    PAY-->>Operator: payout confirmed (debited once)
+    end
+
+    rect rgb(253,226,226)
+    Note over PW,Operator: FAILURE B1 - max rebroadcast retries exhausted (tx never lands)
+    PW->>PAY: Payout to failed (broadcast exhausted)
+    PAY-->>BUS: PayoutFailed {payoutNo, reason=broadcast_failed}
+    PAY-->>Operator: payout failed (no debit, safe to re-request same payoutNo)
+    end
+
+    rect rgb(253,226,226)
+    Note over PW,Operator: TIMEOUT B2 - no confirmation within poll TTL -> escalate (NOT a silent hang)
+    PW->>PAY: Payout to frozen (no_confirm_ttl)
+    PAY-->>BUS: PayoutFrozen {payoutNo, reason=no_confirm_ttl}
+    PAY-->>Operator: 423 frozen for operator review (resolve -> failed OR re-issue new payoutNo)
+    end
+
+    Note over PAY: Payment domain depends on PayoutProvider port only. TRON SDK lives in payment/infra adapter (never imported by domain).
+    Note over PAY: Mirrors L2 v3 seq_payout.mmd + state_payout.mmd. Refund reuses this rail (payoutNo=refundNo) - see seq_refund.mmd.

@@ -1,0 +1,47 @@
+# observability_spec §4: A12-A21 payment domain
+# (source: payment_integration_spec §5.6 + backend_eng_spec §5.4).
+groups:
+  - name: payment
+    rules:
+      - alert: payment_quarantine
+        expr: increase(payment_quarantine_total[15m]) > 0
+        labels: { severity: page }
+        annotations: { runbook: runbooks/amount_quarantine.md }
+      - alert: failed_provision_surge
+        expr: increase(payments_intent_failed_provision_total[15m]) > 5
+        labels: { severity: page }
+        annotations: { runbook: runbooks/provider_outage.md }
+      - alert: provider_poll_settled
+        expr: increase(provider_poll_settled_total[1h]) > 3
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/webhook_chain.md }
+      - alert: provider_poll_errors
+        expr: increase(provider_poll_error_total[15m]) > 10
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/provider_poll.md }
+      - alert: provider_poll_slow
+        expr: provider_poll_lag_seconds > 30
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/provider_poll.md }
+      - alert: vmq_monitor_down
+        expr: vmq_monitor_state != 1
+        for: 2m
+        labels: { severity: page }
+        annotations: { runbook: runbooks/vmq_watchdog.md }
+      - alert: webhook_sig_invalid
+        expr: increase(webhook_sig_invalid_total[10m]) > 5
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/webhook_sig.md }
+      - alert: payout_failed
+        expr: increase(payouts_total{state="failed"}[15m]) > 0
+        labels: { severity: page }
+        annotations: { runbook: runbooks/payout.md }
+      - alert: payout_frozen
+        expr: increase(payouts_total{state="frozen"}[15m]) > 0
+        labels: { severity: page }
+        annotations: { runbook: runbooks/payout.md }
+      - alert: hot_wallet_low
+        expr: hot_wallet_balance_usdt < 100
+        for: 5m
+        labels: { severity: page }
+        annotations: { runbook: runbooks/hot_wallet.md }

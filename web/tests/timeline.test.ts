@@ -1,0 +1,129 @@
+/**
+ * C5：timeline.ts 六节点映射快照（ACCEPTANCE C5 / INTERACTION §2.3 / ✅裁决 M1·K5）。
+ * status/phase → 活跃节点 index + 六节点视觉态矩阵 + chip + fail_reason 文案。
+ */
+import { describe, expect, it } from "vitest";
+import type { ForgePhase, ForgeStatus } from "@/lib/api/types";
+import {
+  activeNodeIndex,
+  elapsedClock,
+  FAIL_REASON_FALLBACK,
+  FAIL_REASON_TEXT,
+  failReasonText,
+  NODE_ACTIVE_COLOR,
+  NODE_DONE_COLOR,
+  NODE_TODO_COLOR,
+  nodeVisualState,
+  statusChip,
+  stepClock,
+  stepDuration,
+  TIMELINE_NODES,
+} from "@/lib/forge/timeline";
+
+const STATUSES: ForgeStatus[] = [
+  "pending",
+  "queued",
+  "forging",
+  "done",
+  "failed",
+  "rejected",
+];
+const PHASES: Array<ForgePhase | undefined> = [
+  undefined,
+  "clarifying",
+  "forging",
+  "auditing",
+  "documenting",
+];
+
+describe("C5 timeline 六节点映射", () => {
+  it("六节点常量表形状（index/id/label/domain）", () => {
+    expect(TIMELINE_NODES).toHaveLength(6);
+    expect(TIMELINE_NODES.map((n) => [n.index, n.id, n.label, n.domain])).toMatchSnapshot();
+  });
+
+  it("K5 状态色 token 字面（全站唯一来源）", () => {
+    expect({ NODE_DONE_COLOR, NODE_ACTIVE_COLOR, NODE_TODO_COLOR }).toEqual({
+      NODE_DONE_COLOR: "var(--ws-navy)",
+      NODE_ACTIVE_COLOR: "var(--ws-accent)",
+      NODE_TODO_COLOR: "var(--ws-line)",
+    });
+  });
+
+  it("status×phase → 活跃节点 index + 六节点视觉态 全矩阵快照", () => {
+    const matrix: Record<string, unknown> = {};
+    for (const status of STATUSES) {
+      for (const phase of PHASES) {
+        const key = `${status}${phase ? `/${phase}` : ""}`;
+        matrix[key] = {
+          active: activeNodeIndex(status, phase),
+          nodes: TIMELINE_NODES.map((n) => nodeVisualState(n, status, phase)),
+        };
+      }
+    }
+    expect(matrix).toMatchSnapshot();
+  });
+
+  it("关键锚点（规格逐字）：pending/queued→1、forging 缺 phase→2、done→6、终态→null", () => {
+    expect(activeNodeIndex("pending")).toBe(1);
+    expect(activeNodeIndex("queued")).toBe(1);
+    expect(activeNodeIndex("forging")).toBe(2);
+    expect(activeNodeIndex("forging", "documenting")).toBe(5);
+    expect(activeNodeIndex("done")).toBe(6);
+    expect(activeNodeIndex("failed", "auditing")).toBeNull();
+    expect(activeNodeIndex("rejected")).toBeNull();
+    // done = 六点全亮静止
+    expect(
+      TIMELINE_NODES.map((n) => nodeVisualState(n, "done", "done" as ForgePhase)),
+    ).toEqual(["done", "done", "done", "done", "done", "done"]);
+    // failed@auditing：已到达段静止实心（1-4），其余 todo
+    expect(TIMELINE_NODES.map((n) => nodeVisualState(n, "failed", "auditing"))).toEqual([
+      "done",
+      "done",
+      "done",
+      "done",
+      "todo",
+      "todo",
+    ]);
+  });
+
+  it("statusChip 六态快照", () => {
+    expect(
+      Object.fromEntries(STATUSES.map((s) => [s, statusChip(s)])),
+    ).toMatchSnapshot();
+  });
+
+  it("fail_reason 8 值文案 + 未知值/缺省兜底", () => {
+    expect(Object.keys(FAIL_REASON_TEXT)).toHaveLength(8);
+    expect(FAIL_REASON_TEXT).toMatchSnapshot();
+    expect(failReasonText("audit_failed")).toBe(
+      "质量审查未通过，本次锻造未达交付标准",
+    );
+    expect(failReasonText("some_future_reason")).toBe(FAIL_REASON_FALLBACK);
+    expect(failReasonText(undefined)).toBe(FAIL_REASON_FALLBACK);
+  });
+
+  // ✅R2-4：步骤流时间工具（StepLog 单源）
+  it("stepDuration 紧凑形：<1s/秒/分/时 + 非法值 null", () => {
+    expect(stepDuration(300)).toBe("<1s");
+    expect(stepDuration(42_000)).toBe("42s");
+    expect(stepDuration(192_000)).toBe("3m12s");
+    expect(stepDuration(180_000)).toBe("3m");
+    expect(stepDuration(3_720_000)).toBe("1h02m");
+    expect(stepDuration(-1)).toBeNull();
+    expect(stepDuration(Number.NaN)).toBeNull();
+  });
+
+  it("elapsedClock 钟形：mm:ss，满小时 h:mm:ss，负值钉 00:00", () => {
+    expect(elapsedClock(0)).toBe("00:00");
+    expect(elapsedClock(83_000)).toBe("01:23");
+    expect(elapsedClock(3_661_000)).toBe("1:01:01");
+    expect(elapsedClock(-5_000)).toBe("00:00");
+  });
+
+  it("stepClock：ISO → 本地 HH:mm:ss；不可解析 null", () => {
+    expect(stepClock("2026-06-12T00:00:00Z")).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(stepClock("not-a-date")).toBeNull();
+    expect(stepClock(undefined)).toBeNull();
+  });
+});

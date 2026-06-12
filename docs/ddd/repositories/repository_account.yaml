@@ -1,0 +1,35 @@
+# a6 domain_event_spec.repository_contract · medium=openapi_yaml
+# Aggregate: Account (Account BC · Identity subdomain) · children: Identity, Credential
+openapi: 3.0.3
+info:
+  title: AccountRepository (Domain port)
+  version: "1.0.0"
+  x-bounded-context: account
+  x-aggregate-root: Account
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, account_db)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.8 }
+x-domain-interface:
+  name: AccountRepository
+  methods:
+    - signature: "FindById(ctx, AccountId) (*Account, error)"
+      maps_to: "findById(id) -> Aggregate?"
+    - signature: "FindByProviderUid(ctx, Provider, ProviderUid) (*Account, error)"
+      maps_to: "findById (login path: resolve account from identity)"
+      notes: "drives login + account-merge; unique(provider, providerUid)."
+    - signature: "Save(ctx, *Account) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "root + Identity + Credential children in one tx; AccountRegistered/IdentityLinked released to outbox."
+    - signature: "NextAccountId() AccountId"
+      maps_to: "nextIdentity() -> Id"
+      notes: "uuid_v7."
+  invariants_enforced_by_aggregate:
+    - "unique(provider, providerUid) across identities (DB unique index backs the invariant)"
+    - "at most one Credential of kind=password"
+  separation_note: "Wallet is a SEPARATE aggregate (Wallet core subdomain) with its own repository, even though it lives in the same account service/db. by-id reference only."
+paths:
+  /domain/account/{accountId}:
+    get: { operationId: findById, responses: { "200": { description: Account + Identities + Credential }, "404": { description: ErrNotFound } } }
+    put: { operationId: save, responses: { "204": { description: saved + outbox }, "409": { description: unique-identity violation → rollback } } }

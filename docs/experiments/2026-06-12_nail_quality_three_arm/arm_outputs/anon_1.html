@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="author" content="风隐工作室 · data_report_builder">
+  <meta name="date" content="2026-06-12">
+  <meta name="version" content="S0.1-E0-A0-L1">
+  <meta name="quality-score" content="88">
+  <title>风隐工作室 2026 年 5 月费用摘要报告</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      .page-break { page-break-before: always; }
+      body { background: white; }
+      .shadow-sm { box-shadow: none; }
+      canvas { max-height: 300px; }
+    }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+
+  <!-- 报告头部 -->
+  <header class="max-w-5xl mx-auto px-6 pt-8 pb-4">
+    <div class="flex items-center justify-between">
+      <div>
+        <h1 class="text-3xl font-bold text-gray-900">风隐工作室 · 2026 年 5 月费用摘要</h1>
+        <p class="text-sm text-gray-500 mt-1">统计周期：2026-05-01 至 2026-05-31 ｜ 生成日期：2026-06-12 ｜ 版本：S0.1-E0-A0-L1</p>
+      </div>
+      <div class="flex gap-2 no-print">
+        <button onclick="window.print()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-medium text-gray-700 transition">打印 / PDF</button>
+        <button onclick="downloadHTML()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-medium text-white transition">下载 HTML</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-6 py-4">
+
+    <!-- 1. 执行摘要 -->
+    <section class="bg-white rounded-xl shadow-sm p-8 mb-6 border border-gray-100">
+      <h2 class="text-xl font-semibold text-gray-800 mb-4 border-b border-gray-200 pb-2">执行摘要</h2>
+      <p class="leading-relaxed text-gray-700">
+        2026 年 5 月工作室净支出 <strong>¥13,719.20</strong>，共 28 笔有效交易，单笔均值约 ¥490。支出高度集中：<strong>设备（32.1%）、云服务（20.9%）、差旅（17.1%）、软件订阅（15.7%）</strong>四大类合计占 85.8%。其中一次性与年度性支出（显示器、深圳差旅、年度安全审计工具、IDE 年费分摊）合计约 <strong>¥8,677，占 63.2%</strong>，剔除后经常性月支出基线约为 <strong>¥5,042</strong>。数据质量方面发现 3 项需关注：1 笔跨期补录（已剔除）、1 笔类别缺失、1 笔负数退款（已按净额并入设备类），建议月内完成归类与口径确认。
+      </p>
+    </section>
+
+    <!-- 2. KPI 概览 -->
+    <section class="bg-white rounded-xl shadow-sm p-8 mb-6 border border-gray-100">
+      <h2 class="text-xl font-semibold text-gray-800 mb-4 border-b border-gray-200 pb-2">KPI 概览</h2>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
+          <div class="text-3xl font-bold text-gray-900">¥13,719.20</div>
+          <div class="text-sm text-gray-500 mt-1">本月净支出（含退款冲减 ¥200）</div>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
+          <div class="text-3xl font-bold text-gray-900">28 笔</div>
+          <div class="text-sm text-gray-500 mt-1">有效交易笔数（5 月内）</div>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
+          <div class="text-3xl font-bold text-gray-900">¥489.97</div>
+          <div class="text-sm text-gray-500 mt-1">单笔平均金额</div>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
+          <div class="text-3xl font-bold text-gray-900">¥4,599.00</div>
+          <div class="text-sm text-gray-500 mt-1">最大单笔（05-09 显示器）</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 主要支出构成 -->
+    <section class="bg-white rounded-xl shadow-sm p-8 mb-6 border border-gray-100">
+      <h2 class="text-xl font-semibold text-gray-800 mb-4 border-b border-gray-200 pb-2">主要支出构成</h2>
+      <div class="grid md:grid-cols-2 gap-8">
+        <div class="relative h-64 md:h-80"><canvas id="chart_category_bar"></canvas></div>
+        <div class="relative h-64 md:h-80"><canvas id="chart_share_doughnut"></canvas></div>
+      </div>
+      <div class="overflow-x-auto mt-6">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-left text-gray-500 border-b border-gray-200">
+              <th class="py-2 pr-4">类别</th><th class="py-2 pr-4 text-right">净金额 (CNY)</th><th class="py-2 pr-4 text-right">占比</th><th class="py-2 pr-4 text-right">笔数</th><th class="py-2">备注</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 text-gray-700">
+            <tr><td class="py-2 pr-4">设备</td><td class="py-2 pr-4 text-right font-medium">4,399.00</td><td class="py-2 pr-4 text-right">32.1%</td><td class="py-2 pr-4 text-right">2</td><td class="py-2">显示器 4,599 − 支架退款 200</td></tr>
+            <tr><td class="py-2 pr-4">云服务</td><td class="py-2 pr-4 text-right font-medium">2,870.00</td><td class="py-2 pr-4 text-right">20.9%</td><td class="py-2 pr-4 text-right">3</td><td class="py-2">GPU 实例 1,890 为主</td></tr>
+            <tr><td class="py-2 pr-4">差旅</td><td class="py-2 pr-4 text-right font-medium">2,350.00</td><td class="py-2 pr-4 text-right">17.1%</td><td class="py-2 pr-4 text-right">1</td><td class="py-2">深圳出差机票+酒店</td></tr>
+            <tr><td class="py-2 pr-4">软件订阅</td><td class="py-2 pr-4 text-right font-medium">2,155.00</td><td class="py-2 pr-4 text-right">15.7%</td><td class="py-2 pr-4 text-right">4</td><td class="py-2">含年度安全审计 1,280、IDE 年费分摊 648</td></tr>
+            <tr><td class="py-2 pr-4">餐饮</td><td class="py-2 pr-4 text-right font-medium">826.50</td><td class="py-2 pr-4 text-right">6.0%</td><td class="py-2 pr-4 text-right">8</td><td class="py-2">单笔均值约 ¥103</td></tr>
+            <tr><td class="py-2 pr-4">办公耗材</td><td class="py-2 pr-4 text-right font-medium">456.20</td><td class="py-2 pr-4 text-right">3.3%</td><td class="py-2 pr-4 text-right">3</td><td class="py-2">—</td></tr>
+            <tr><td class="py-2 pr-4">交通</td><td class="py-2 pr-4 text-right font-medium">362.50</td><td class="py-2 pr-4 text-right">2.6%</td><td class="py-2 pr-4 text-right">6</td><td class="py-2">—</td></tr>
+            <tr class="bg-amber-50"><td class="py-2 pr-4">未分类</td><td class="py-2 pr-4 text-right font-medium">300.00</td><td class="py-2 pr-4 text-right">2.2%</td><td class="py-2 pr-4 text-right">1</td><td class="py-2">05-21 供应商杂费，类别缺失</td></tr>
+            <tr class="font-semibold text-gray-900 border-t-2 border-gray-300"><td class="py-2 pr-4">合计</td><td class="py-2 pr-4 text-right">13,719.20</td><td class="py-2 pr-4 text-right">100%</td><td class="py-2 pr-4 text-right">28</td><td class="py-2">净额口径</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. 关键洞察 -->
+    <section class="bg-white rounded-xl shadow-sm p-8 mb-6 border border-gray-100">
+      <h2 class="text-xl font-semibold text-gray-800 mb-4 border-b border-gray-200 pb-2">关键洞察</h2>
+      <div class="space-y-4">
+        <div class="border-l-4 border-blue-500 bg-blue-50 p-4 rounded-r-lg">
+          <p class="font-medium text-gray-900">一次性与年度性支出占比 63.2%，本月支出水平不代表常态</p>
+          <p class="text-sm text-gray-600 mt-1">显示器（净 4,399）、深圳差旅（2,350）、年度安全审计工具（1,280）、IDE 年费分摊（648）合计 ¥8,677。剔除后经常性月支出基线约 ¥5,042，可作为后续月份预算参考线。置信度：高。</p>
+        </div>
+        <div class="border-l-4 border-blue-500 bg-blue-50 p-4 rounded-r-lg">
+          <p class="font-medium text-gray-900">云服务为最大经常性开销，GPU 实例占其 65.9%</p>
+          <p class="text-sm text-gray-600 mt-1">云服务月支出 ¥2,870（GPU 1,890 + CDN 560 + 对象存储 420），约占经常性支出的 57%。若 GPU 实例非满负荷使用，按需/竞价实例方案存在明显优化空间。置信度：中（需结合用量数据验证）。</p>
+        </div>
+        <div class="border-l-4 border-blue-500 bg-blue-50 p-4 rounded-r-lg">
+          <p class="font-medium text-gray-900">日常类目（餐饮/交通/耗材）规模平稳可控</p>
+          <p class="text-sm text-gray-600 mt-1">三类合计 ¥1,645.20，占 12.0%；餐饮 8 笔、单笔最高 212（客户晚餐），无异常离群值。置信度：高。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 异常与需关注项 -->
+    <section class="bg-white rounded-xl shadow-sm p-8 mb-6 border border-gray-100">
+      <h2 class="text-xl font-semibold text-gray-800 mb-4 border-b border-gray-200 pb-2">异常与需关注项</h2>
+      <div class="space-y-4">
+        <div class="border-l-4 border-red-500 bg-red-50 p-4 rounded-r-lg">
+          <p class="font-medium text-gray-900">跨期补录记录（严重度：中）</p>
+          <p class="text-sm text-gray-600 mt-1">04-30「上月补录入账」餐饮 ¥158.00 属 4 月费用，已从本月统计中剔除。若按记账日期口径统计，本月合计为 ¥13,877.20。建议补录时同步调整所属期间，避免月度口径漂移。</p>
+        </div>
+        <div class="border-l-4 border-red-500 bg-red-50 p-4 rounded-r-lg">
+          <p class="font-medium text-gray-900">类别缺失记录（严重度：中）</p>
+          <p class="text-sm text-gray-600 mt-1">05-21「供应商杂费」¥300.00 未填写类别，暂计入"未分类"。建议明确归属（疑似办公耗材或服务采购），保证分类口径完整。</p>
+        </div>
+        <div class="border-l-4 border-red-500 bg-red-50 p-4 rounded-r-lg">
+          <p class="font-medium text-gray-900">负数金额（退款）记录（严重度：低）</p>
+          <p class="text-sm text-gray-600 mt-1">05-22 显示器支架退款 −¥200.00，已按净额冲减设备类支出。若财务要求收支分列，应单独列示退款流水。</p>
+        </div>
+        <div class="border-l-4 border-amber-500 bg-amber-50 p-4 rounded-r-lg">
+          <p class="font-medium text-gray-900">大额单笔支出提示（严重度：低）</p>
+          <p class="text-sm text-gray-600 mt-1">显示器 ¥4,599、差旅 ¥2,350、GPU 实例 ¥1,890、安全审计工具 ¥1,280 均超出单笔均值（约 ¥490）2 倍标准差以上，属计划内大额项，建议留存审批与凭证备查。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 数据附录与口径说明 -->
+    <section class="bg-white rounded-xl shadow-sm p-8 mb-6 border border-gray-100">
+      <h2 class="text-xl font-semibold text-gray-800 mb-4 border-b border-gray-200 pb-2">数据附录与口径说明</h2>
+      <ul class="list-disc pl-5 text-sm text-gray-600 space-y-1">
+        <li>数据来源：工作室费用流水 CSV，共 29 行原始记录；其中 1 行（2026-04-30）为跨期补录，不计入本月。</li>
+        <li>统计口径：净额口径（退款负数冲减对应类别）；货币单位 CNY。</li>
+        <li>统计摘要（5 月 28 笔）：均值 ¥489.97 ｜ 最小 −¥200.00 ｜ 最大 ¥4,599.00。</li>
+        <li>本数据集为单月横截面，无上月完整数据，未计算环比变化率；建议自 6 月起启用「本期 vs 上期」对比模式。</li>
+      </ul>
+    </section>
+  </main>
+
+  <!-- 页脚 -->
+  <footer class="max-w-5xl mx-auto px-6 py-8 mt-4 border-t border-gray-200 text-center text-sm text-gray-400">
+    <p>报告由 data_report_builder 自动生成</p>
+    <p>生成时间: 2026-06-12T01:35:00+08:00 | 质量得分: 88/100</p>
+  </footer>
+
+  <script>
+    const palette = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EF4444', '#06B6D4', '#6B7280', '#FBBF24'];
+    const cats = ['设备', '云服务', '差旅', '软件订阅', '餐饮', '办公耗材', '交通', '未分类'];
+    const vals = [4399.00, 2870.00, 2350.00, 2155.00, 826.50, 456.20, 362.50, 300.00];
+
+    new Chart(document.getElementById('chart_category_bar'), {
+      type: 'bar',
+      data: { labels: cats, datasets: [{ label: '净支出 (CNY)', data: vals, backgroundColor: palette }] },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: { title: { display: true, text: '各类别净支出排名' }, legend: { display: false } },
+        scales: { x: { title: { display: true, text: '金额 (CNY)' } } }
+      }
+    });
+
+    new Chart(document.getElementById('chart_share_doughnut'), {
+      type: 'doughnut',
+      data: {
+        labels: ['设备', '云服务', '差旅', '软件订阅', '其他（餐饮/耗材/交通/未分类）'],
+        datasets: [{ data: [4399.00, 2870.00, 2350.00, 2155.00, 1945.20], backgroundColor: ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#9CA3AF'] }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { title: { display: true, text: '支出占比（前四类占 85.8%）' }, legend: { position: 'bottom' } }
+      }
+    });
+
+    function downloadHTML() {
+      const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '风隐工作室-2026年5月费用摘要.html';
+      a.click();
+    }
+  </script>
+</body>
+</html>

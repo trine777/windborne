@@ -1,0 +1,58 @@
+%% =====================================================================
+%% windborne - State Machine: PAYMENT INTENT v2 (Payment BC, v3 gaps closed)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% SUPERSEDES state_payment.mmd (v1): v1 had only created->processing->settled|expired
+%% and flagged GAP-R (no mismatch/quarantine state). This v2 closes the amount loss-cluster.
+%% grammar=mermaid stateDiagram-v2 - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any label (a6 ★). NO semicolon in labels (no classDef here).
+%% Closes GAP-R (mismatched/quarantine) + GAP-S half (expired emits PaymentIntentExpired
+%% which Commerce consumes to expire the Order and free the amount slot).
+%% Mirrors L2 v3 state_payment_v3.mmd. NO silent settle on amount mismatch.
+%% =====================================================================
+stateDiagram-v2
+    direction LR
+
+    [*] --> created : Order.place + CreateIntent + AmountLock.hold
+
+    created --> processing : provider QR/redirect issued (BTCPay InvoiceProcessing)
+    created --> expired : intent TTL elapsed before any payment
+    processing --> expired : intent TTL elapsed before settlement
+
+    created --> settled : webhook (Vmianqian direct settle, sig OK + amount exact-match + slot owned)
+    processing --> settled : webhook sig OK AND amount exact-match AND slot owned
+    processing --> mismatched : webhook sig OK BUT amount under/over OR wrong slot
+    created --> mismatched : webhook sig OK BUT amount under/over OR wrong slot
+
+    settled --> [*]
+    expired --> [*]
+    refunded --> [*]
+
+    mismatched --> settled : operator reconciles underpay topup OR confirms slot
+    mismatched --> refunded : operator orders refund (overpay or unrecoverable)
+
+    note right of settled
+        settle-once terminal guard
+        idempotent by providerRef
+        emits PaymentSettled
+    end note
+    note right of expired
+        emits PaymentIntentExpired {intentId}
+        releases AmountLock + frees the amount slot
+        Commerce consumes (idem by intentId) then Order placed to expired (GAP-S closed)
+    end note
+    note right of mismatched
+        QUARANTINE terminal (no silent settle - GAP-R closed)
+        emits PaymentAmountMismatched {intentId, expected, paid, kind}
+        kind in (underpay, overpay, wrong_slot), escalates to operator review
+        never auto-credits the wrong amount
+    end note
+
+    %% -- LEGEND --
+    %% created    : intent minted, AmountLock reserved, awaiting payment
+    %% processing : payer has QR/redirect, webhook pending (BTCPay pre-state; Vmianqian may settle direct)
+    %% settled    : exact-match payment verified, settle-once, PaymentSettled (HAPPY terminal)
+    %% expired    : TTL swept before settlement, PaymentIntentExpired, slot freed (GAP-S terminal)
+    %% mismatched : sig-valid payment whose amount/slot does not match -> quarantine + operator escalate (GAP-R terminal)
+    %% refunded   : operator-resolved mismatch returned to payer (USDT via payout, WeChat manual) -> see seq_refund.mmd
+    %% Slot-exhaustion: a full unique-tail pool rejects the NEW order (ErrAmountSlotExhausted), never reuses a tail.
+    %% Arrow direction: source-state --> target-state (forward time); only operator reconcile edges go out of mismatched.

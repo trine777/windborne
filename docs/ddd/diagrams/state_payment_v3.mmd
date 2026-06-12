@@ -1,0 +1,53 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · PaymentIntent State Machine v3 (L2 gap-fix · a4 tactical) · medium=mermaid_stateDiagram
+%% ADDITIVE over v1. v1 had created->processing->settled only (implicit). This adds the
+%% loss-cluster terminals: expired (TTL) and mismatched/quarantine (amount mismatch · GAP-S+GAP-R).
+%% Closes: PaymentIntent has NO silent path; over/under/wrong-slot payment is quarantined, never settled silently.
+%% No mid-dot in labels. No semicolon in labels (classDef line exempt; none here). One arrow style. Legend below.
+%% ⚠️ v0.2 CORRECTED 2026-06-10: 删除 mismatched-->settled 与 mismatched-->refunded 出边及 refunded 态——
+%%   v0.2 退款已 descope（系统外邮件人工, PRICING §6 / delta_v4 §2.2）, mismatched 为吸收终态, 不自动退补。
+%%   现行权威: services/payment/diagrams/state_payment_intent.mmd（settled/expired/mismatched 三吸收终态）。
+%% ─────────────────────────────────────────────────────────────────────────
+stateDiagram-v2
+    direction LR
+
+    [*] --> created : Order.place + CreateIntent
+
+    created --> processing : provider QR/redirect issued + AmountLock taken
+    created --> expired : intent TTL elapsed before any payment
+    processing --> expired : intent TTL elapsed before settlement
+
+    processing --> settled : webhook sig OK AND amount exact-match AND slot owned
+    processing --> mismatched : webhook sig OK BUT amount under/over OR wrong slot
+
+    settled --> [*]
+    expired --> [*]
+    mismatched --> [*]
+
+    note right of settled
+        settle-once terminal guard
+        idempotent by providerRef
+        emits PaymentSettled
+    end note
+
+    note right of expired
+        emits PaymentIntentExpired
+        releases AmountLock + frees the amount slot
+        Commerce consumes then Order placed to expired
+    end note
+
+    note right of mismatched
+        QUARANTINE terminal (no silent settle)
+        emits PaymentAmountMismatched
+        escalates to operator review
+        never auto-credits the wrong amount
+    end note
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% created      : intent minted, AmountLock reserved, awaiting payment
+    %% processing   : payer has the QR/redirect, webhook pending
+    %% settled      : exact-match payment verified, settle-once, PaymentSettled emitted (HAPPY terminal)
+    %% expired      : TTL swept before settlement, PaymentIntentExpired emitted, slot freed (GAP-S terminal)
+    %% mismatched   : sig-valid payment whose amount/slot does not match -> quarantine, operator escalation (GAP-R terminal)
+    %% refunded     : REMOVED in v0.2 (refund descoped to out-of-system email manual, delta_v4 §2.2; seq_refund.mmd superseded)
+    %% Arrow direction: always source-state --> target-state (forward time). No backward edges -- all three terminals absorbing (v0.2).

@@ -1,0 +1,14 @@
+# Staging-only routing (ops_and_deploy §8.3 / ✅R2-5): everything -> one Discord channel.
+# Prod alertmanager.yml (Telegram, §3.2 ruling) is untouched.
+# __DISCORD_WEBHOOK_URL__ is rendered by the compose entrypoint sed (same mechanism as prod).
+route:
+  receiver: discord-staging
+  group_by: [alertname]
+  group_wait: 1m
+  repeat_interval: 12h
+
+receivers:
+  - name: discord-staging
+    discord_configs:
+      - webhook_url: __DISCORD_WEBHOOK_URL__
+        title: '[staging] {{ .CommonLabels.alertname }}'

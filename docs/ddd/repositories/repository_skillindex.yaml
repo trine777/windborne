@@ -1,0 +1,45 @@
+# a6 domain_event_spec.repository_contract · L2 DELTA · medium=openapi_yaml
+# Aggregate: SkillIndex (Discovery BC · 7th service · discovery_db)
+# ADDITIVE: new repository for the new Discovery BC. Domain-layer PORT; infra adapter in discovery/infra.
+# NOTE: SkillIndex stores an OPAQUE EmbeddingRef into the external Memory System (reached via RecallPort ACL).
+#       The Discovery domain never imports the memory/WM SDK.
+openapi: 3.0.3
+info:
+  title: SkillIndexRepository (Domain port)
+  version: "1.0.0"
+  x-bounded-context: discovery
+  x-aggregate-root: SkillIndex
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, discovery_db.skill_index)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-external-acl-ports:
+    - { port: RecallPort, external: "Memory System", direction: Inside_to_outside_via_port, note: "embed/recall; domain depends on port, not SDK" }
+    - { port: RerankPort, external: "World-Model", direction: Inside_to_outside_via_port, note: "rerank candidates -> RelevanceScore + reason" }
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.78 }
+x-domain-interface:
+  name: SkillIndexRepository
+  methods:
+    - signature: "FindBySkillId(ctx, SkillId) (*SkillIndex, error)"
+      maps_to: "findById(id) -> Aggregate?"
+    - signature: "Save(ctx, *SkillIndex) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "index() / reindex() idempotent per skillId via unique index; outbox release of SkillIndexed."
+    - signature: "ListActiveCandidates(ctx, limit) ([]SkillIndex, error)"
+      maps_to: "findById (read-model path for recall fan-in)"
+      notes: "read-only candidate set; recall ranking is delegated to RecallPort (Memory ACL), NOT computed here."
+    - signature: "Next-not-applicable"
+      maps_to: "nextIdentity() -> Id"
+      notes: "identity = SkillId (by-id ref to the published Forge Skill); SkillIndex does not mint its own id."
+x-acl-port-signatures:   # ports live in discovery/domain; adapters in discovery/infra (never imported by domain)
+  RecallPort:
+    - "Embed(ctx, text) (EmbeddingRef, error)              # -> memory upsert; opaque handle back"
+    - "Recall(ctx, EmbeddingRef, topK int) ([]CandidateSkill, error)  # memory vector recall, foreign model translated to VOs"
+  RerankPort:
+    - "Rerank(ctx, []CandidateSkill, BuyerIntent) ([]RelevanceScore, error)  # WM intent->capability reasoning + reason"
+paths:
+  /domain/discovery/skill-index/{skillId}:
+    get: { operationId: findBySkillId, responses: { "200": { description: SkillIndex hydrated }, "404": { description: ErrNotFound } } }
+    put: { operationId: save, responses: { "204": { description: indexed/reindexed + outbox SkillIndexed }, "409": { description: idempotency/unique(skillId) violation -> rollback } } }
+  /domain/discovery/skill-index/candidates:
+    get: { operationId: listActiveCandidates, responses: { "200": { description: active candidate SkillIndex set (recall fan-in) } } }

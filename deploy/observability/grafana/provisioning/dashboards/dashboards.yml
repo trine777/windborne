@@ -1,0 +1,13 @@
+# Dashboard provisioning: JSON files live in the repo and are mounted
+# read-only at /var/lib/grafana/dashboards (admin_console_spec §5).
+apiVersion: 1
+
+providers:
+  - name: windborne
+    orgId: 1
+    folder: Windborne
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

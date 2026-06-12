@@ -1,0 +1,30 @@
+# a6 domain_event_spec.repository_contract · medium=openapi_yaml
+# Aggregate: Entitlement (Entitlement BC)
+openapi: 3.0.3
+info:
+  title: EntitlementRepository (Domain port)
+  version: "1.0.0"
+  x-bounded-context: entitlement
+  x-aggregate-root: Entitlement
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, entitlement_db)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.8 }
+x-domain-interface:
+  name: EntitlementRepository
+  methods:
+    - signature: "FindById(ctx, EntitlementId) (*Entitlement, error)"
+      maps_to: "findById(id) -> Aggregate?"
+    - signature: "FindActive(ctx, AccountId, kind, ref) (*Entitlement, error)"
+      maps_to: "findById (access-check query path)"
+      notes: "used by /entitlements/check; active iff now in validity (subscription) or perpetual (course)."
+    - signature: "Save(ctx, *Entitlement) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "grant idempotent per (accountId, ref) via unique index; outbox release."
+    - signature: "NextEntitlementId() EntitlementId"
+      maps_to: "nextIdentity() -> Id"
+paths:
+  /domain/entitlement/{entitlementId}:
+    get: { operationId: findById, responses: { "200": { description: Entitlement hydrated }, "404": { description: ErrNotFound } } }
+    put: { operationId: save, responses: { "204": { description: saved + outbox }, "409": { description: idempotency/validity violation → rollback } } }

@@ -1,0 +1,87 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# a9 forge_diagram_contract · technical_diagram_forge.S0.1 · session=windborne
+# caller_family=ddd_design_forge · governance for the 10-diagram interaction set
+# ═══════════════════════════════════════════════════════════════════════════
+diagram_contract:
+  envelope:
+    producer: claude-opus-4-8
+    produced_at: "2026-06-09T00:00:00Z"
+    expires_at: "2027-06-09T00:00:00Z"     # 12-month TTL (diagram methodology stable)
+    recheck_at: "2026-12-09T00:00:00Z"
+    audience: [architect, engineer, ops]
+    source_intent: "Governance contract for windborne interaction-logic diagram set (grammar compat + embed + failure rollback + handoffs)"
+    source_kind: design_synthesis
+    confidence: 0.80
+
+  compatibility_promise:
+    grammar_version_stability_tier: stable
+    visual_grammar: mermaid
+    mermaid_supported_versions: ["v10", "v11"]
+    renderer_verified_with: "@mermaid-js/mermaid-cli@11.15.0 (10/10 -> SVG)"
+    diagram_types_used: [flowchart, sequenceDiagram, stateDiagram_v2]
+    versioning_protocol:
+      type: embedded_in_title
+      selected: embedded_in_title
+      rationale: "each .mmd carries a header comment block (family/session/audience/medium); the bundle is versioned with the caller's windborne session, not independently"
+
+  embedding_protocol:
+    markdown_embed_method: "fenced ```mermaid block in ARCHITECTURE.md / TECH_DESIGN.md / runbooks"
+    html_embed_method: "<img src='<id>.svg'> after consumer runtime render"
+    pdf_embed_method: "png_static + alt-text"
+    cross_caller_ref_format: "doc-link to raw_source/<id>.mmd + this contract version"
+
+  failure_rollback_protocol:
+    mid_dot_detection: "auto-scan U+00B7 in non-comment label lines at a6 + REAL renderer pass (mmdc) at a7; reject at a8 if any diagram fails to render. Final mid-dot count = 0 (verified)."
+    extra_modes_detected_this_run:
+      - "semicolon_in_label (critical): ';' in a sequence/state label is a statement separator -> breaks render. Sanitized to '-'/'then'/'/'. Recommend adding to organ_nail failure_modes for v0.2."
+      - "cjk_in_unquoted_label (major): CJK in unquoted seq/state labels is fragile; keep CJK only inside quoted node labels. Transliterated V免签 -> Vmianqian elsewhere."
+    critical_failure_rollback: "any non-rendering .mmd -> rollback to last-known-good source + re-sanitize; 24h notify caller (Pi5)"
+    renderer_incompat_fallback: "mermaid unicode/ascii export, or plantuml -utxt, if a target renderer lacks mermaid"
+
+  ecosystem_handoffs:
+    to_ddd_design_forge:
+      note: "these diagrams ADD failure/timeout/state coverage on top of the DDD happy-path sequences (event_flow.mmd/trade_flow.mmd). The MISSING_INTERACTIONS gaps should feed back into a ddd delta (events: PaymentIntentExpired consumer; ForgeJob reservation-expired transition; mismatch/quarantine state; refund/payout sagas)."
+      context_map_diagram_handoff: "raw_source/container.mmd (typed-edge container view)"
+      aggregate_class_diagram_handoff: "N/A (class detail stays in ddd aggregates.mmd; this set is interaction-level by ADR-002)"
+    to_backend_eng_spec_forge:
+      api_sequence_diagram_handoff: "raw_source/seq_recharge.mmd + seq_forge.mmd + seq_trade.mmd + seq_webhook.mmd (with explicit failure status codes: 402/403/409/503/400)"
+    to_architecture_forge:
+      container_c4_handoff: "raw_source/container.mmd"
+      data_flow_handoff: "raw_source/event_flow.mmd (topics + producers + consumers + idempotency keys)"
+    to_test_forge:
+      failure_mode_test_scenarios_handoff: >
+        Each red block + GAP-x is a test scenario: webhook sig-fail/amount-mismatch/dup (F1/F2/F4),
+        amount-slot exhaustion (F0), lock TTL expiry + order cancel (F3/GAP-S), forge reserve-reject (R0),
+        pipeline-fail release (R1), worker-crash sweep + job reconcile (R2/GAP-T), commit/release retry
+        idempotency (R3/GAP-U), recall/rerank errors (T0/T1), cold-index fallback (T2), grant-pending
+        download race (T3/GAP-X).
+
+  deprecation_protocol:
+    grace_period: 6_months
+    migration_target_definition: "if windborne DDD revises events/states (e.g. adds PaymentIntentExpired consumer), re-forge the affected .mmd; old version kept embedded until docs migrate"
+    cascade_notify_channels: [audit_log, downstream_caller_webhook]
+
+  cross_caller_governance:
+    output_repo: "warehouse/system_core/technical_diagram_forge/output/windborne/"
+    naming_convention: "<diagram_id>.mmd (raw_source/), ADR-NNN-<kebab>.adr.md (adrs/)"
+    breaking_change_protocol: "Pi4 6-month grace + cascade notify; a grammar break (e.g. mermaid v12 syntax change) triggers re-render verification before re-publish"
+
+  v2_batch:
+    produced_at: "2026-06-09T00:00:00Z"
+    scope: "Refresh to L2 v3 gap closures + fix 4 v1-review diagram errors (D1 fictitious edge / D2 forbidden verb / D3 missing topics+edge / D6 port attribution). Additive, supersede-not-delete."
+    render_verified: "22/22 .mmd render to SVG under @mermaid-js/mermaid-cli@11.15.0 (real renderer). 10 v1 carried + 12 v2/new."
+    new_check_added: "edge_fidelity (no-fictitious-edge + no-missing-key-interaction). The previous run lacked it. Full trace in fidelity_check.md; result: 0 fictitious edges remain (1 removed), 0 missing v3 interactions."
+    extra_modes_re_caught:
+      - "semicolon_in_label (critical): 5 sites in v2 files (seq_recharge_v2 x2, seq_refund, state_forge_v2, state_order_v2). Real-render pass FAILED 2 files; fixed to '-'/'.' and re-rendered green. Static scan alone would not have failed them."
+    superseded_diagrams:
+      - "container.mmd -> container_v2.mmd"
+      - "event_flow.mmd -> event_flow_v2.mmd"
+      - "seq_recharge.mmd -> seq_recharge_v2.mmd"
+      - "seq_trade.mmd -> seq_trade_v2.mmd"
+      - "state_payment.mmd -> state_payment_v2.mmd"
+      - "state_order.mmd -> state_order_v2.mmd"
+      - "state_forge.mmd -> state_forge_v2.mmd"
+    new_diagrams: [seq_payout.mmd, seq_login.mmd, seq_account_merge.mmd, seq_refund.mmd, state_payout.mmd]
+    still_open_after_v3: "GAP-Q (webhook dead-letter, L1 P2, deferred) + GAP-U/C5 code-enforcement residual (unique index + ledger lookup + ACL import-boundary lint). See MISSING_INTERACTIONS_v2.md §3."
+
+  audit_summary_ref: "see failure_guard_report.md (a6/a7 + §6 v2 addendum) + MISSING_INTERACTIONS.md (v1) + MISSING_INTERACTIONS_v2.md (v3 re-audit) + fidelity_check.md (★ edge-fidelity)"

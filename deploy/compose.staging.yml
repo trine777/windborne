@@ -1,0 +1,32 @@
+# Staging override (ops_and_deploy §8 / ✅R2-5).
+# Usage:
+#   docker compose -p windborne-staging \
+#     -f deploy/docker-compose.yml -f deploy/compose.staging.yml \
+#     --env-file .env.staging up -d
+#
+# Isolation comes from the compose project name (-p windborne-staging):
+# networks / volumes / containers are all prefixed, zero sharing with prod.
+# This file only overrides: host ports (80/443 -> 8080/8443, grafana 3001 -> 3002)
+# and the Alertmanager message channel (Telegram -> Discord webhook).
+
+services:
+  front-proxy:
+    ports: !override
+      - "8080:80"
+      - "8443:443"
+
+  grafana:
+    ports: !override
+      - "127.0.0.1:3002:3000"
+
+  alertmanager:
+    # staging channel = Discord (ops_and_deploy §8.3); prod Telegram routing untouched.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        sed -e "s|__DISCORD_WEBHOOK_URL__|$$STAGING_DISCORD_WEBHOOK_URL|g"
+        /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
+        && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+    volumes: !override
+      - ./observability/alertmanager/alertmanager.staging.yml:/etc/alertmanager/alertmanager.tmpl.yml:ro

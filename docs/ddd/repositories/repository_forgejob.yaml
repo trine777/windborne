@@ -1,0 +1,32 @@
+# a6 domain_event_spec.repository_contract · medium=openapi_yaml
+# Aggregate: ForgeJob (Forge BC) · child: Skill
+openapi: 3.0.3
+info:
+  title: ForgeJobRepository (Domain port)
+  version: "1.0.0"
+  x-bounded-context: forge
+  x-aggregate-root: ForgeJob
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, nailforge_db)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.78 }
+x-domain-interface:
+  name: ForgeJobRepository
+  methods:
+    - signature: "FindById(ctx, ForgeJobId) (*ForgeJob, error)"
+      maps_to: "findById(id) -> Aggregate?"
+    - signature: "Save(ctx, *ForgeJob) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "status machine + reservation linkage enforced in aggregate; Skill persisted as child; outbox release."
+    - signature: "NextForgeJobId() ForgeJobId"
+      maps_to: "nextIdentity() -> Id"
+  invariants_enforced_by_aggregate:
+    - "status machine pending->forging->done|failed|rejected"
+    - "done requires committed reservation; failed requires released reservation"
+    - "rejected never enters forging"
+  cross_aggregate_note: "Wallet reserve/commit/release is a SYNC call to WalletRepository's owning service via port, NOT an in-tx write to Wallet (separate aggregate, separate tx)."
+paths:
+  /domain/forge-job/{forgeJobId}:
+    get: { operationId: findById, responses: { "200": { description: ForgeJob + Skill }, "404": { description: ErrNotFound } } }
+    put: { operationId: save, responses: { "204": { description: saved + outbox }, "409": { description: status-machine violation → rollback } } }

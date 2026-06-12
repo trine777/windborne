@@ -1,0 +1,120 @@
+%% =====================================================================
+%% windborne - DB INTERACTION : RECHARGE (credits_pack) - db lifelines + outbox - v0.2 CORRECTED
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge
+%% diagram_type=data_flow rendered as sequenceDiagram - audience=engineer
+%% PURPOSE: surface the DATABASE + EXTERNAL + OUTBOX dimension that the v2
+%%   code-logic sequence (raw_source/seq_recharge_v2.mmd) left implicit.
+%%   Every service has a DB lifeline. Every save-aggregate-plus-write-outbox
+%%   happens in ONE transaction (save + outbox same tx solves dual-write).
+%%   The idempotency floor UNIQUE(account_id, ref_no) is drawn EXPLICITLY,
+%%   with the BEGIN / COMMIT boundary on the wallet credit.
+%% v0.2 CORRECTED (2026-06-10): OrderFulfilled aligned to the D7 locked shape
+%%   {account_id, kind: credits|file, ref(=order_no), amount_rmb?, asset_ref?}
+%%   per eng_spec/event_wire_spec.md 5.2 E8. Changes vs the pre-v0.2 draft:
+%%   kind=credits_pack becomes kind=credits (fulfilment-exit literal, not the
+%%   product kind), the credits=N field is REMOVED from the wire (account
+%%   computes credits = floor(amount_rmb x 100 / d) on consume, PRICING 1),
+%%   payload fields are snake_case (account_id / ref, not accountId / refNo).
+%% NO U+00B7 mid-dot in any rendered label (a6 ★). NO semicolon in labels.
+%% NO arrow glyph inside any label. Solid (->>) = REST sync / SQL,
+%%   dashed (-->>) = NATS async / relay / external reply.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor User
+    participant CM as Commerce
+    participant DBC as commerce_db
+    participant PM as Payment
+    participant DBP as payment_db
+    participant EXT as V免签 / BTCPay (external)
+    participant RLY as Outbox Relay
+    participant BUS as NATS JetStream
+    participant WL as Account (Wallet)
+    participant DBA as account_db
+
+    Note over User,DBA: HAPPY = blue - FAILURE / QUARANTINE = red. save aggregate + INSERT outbox in ONE tx.
+
+    rect rgb(232,240,254)
+    Note over User,DBP: Place order then create payment intent with a unique amount
+    User->>CM: POST /v1/orders {credits_pack, provider}
+    CM->>DBC: BEGIN
+    CM->>DBC: INSERT orders (status=placed, amount=snapshot)
+    CM->>DBC: INSERT outbox (OrderPlaced)
+    CM->>DBC: COMMIT
+    CM->>PM: REST sync CreateIntent(order)
+    PM->>DBP: BEGIN
+    PM->>DBP: SELECT free tail then INSERT amount_locks (unique tail, ttl) [INV no tail reuse]
+    PM->>DBP: INSERT payment_intents (status=created, expected_amount)
+    PM->>DBP: INSERT outbox (PaymentIntentCreated)
+    PM->>DBP: COMMIT
+    PM-->>CM: PayInfo {qr / redirect, providerRef}
+    CM-->>User: render QR / redirect
+    end
+
+    User->>EXT: pay on external rail (off-system)
+
+    rect rgb(232,240,254)
+    Note over EXT,DBA: Webhook then verify then EXACT amount-match then settle then fulfil then credit
+    EXT-->>PM: webhook (V免签 notify GET / BTCPay InvoiceSettled)
+    PM->>PM: verify signature (md5 / HMAC raw-bytes, constant-time)
+    PM->>DBP: SELECT payment_intents by intentId then check expected_amount == paid AND slot owned
+    PM->>DBP: BEGIN
+    PM->>DBP: UPDATE payment_intents SET status=settled [INV settle-once]
+    PM->>DBP: UPDATE amount_locks SET released
+    PM->>DBP: INSERT outbox (PaymentSettled)
+    PM->>DBP: COMMIT
+    PM-->>EXT: ack (V免签 MUST return literal success)
+    RLY-->>DBP: poll outbox WHERE sent_at IS NULL
+    RLY-->>BUS: publish PaymentSettled then UPDATE outbox SET sent_at
+    BUS-->>CM: PaymentSettled (durable, at-least-once)
+    CM->>DBC: BEGIN
+    CM->>DBC: UPDATE orders SET status=fulfilled [INV paid-once idempotent by orderNo]
+    CM->>DBC: INSERT outbox (OrderFulfilled kind=credits ref=order_no amount_rmb=N) [D7 - no credits field]
+    CM->>DBC: COMMIT
+    RLY-->>DBC: poll outbox then publish then mark sent_at
+    BUS-->>WL: OrderFulfilled {account_id, kind=credits, ref=order_no, amount_rmb=N}
+    WL->>WL: compute credits = floor(amount_rmb x 100 / d) [discount tier d per PRICING, consumer-side per D7]
+    WL->>DBA: BEGIN
+    WL->>DBA: SELECT 1 FROM credit_ledger WHERE account_id AND ref_no [idempotency lookup]
+    WL->>DBA: UPDATE wallets SET balance = balance + credits
+    WL->>DBA: INSERT credit_ledger (delta=+credits, reason=recharge, ref_no=order_no) [UNIQUE(account_id, ref_no)]
+    WL->>DBA: INSERT outbox (WalletCredited)
+    WL->>DBA: COMMIT
+    Note over WL,DBA: credits credited exactly once - second delivery hits UNIQUE(account_id, ref_no)
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,DBP: FAILURE F1 - signature verify FAIL (no settle, no row change, no outbox)
+    EXT-->>PM: webhook (tampered / wrong key)
+    PM->>PM: verify signature MISMATCH
+    PM-->>EXT: V免签 do NOT return success (re-notify) / BTCPay 400
+    PM->>PM: log + alert (no UPDATE, no outbox row)
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,DBP: QUARANTINE F2 - sig OK BUT amount under/over OR wrong slot (never settle)
+    EXT-->>PM: webhook (paid != expected OR wrong slot)
+    PM->>DBP: BEGIN
+    PM->>DBP: UPDATE payment_intents SET status=mismatched, paid_amount, mismatch_kind
+    PM->>DBP: INSERT outbox (PaymentAmountMismatched)
+    PM->>DBP: COMMIT
+    PM->>PM: escalate to operator [INV never auto-settle a wrong amount]
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,DBC: TIMEOUT F3 - user never pays then intent TTL expires (frees slot)
+    PM->>DBP: scheduler sweep then BEGIN
+    PM->>DBP: UPDATE payment_intents SET status=expired then UPDATE amount_locks SET released
+    PM->>DBP: INSERT outbox (PaymentIntentExpired)
+    PM->>DBP: COMMIT
+    BUS-->>CM: PaymentIntentExpired (durable, via relay)
+    CM->>DBC: UPDATE orders SET status=expired [INV idempotent by intentId]
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,DBA: DUPLICATE F4 - provider re-delivers settled webhook then idempotent no-op
+    EXT-->>PM: webhook (REPEAT of already-settled intent)
+    PM->>DBP: SELECT payment_intents shows status=settled then no-op
+    PM-->>EXT: success (idempotent ack)
+    Note over WL,DBA: even if OrderFulfilled re-delivered the credit_ledger UNIQUE(account_id, ref_no) blocks a double-credit
+    end

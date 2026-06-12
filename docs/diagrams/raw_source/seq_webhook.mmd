@@ -1,0 +1,65 @@
+%% =====================================================================
+%% windborne - Sequence: WEBHOOK VERIFICATION (V免签 + BTCPay) -> payment.settled
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid sequenceDiagram · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Two rails, two signature schemes. Focus on verify success AND failure ack semantics.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    participant WX as V免签 monitor (WeChat)
+    participant BP as BTCPay (USDt TRON)
+    participant PM as Payment (webhook handler)
+    participant SV as SignatureVerifier (domain svc)
+    participant LK as AmountLock / Intent
+    participant BUS as NATS JetStream (outbox)
+
+    Note over WX,BUS: RAIL A = V免签 (md5, return literal success) - RAIL B = BTCPay (HMAC raw-bytes)
+
+    rect rgb(232,240,254)
+    Note over WX,BUS: RAIL A - V免签 notify (GET) success path
+    WX->>PM: GET /webhooks/wechat {payId, param, type, price, reallyPrice, sign}
+    PM->>SV: md5(payId+param+type+price+reallyPrice+key) == sign ?
+    SV-->>PM: match
+    PM->>LK: amount-match expectedAmount == reallyPrice then settle-once
+    PM-->>BUS: PaymentSettled {orderNo, paidAmount}
+    PM-->>WX: body = "success" (UTF-8 literal, NOT http 200 alone)
+    end
+
+    rect rgb(253,226,226)
+    Note over WX,PM: RAIL A failure - md5 mismatch OR integer price (no decimals)
+    WX->>PM: GET /webhooks/wechat (bad sign / price "100" not "100.00")
+    PM->>SV: verify -> MISMATCH
+    SV-->>PM: fail
+    PM-->>WX: NOT "success" (provider marks notify failed -> will re-notify)
+    Note over PM: no settle, no event. GAP-Q: bounded re-notify / dead-letter unspecified
+    end
+
+    rect rgb(232,240,254)
+    Note over BP,BUS: RAIL B - BTCPay InvoiceSettled success path
+    BP->>PM: POST /webhooks/usdt (raw body) + header BTCPAY-SIG
+    PM->>SV: HMAC_SHA256(rawBytes, webhookSecret) == sig ? (constant-time)
+    SV-->>PM: match
+    PM->>PM: event type == InvoiceSettled ? (ignore InvoiceCreated/Processing)
+    PM->>LK: find order by metadata.orderId then settle-once
+    PM-->>BUS: PaymentSettled {orderNo, paidAmount}
+    PM-->>BP: 200 OK
+    end
+
+    rect rgb(253,226,226)
+    Note over BP,PM: RAIL B failure - HMAC mismatch OR re-serialized body
+    BP->>PM: POST /webhooks/usdt (tampered, or body re-encoded breaking HMAC)
+    PM->>SV: HMAC(rawBytes) -> MISMATCH
+    SV-->>PM: fail
+    PM-->>BP: 400 (reject - BTCPay retries per its own schedule)
+    Note over PM: GAP-Q: our own retry/dead-letter ledger for repeatedly-failing webhooks unspecified
+    end
+
+    rect rgb(253,226,226)
+    Note over WX,BUS: BOTH rails - duplicate delivery (at-least-once) -> idempotent
+    WX->>PM: re-notify (already settled intent)
+    PM->>LK: Intent already settled -> no-op
+    PM-->>WX: "success" again (idempotent ack - no second PaymentSettled)
+    BP->>PM: re-deliver InvoiceSettled (already settled)
+    PM-->>BP: 200 (no duplicate event published)
+    end

@@ -1,0 +1,116 @@
+{
+  "uid": "windborne-overview",
+  "title": "Windborne Overview",
+  "tags": ["windborne"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Service Up",
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [{ "expr": "up", "legendFormat": "{{job}}", "instant": true }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "textMode": "value_and_name" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] },
+          "mappings": [{ "type": "value", "options": { "0": { "text": "DOWN" }, "1": { "text": "UP" } } }]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP 5xx rate by service (req/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [{ "expr": "sum by (service) (rate(http_requests_total{status_code=~\"5..\"}[5m]))", "legendFormat": "{{service}}" }],
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP p99 latency by service",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [{ "expr": "histogram_quantile(0.99, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m])))", "legendFormat": "{{service}}" }],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Registrations (24h)",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [{ "expr": "sum(increase(auth_registrations_total[24h]))", "instant": true }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Orders placed / paid / fulfilled (24h)",
+      "gridPos": { "h": 5, "w": 12, "x": 6, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [
+        { "expr": "sum(increase(orders_placed_total[24h]))", "legendFormat": "placed", "instant": true },
+        { "expr": "sum(increase(orders_paid_total[24h]))", "legendFormat": "paid", "instant": true },
+        { "expr": "sum(increase(orders_fulfilled_total[24h]))", "legendFormat": "fulfilled", "instant": true }
+      ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "textMode": "value_and_name" }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Payment success ratio (24h)",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [{ "expr": "sum(increase(payments_settled_total[24h])) / sum(increase(payments_intent_created_total[24h]))", "instant": true }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "max": 1 }, "overrides": [] }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Forge jobs by terminal status (rate 1h)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 18 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [{ "expr": "sum by (status) (increase(forge_jobs_total[1h]))", "legendFormat": "{{status}}" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "DeepSeek tokens (1h) & cost (USD, 24h)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 18 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [
+        { "expr": "sum by (direction) (increase(forge_deepseek_tokens_total[1h]))", "legendFormat": "tokens {{direction}}" },
+        { "expr": "sum(increase(forge_deepseek_cost_usd_total[24h]))", "legendFormat": "cost usd 24h" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Outbox backlog & dead events",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 26 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [
+        { "expr": "sum by (service) (outbox_unsent_rows)", "legendFormat": "outbox {{service}}" },
+        { "expr": "sum by (service) (dead_events_total)", "legendFormat": "dead {{service}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "LLM relay per-key requests (1h) & inflight",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 26 },
+      "datasource": { "type": "prometheus", "uid": "windborne-prometheus" },
+      "targets": [
+        { "expr": "sum by (key_idx, code) (increase(relay_requests_total[1h]))", "legendFormat": "key{{key_idx}} {{code}}" },
+        { "expr": "sum by (key_idx) (relay_inflight)", "legendFormat": "key{{key_idx}} inflight" }
+      ]
+    }
+  ]
+}

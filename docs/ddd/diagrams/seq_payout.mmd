@@ -1,0 +1,76 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Payout Sequence (L2 gap-fix v3 · a6 tactical) · medium=mermaid_sequence
+%% GAP-Y · USDT payout (L1 first-class P1). requested -> signing -> broadcast -> confirmed | failed | frozen.
+%% PayoutProvider is an ACL port (TRON sign + broadcast). Payment domain never imports the TRON SDK.
+%% Idempotent by payoutNo. Hot wallet debited ONLY after on-chain confirmation.
+%% Events past-tense + EventMetadata (event_id occurred_at causation_id correlation_id version).
+%% No mid-dot in labels. No semicolon in labels. One arrow convention (-->> reply, ->> call).
+%% ─────────────────────────────────────────────────────────────────────────
+sequenceDiagram
+    autonumber
+    actor Operator
+    participant GW as Gateway
+    participant PAY as Payment Payout
+    participant ACLP as [ACL] PayoutProvider
+    participant TRON as TRON network (external)
+    participant BUS as NATS JetStream (outbox)
+
+    rect rgb(232,240,254)
+    Note over Operator,BUS: Payout request (idempotent by payoutNo)
+    Operator->>GW: POST /v1/payouts {payoutNo, toAddress, amount}
+    GW->>PAY: requestPayout(payoutNo, toAddress, amount)
+    PAY->>PAY: Payout.request() [INV idempotent by payoutNo, re-request returns prior]
+    PAY-->>BUS: PayoutRequested {payoutNo, toAddress, amount}
+    end
+
+    rect rgb(255,247,230)
+    Note over PAY,TRON: Preflight guards before any signing
+    alt hot-wallet balance insufficient
+        PAY->>PAY: Payout to failed [INV no debit]
+        PAY-->>BUS: PayoutFailed {payoutNo, reason=insufficient_hot_wallet}
+        PAY-->>Operator: 409 insufficient hot wallet (top up then retry same payoutNo)
+    else address flagged or over policy cap
+        PAY->>PAY: Payout to frozen
+        PAY-->>BUS: PayoutFrozen {payoutNo, reason=address_flagged}
+        PAY-->>Operator: 423 frozen (operator review)
+    else preflight clean
+        PAY->>PAY: Payout to signing
+        PAY->>ACLP: sign(toAddress, amount, payoutNo)
+        ACLP->>TRON: submit signed TRC20 transfer
+        alt signing or submit rejected
+            TRON-->>ACLP: reject
+            ACLP-->>PAY: SignError
+            PAY->>PAY: Payout to failed
+            PAY-->>BUS: PayoutFailed {payoutNo, reason=signing_error}
+        else submitted
+            TRON-->>ACLP: txHash (pending)
+            ACLP-->>PAY: txHash
+            PAY->>PAY: Payout to broadcast [INV txHash is on-chain idempotency anchor]
+            PAY-->>BUS: PayoutBroadcast {payoutNo, txHash}
+        end
+    end
+    end
+
+    rect rgb(232,251,232)
+    Note over PAY,TRON: Confirmation poll (rebroadcast on drop, bounded retries)
+    loop until confirmations threshold OR max retries
+        PAY->>ACLP: getConfirmations(txHash)
+        ACLP->>TRON: query tx status
+        TRON-->>ACLP: confirmations n
+        ACLP-->>PAY: n
+        alt tx dropped
+            PAY->>ACLP: rebroadcast(txHash) [backoff]
+        end
+    end
+    alt confirmations reached threshold
+        PAY->>PAY: Payout.confirm() [INV debit hot wallet exactly once now]
+        PAY-->>BUS: PayoutConfirmed {payoutNo, txHash, confirmations}
+        PAY-->>Operator: payout confirmed
+    else max rebroadcast retries exhausted
+        PAY->>PAY: Payout to failed
+        PAY-->>BUS: PayoutFailed {payoutNo, reason=broadcast_failed}
+        PAY-->>Operator: payout failed (no debit, safe to re-request)
+    end
+    end
+
+    Note over PAY: Payment domain depends on PayoutProvider port only. TRON SDK lives in payment/infra adapter (never imported by domain).

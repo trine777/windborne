@@ -1,0 +1,24 @@
+# observability_spec §4: A7-A11 wallet/account/commerce funnel.
+groups:
+  - name: wallet
+    rules:
+      - alert: ttl_release_spike
+        expr: increase(wallet_releases_total{cause="ttl_sweep"}[30m]) > 3
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/reservations.md }
+      - alert: late_commit_rejected
+        expr: increase(late_commit_rejected_total[10m]) > 0
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/late_commit.md }
+      - alert: refresh_reuse
+        expr: increase(refresh_reuse_total[10m]) > 0
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/refresh_reuse.md }
+      - alert: ledger_invariant_violation
+        expr: ledger_invariant_violations > 0
+        labels: { severity: page }
+        annotations: { runbook: runbooks/ledger_invariant.md }
+      - alert: fulfill_saga_stuck
+        expr: histogram_quantile(0.99, rate(fulfill_lag_seconds_bucket[30m])) > 300
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/fulfill_saga.md }

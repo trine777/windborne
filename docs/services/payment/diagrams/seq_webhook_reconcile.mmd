@@ -1,0 +1,87 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - payment L3 - Webhook Verify and Reconcile - medium=mermaid sequenceDiagram
+%% audience=engineer - caller_family=other (payment service L3) - forged by technical_diagram_forge.S0.1
+%% SOURCE: docs/services/payment/tech_design.md S5.1 (V免签 md5) + S5.2 (BTCPay HMAC) + S6.2 (reconcile) + S2.1.
+%% Two rails into one reconcile core: WeChat V免签 (md5 + amount key, GET notify) and BTCPay (HMAC raw-bytes, InvoiceSettled).
+%% Pipeline: verify signature -> locate intent by amount key or metadata.orderId -> confirmation threshold (USDT only)
+%%   -> EXACT amount match including delta -> settle / mismatch quarantine. TTL sweep handles expired.
+%% Invariants: sign-first, settle-once, amount-as-key, no-silent-settle.
+%% LINT: no U+00B7 mid-dot in labels - no semicolon in labels - balanced parentheses - one arrow style family.
+%%   Solid (->>) = sync call / inbound notify - dashed (-->>) = reply / outbox emit. No arrow glyph inside labels.
+%% ─────────────────────────────────────────────────────────────────────────
+sequenceDiagram
+    autonumber
+    participant VMQ as V免签 server
+    participant BTC as BTCPay server
+    participant PAY as Payment handler
+    participant DOM as PaymentIntent (domain)
+    participant DBP as payment_db
+    participant SWP as TTL sweep worker
+    participant BUS as Outbox then NATS
+
+    Note over VMQ,BUS: sign-first then exact amount-match then settle-once. A wrong amount is quarantined, never silently settled.
+
+    rect rgb(232,240,254)
+    Note over VMQ,PAY: WeChat V免签 rail - GET notify - md5 over ordered fields + comm key
+    VMQ->>PAY: notify GET {payId, param, type, price, reallyPrice, sign}
+    PAY->>PAY: verify md5(payId + param + type + price + reallyPrice + key) == sign
+    alt sign invalid
+        PAY-->>VMQ: do NOT return success (server re-notifies) then log + alert - no row changed
+    else sign OK
+        PAY->>DBP: locate PaymentIntent by (provider, providerRef) - amount-as-key tail identifies the order
+        Note over PAY,DBP: V免签 has no confirmation step - go straight to exact amount match
+    end
+    end
+
+    rect rgb(232,251,232)
+    Note over BTC,PAY: BTCPay USDt rail - POST webhook - HMAC-SHA256 over RAW bytes
+    BTC->>PAY: webhook header BTCPAY-SIG = sha256 HMAC_SHA256(rawBody, webhookSecret) + body
+    PAY->>PAY: recompute HMAC on RAW bytes then constant-time compare
+    alt HMAC mismatch
+        PAY-->>BTC: 400 then log + alert - no row changed
+    else HMAC OK
+        alt event is not InvoiceSettled
+            PAY-->>BTC: 200 ignore (act only on InvoiceSettled, skip InvoiceCreated and InvoiceProcessing)
+        else event is InvoiceSettled
+            PAY->>DBP: locate PaymentIntent by metadata.orderId + invoiceId
+            PAY->>PAY: confirmation count reached threshold (BTCPay default 1) before settling
+        end
+    end
+    end
+
+    rect rgb(255,236,236)
+    Note over PAY,BUS: shared reconcile core - exact amount match (including delta) then settle-once OR quarantine
+    PAY->>DOM: reconcile(paid_amount)
+    alt already settled (repeat webhook)
+        DOM-->>PAY: idempotent no-op
+        PAY-->>VMQ: return literal success (BTCPay returns 200) - no second event
+    else paid exact-match expected (base + delta) AND slot owned AND not yet settled
+        PAY->>DOM: PaymentIntent.settle()
+        PAY->>DBP: BEGIN then UPDATE intent settled + UPDATE amount_lock released + INSERT outbox PaymentSettled then COMMIT
+        DBP-->>PAY: committed (same tx)
+        PAY-->>BUS: PaymentSettled {order_no, amount} then Commerce sets order paid
+        PAY-->>VMQ: return literal success (BTCPay returns 200)
+    else underpay OR overpay OR wrong_slot
+        PAY->>DOM: PaymentIntent.quarantine(paid, kind)
+        PAY->>DBP: BEGIN then UPDATE intent mismatched + mismatch_kind + UPDATE amount_lock released + INSERT outbox then COMMIT
+        PAY-->>BUS: PaymentAmountMismatched {intent_id, expected, paid, kind} then operator email manual
+        Note over PAY,BUS: no-silent-settle - never sets settled on a wrong amount and never auto-refunds (Refund out of system)
+    end
+    end
+
+    rect rgb(245,245,245)
+    Note over SWP,BUS: TTL sweep - payer never paid within the intent TTL
+    SWP->>DBP: scan ix_intents_sweep (state in created or processing AND expires_at < now)
+    SWP->>DOM: PaymentIntent.expire()
+    SWP->>DBP: BEGIN then UPDATE intent expired + release amount_lock + INSERT outbox then COMMIT
+    SWP-->>BUS: PaymentIntentExpired {intent_id, order_no} then Commerce cancels the order and the delta slot is freed
+    end
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% Solid arrow (->>) = synchronous inbound notify or call or SQL - Dashed arrow (-->>) = reply or outbox/NATS emit.
+    %% Blue rect = WeChat rail - Green rect = BTCPay rail - Red rect = shared reconcile core - Grey rect = TTL sweep.
+    %% sign-first   : no row is changed and no outbox is written until the signature verifies (md5 for V免签, HMAC raw-bytes for BTCPay).
+    %% amount-as-key: the intent is located by the exact amount (base + unique delta) or by metadata.orderId, never by a free-text memo.
+    %% settle-once  : a repeat webhook on an already-settled intent is an idempotent no-op that still returns success.
+    %% no-silent-settle: any amount that is not an exact match (underpay/overpay/wrong_slot) goes to mismatched quarantine, never settled.
+    %% confirmation : only the USDT (BTCPay) rail waits for an on-chain confirmation threshold - the WeChat rail has no such step.

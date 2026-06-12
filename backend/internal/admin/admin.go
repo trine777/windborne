@@ -1,0 +1,246 @@
+package admin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/windborne/backend/internal/shared/config"
+	"github.com/windborne/backend/internal/shared/httpapi"
+	"github.com/windborne/backend/internal/shared/idem"
+	"github.com/windborne/backend/internal/shared/internalclient"
+)
+
+const (
+	maxContentChars = 4000
+	maxContactChars = 200
+)
+
+var validCategories = map[string]bool{
+	"general": true, "bug": true, "billing": true, "feature": true, "abuse": true,
+}
+
+var validStatuses = map[string]bool{
+	"new": true, "triaged": true, "resolved": true,
+}
+
+// IdemStore is the shared Idempotency-Key dedup floor (api_spec §0).
+type IdemStore interface {
+	Begin(ctx context.Context, key, endpoint, accountID, requestHash string) (replay bool, response []byte, err error)
+	Complete(ctx context.Context, key string, response any) error
+}
+
+type Handler struct {
+	cfg    config.Config
+	store  FeedbackStore
+	idem   IdemStore
+	prom   PromQuerier
+	forge  *internalclient.Client // nailforge proxy (SetForgeClient); nil = 503
+	logger *slog.Logger
+	now    func() time.Time
+	newID  func() string
+}
+
+func New(cfg config.Config, store FeedbackStore, idemStore IdemStore, prom PromQuerier, logger *slog.Logger) *Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Handler{
+		cfg:    cfg,
+		store:  store,
+		idem:   idemStore,
+		prom:   prom,
+		logger: logger,
+		now:    time.Now,
+		newID:  uuid.NewString,
+	}
+}
+
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/feedback", h.createFeedback)
+	mux.HandleFunc("GET /admin/feedback", h.listFeedback)
+	mux.HandleFunc("GET /admin/feedback/{id}", h.getFeedback)
+	mux.HandleFunc("POST /admin/feedback/{id}/status", h.updateFeedbackStatus)
+	mux.HandleFunc("GET /admin/llm/keys", h.llmKeys)
+	mux.HandleFunc("GET /admin/overview", h.overview)
+	// Quality-source supply observation (forge_order_loop_spec §10.3):
+	// which domains are short of ore, ranked by recurrence.
+	mux.HandleFunc("GET /admin/material-requests", h.materialRequests)
+}
+
+// GuardAdmin enforces X-Admin-Token on /admin/** (admin_console_spec §2:
+// a dedicated secret, deliberately distinct from INTERNAL_TOKEN).
+func GuardAdmin(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/admin/") || r.URL.Path == "/admin" {
+			if token == "" || r.Header.Get("X-Admin-Token") != token {
+				httpapi.ErrorCode(w, httpapi.CodeForbidden, "admin token required")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Handler) createFeedback(w http.ResponseWriter, r *http.Request) {
+	accountID := strings.TrimSpace(r.Header.Get("X-Account-Id"))
+	if accountID == "" {
+		httpapi.ErrorCode(w, httpapi.CodeAuthFailed, "missing account identity")
+		return
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "unreadable request body")
+		return
+	}
+	var req struct {
+		Category string `json:"category"`
+		Content  string `json:"content"`
+		Contact  string `json:"contact"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "request body is not valid JSON")
+		return
+	}
+	req.Content = strings.TrimSpace(req.Content)
+	req.Contact = strings.TrimSpace(req.Contact)
+	if req.Category == "" {
+		req.Category = "general"
+	}
+	switch {
+	case req.Content == "" || len([]rune(req.Content)) > maxContentChars:
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "content must be 1..4000 characters")
+		return
+	case !validCategories[req.Category]:
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "category must be one of general,bug,billing,feature,abuse")
+		return
+	case len([]rune(req.Contact)) > maxContactChars:
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "contact must be at most 200 characters")
+		return
+	}
+
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key != "" {
+		requestHash := idem.HashRequest(append([]byte(accountID+"\x00"), raw...))
+		replay, saved, err := h.idem.Begin(r.Context(), key, "/v1/feedback", accountID, requestHash)
+		if errors.Is(err, idem.ErrKeyConflict) {
+			httpapi.ErrorCode(w, httpapi.CodeValidationError, "Idempotency-Key was reused with a different request")
+			return
+		}
+		if err != nil {
+			httpapi.Error(w, http.StatusInternalServerError, "InternalError", "internal error")
+			return
+		}
+		if replay {
+			if saved == nil {
+				httpapi.ErrorCode(w, httpapi.CodeValidationError, "request with this Idempotency-Key is still in flight")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(saved)
+			return
+		}
+	}
+
+	fb := Feedback{
+		ID:        h.newID(),
+		AccountID: accountID,
+		Category:  req.Category,
+		Content:   req.Content,
+		Contact:   req.Contact,
+		Status:    "new",
+		CreatedAt: h.now().UTC(),
+	}
+	fb.UpdatedAt = fb.CreatedAt
+	if err := h.store.Insert(r.Context(), fb); err != nil {
+		httpapi.Error(w, http.StatusInternalServerError, "InternalError", "internal error")
+		return
+	}
+	resp := map[string]any{
+		"feedback_id": fb.ID,
+		"status":      fb.Status,
+		"created_at":  fb.CreatedAt,
+	}
+	if key != "" {
+		_ = h.idem.Complete(r.Context(), key, resp)
+	}
+	httpapi.JSON(w, http.StatusCreated, resp)
+}
+
+func (h *Handler) listFeedback(w http.ResponseWriter, r *http.Request) {
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	if status != "" && !validStatuses[status] {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "status must be one of new,triaged,resolved")
+		return
+	}
+	cursor, limit, err := httpapi.ParsePage(r)
+	if err != nil {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, err.Error())
+		return
+	}
+	items, err := h.store.List(r.Context(), status, cursor, limit)
+	if err != nil {
+		httpapi.Error(w, http.StatusInternalServerError, "InternalError", "internal error")
+		return
+	}
+	page := httpapi.NewPage(items, limit, func(fb Feedback) (time.Time, string) {
+		return fb.CreatedAt, fb.ID
+	})
+	httpapi.JSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) getFeedback(w http.ResponseWriter, r *http.Request) {
+	fb, err := h.store.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, fb)
+}
+
+func (h *Handler) updateFeedbackStatus(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Status string `json:"status"`
+		Note   string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "request body is not valid JSON")
+		return
+	}
+	if !validStatuses[req.Status] {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "status must be one of new,triaged,resolved")
+		return
+	}
+	fb, err := h.store.UpdateStatus(r.Context(), r.PathValue("id"), req.Status, strings.TrimSpace(req.Note))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	// Operator action audit line (SECURITY_DESIGN S3 precedent). The
+	// note is operator-authored, not user PII.
+	h.logger.Info("feedback status transition",
+		slog.Bool("audit", true),
+		slog.String("feedback_id", fb.ID),
+		slog.String("status", fb.Status),
+		slog.String("note", strings.TrimSpace(req.Note)))
+	httpapi.JSON(w, http.StatusOK, fb)
+}
+
+func writeStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		httpapi.ErrorCode(w, httpapi.CodeErrNotFound, "feedback not found")
+	case errors.Is(err, ErrInvalidTransition):
+		httpapi.ErrorCode(w, httpapi.CodeIdentityConflict, err.Error())
+	default:
+		httpapi.Error(w, http.StatusInternalServerError, "InternalError", "internal error")
+	}
+}

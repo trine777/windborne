@@ -1,0 +1,87 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# a9 forge_ddd_contract · output=ddd_contract · windborne
+# Governance contract: ubiquitous language drift + BC evolution + ACL + 4 handoffs + deprecation cascade
+# ═══════════════════════════════════════════════════════════════════════════
+ddd_contract:
+  envelope:
+    producer: claude-opus-4-8
+    produced_at: "2026-06-09T00:00:00Z"
+    expires_at: "2027-06-09T00:00:00Z"     # 12-month TTL (DDD stable methodology)
+    recheck_at: "2026-12-09T00:00:00Z"
+    audience: [domain_architect, tech_lead_reviewing_aggregate, backend_engineer_implementing_ddd, business_expert_glossary_signer]
+    source_intent: "windborne DDD governance contract"
+    source_kind: design_synthesis
+    confidence: 0.75
+
+  compatibility_promise:
+    ubiquitous_language_stability_tier: beta   # single founder, pre-revenue; terms stabilizing, not yet stable
+    bounded_context_boundary_versioning: semver   # each BC's public API (REST + event schema) is semver'd
+    aggregate_invariant_evolution_policy: >
+      Invariants are additive-only within a major version. Loosening a money/credits invariant
+      (e.g. allowing negative balance) is a MAJOR change requiring an ADR superseding ADR-002.
+      Tightening (new check) is MINOR but must ship a backfill/validation migration.
+    domain_event_schema_versioning_policy: >
+      Events carry `version` in EventMetadata. Add fields = backward-compatible (consumers ignore unknown).
+      Remove/rename a field or change semantics = new event `version`; old + new published in parallel
+      during the grace window. Past-tense name is immutable once published.
+
+  ubiquitous_language_drift_handling:
+    detection: business_expert_review_monthly   # founder self-review monthly (no external expert; see glossary Pi3 note)
+    drift_threshold: "drift_risk_terms > 5% of total_terms"   # currently 4/30 = 13% -> ALREADY over threshold (Wallet/Credits/Reservation/Forge)
+    current_drift_watch: [Wallet, Credits, Reservation, Forge]   # aliases_forbidden enforced in glossary + code review
+    cascade_grace_period: 3_months
+    cascade_notify_within: 24h   # Pi5: a term rename cascades to glossary + code + ADR within 24h notify
+    cascade_channels: [audit_log, glossary_changelog, downstream_caller_webhook]
+
+  bounded_context_evolution:
+    new_context_protocol: >
+      A new BC is justified only by a distinct ubiquitous language + independent invariants + its own db.
+      Must add: context entry in bounded_context_spec, a context_map edge with mapping_pattern + rationale,
+      and an ADR. Single-user scope lock (ARCHITECTURE.md §0) must be re-checked: no tenant/team/RBAC/tier BCs.
+    context_split_protocol: >
+      Split when an aggregate set inside one BC grows two independent invariant clusters (e.g. Wallet vs Identity
+      already pre-split as subdomains inside Account). Concretely: extract Wallet into wallet-svc only when
+      load demands (L1 fallback "量大再拆"); migrate tables + events, keep event names, add ACL if language diverges.
+    context_merge_protocol: >
+      Merge two BCs when they share >70% vocabulary and always change together and never scale independently.
+      Unlikely here; payment/commerce/forge have genuinely distinct languages.
+    acl_introduction_protocol: >
+      Introduce an ACL whenever a new EXTERNAL system with a foreign model is integrated (new payment rail,
+      new chain indexer, new identity provider). The ACL is a Provider/Adapter port translating the external
+      model into our VOs/events; the domain never imports the external SDK type.
+
+  ecosystem_handoffs:
+    to_backend_code_forge:
+      aggregate_code_skeleton_handoff: "handoffs/handoffs.md#1-backend_code_handoff (Go, hexagonal, 7 aggregates w/ behavior methods)"
+      repository_interface_handoff: "repositories/*.yaml + handoffs.md repository_interface_signature (6 domain-layer ports)"
+    to_backend_eng_spec_forge:
+      api_spec_per_bounded_context: >
+        gateway exposes REST per BC: account(/v1/auth,/v1/wallet/{reserve,commit,release,balance}),
+        commerce(/v1/products,/v1/orders), payment(/webhooks/{wechat,usdt}, internal CreateIntent, /v1/payout),
+        entitlement(/v1/entitlements/check), forge(/v1/forge, /v1/forge/:id, /v1/skills).
+      domain_term_dictionary: "glossary/glossary.md (30 terms, markdown_dl, aliases_forbidden enforced)"
+    to_database_engine_forge:
+      table_per_aggregate_mapping: "handoffs/handoffs.md#2-database_handoff (table-per-aggregate, 6 service dbs + outbox)"
+      fk_boundary_enforcement: "FK only within an aggregate; NO cross-db FK/join; cross-BC refs by-id + events"
+    to_test_forge:
+      invariant_test_handoff: "handoffs/handoffs.md#3-test_handoff.invariant_test_scenarios (wallet/order/payment/forge/entitlement)"
+      domain_event_assertion_handoff: "handoffs/handoffs.md#3-test_handoff.domain_event_assertion_fixture (saga ordering + metadata + idempotency)"
+
+  deprecation_protocol:
+    grace_period: 6_months   # Pi4: DDD-stable, long grace
+    migration_target_definition: >
+      A deprecated event version / BC API must declare its replacement (new event version or new endpoint) and
+      a dual-publish/dual-route window of >= grace_period before removal. Wallet/Credits invariants are
+      deprecation-protected per MEMORY rule (memory + world-model data extra-protected) — any change to
+      credits accounting requires a cold backup before migration, never an online-only mutation.
+    cascade_notify_channels: [audit_log, downstream_caller_webhook]
+
+  anti_corruption_layer:
+    required_when: "external system uses a different ubiquitous language (V免签, BTCPay/TRON, WeChat OAuth, future chain indexers/payout)"
+    acl_pattern: adapter_class   # Provider port (CreateIntent/VerifyCallback) + identity Provider adapters
+    dependency_direction: Inside_to_outside_via_port   # domain defines the port; infra adapter depends inward
+    instances:
+      - { external: "V免签 (WeChat)", port: "PaymentProvider", translates: "md5-signed notify + amount-match -> PaymentSettled" }
+      - { external: "BTCPay USDt/TRON", port: "PaymentProvider", translates: "HMAC-SHA256 raw-bytes InvoiceSettled -> PaymentSettled" }
+      - { external: "WeChat OAuth / SIWE / TronLink", port: "IdentityProvider", translates: "openid/signature -> Identity" }
+      - { external: "TRON node/indexer (payout P1)", port: "PayoutProvider", translates: "Payout{ChainAddress, Money} -> on-chain tx" }

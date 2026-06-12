@@ -1,0 +1,119 @@
+%% =====================================================================
+%% windborne - DEPLOYMENT TOPOLOGY (runtime + data + external dependencies)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge
+%% diagram_type=deployment_topology - grammar=mermaid flowchart - audience=ops
+%% v0.2 CORRECTED (was pre-v0.2 7-service): Discovery deferred P2, Entitlement asset-only, no refunds. Current truth = ARCHITECTURE §0 v0.2 + context_map.md.
+%% PURPOSE: ONE picture of the live system - Web -> Gateway -> 6 active services (+ Discovery P2 deferred),
+%%   ONE Postgres db node per service (db name + key tables + per-service outbox),
+%%   NATS JetStream (outbox relay poller), and EVERY external system.
+%% This is the EXTERNAL + DB recharge layer - it does NOT redraw the v2 code-logic
+%%   container topology (raw_source/container_v2.mmd). It ADDS the db nodes,
+%%   the outbox tables, the relay edge, and the external-protocol edge labels.
+%% Edge types (see LEGEND): REST sync | NATS async | ACL port | DB conn | outbox relay
+%% NO U+00B7 mid-dot anywhere (a6 failure_guard known mermaid break).
+%% NO semicolon inside any label (classDef lines exempt). NO arrow glyph inside labels.
+%% Events are stated past-tense. Legend embedded below + see data_interaction_doc.md.
+%% NAMING: event type = PascalCase（边上事件名即 envelope event_type）；NATS subject 映射与 stream 拓扑见 eng_spec/event_wire_spec.md (D1/D2).
+%% =====================================================================
+flowchart TB
+    classDef svc fill:#e8f0fe,stroke:#3367d6,stroke-width:1.5px,color:#0b1d51;
+    classDef core fill:#fde2e2,stroke:#c0392b,stroke-width:2px,color:#3d0a0a;
+    classDef edge_node fill:#eee,stroke:#888,stroke-width:1px,color:#222;
+    classDef store fill:#eafbea,stroke:#1e8449,stroke-width:1px,color:#0c2b16;
+    classDef bus fill:#fff3d6,stroke:#b9770e,stroke-width:1.5px,color:#3d2a05;
+    classDef ext fill:#fff7e6,stroke:#d68910,stroke-width:1px,stroke-dasharray:6 3,color:#3d2a05;
+
+    WEB["Web - Next.js SPA<br/>browser client"]:::edge_node
+    GW["Gateway<br/>JWT verify - route - rate-limit<br/>stateless - no db"]:::edge_node
+
+    subgraph PLAT["windborne platform (6 active Go services + Discovery P2 deferred - database-per-service Postgres)"]
+        direction TB
+        ACC["Account (core)<br/>identity + wallet + reserve/commit/release"]:::core
+        CMM["Commerce<br/>product + order + fulfilment saga"]:::svc
+        PAY["Payment (core)<br/>provider adapters + amount-lock + payout"]:::core
+        ENT["Entitlement<br/>asset download only - v0.2 no course or sub"]:::svc
+        FRG["Forge (core)<br/>ForgeJob pipeline worker"]:::core
+        DSC["Discovery - P2 DEFERRED<br/>SkillIndex + Recommendation - not in v0.2 launch"]:::ext
+    end
+
+    BUS{{"NATS JetStream<br/>durable - at-least-once<br/>relay polls outbox - marks sent_at"}}:::bus
+
+    DBA[("account_db<br/>accounts - identities<br/>credentials - wallets<br/>credit_ledger - reservations<br/>nonces - outbox")]:::store
+    DBC[("commerce_db<br/>products - orders<br/>outbox")]:::store
+    DBP[("payment_db<br/>payment_intents - amount_locks<br/>payouts - P1 - no refunds table<br/>outbox")]:::store
+    DBE[("entitlement_db<br/>entitlements<br/>outbox")]:::store
+    DBF[("forge_db<br/>forge_jobs - forge_steps<br/>skills - outbox")]:::store
+    DBD[("discovery_db<br/>skill_index<br/>recommendation_log<br/>outbox")]:::store
+
+    VMQ["V免签 - WeChat collect<br/>createOrder - notify GET<br/>md5 sign - return literal success"]:::ext
+    BTCPAY["BTCPay USDt TRC20<br/>POST invoices - webhook<br/>BTCPAY-SIG HMAC raw bytes"]:::ext
+    TRON["TRON network<br/>sign + broadcast TRC20<br/>poll confirmations"]:::ext
+    WECHATO["WeChat OAuth<br/>web authorize<br/>code to openid + unionId"]:::ext
+    MEM["Memory System<br/>embed + vector recall<br/>CandidateSkill"]:::ext
+    WM["World-Model<br/>intent to capability rerank<br/>relevance + reason"]:::ext
+    OBJ["Object Store MinIO S3<br/>PutObject - SignGetURL"]:::ext
+
+    %% ---- ingress : REST sync ----
+    WEB -- "REST sync : HTTPS bearer JWT" --> GW
+    GW -- "REST sync" --> ACC
+    GW -- "REST sync" --> CMM
+    GW -- "REST sync : collect + payout" --> PAY
+    GW -- "REST sync" --> ENT
+    GW -- "REST sync" --> FRG
+    GW -- "REST sync : intents + discover" --> DSC
+
+    %% ---- inter-service REST sync ----
+    FRG -- "REST sync : wallet reserve/commit/release" --> ACC
+    CMM -- "REST sync : CreateIntent(order)" --> PAY
+    DSC -- "REST sync : recommend top-N to file purchase" --> CMM
+
+    %% ---- each service owns one Postgres db : DB conn ----
+    ACC -- "DB conn : owns" --> DBA
+    CMM -- "DB conn : owns" --> DBC
+    PAY -- "DB conn : owns" --> DBP
+    ENT -- "DB conn : owns" --> DBE
+    FRG -- "DB conn : owns" --> DBF
+    DSC -- "DB conn : owns" --> DBD
+
+    %% ---- outbox relay : per-service relay poller drains outbox into JetStream ----
+    DBA -. "outbox relay : poll unsent then mark sent_at" .-> BUS
+    DBC -. "outbox relay : poll unsent then mark sent_at" .-> BUS
+    DBP -. "outbox relay : poll unsent then mark sent_at" .-> BUS
+    DBE -. "outbox relay : poll unsent then mark sent_at" .-> BUS
+    DBF -. "outbox relay : poll unsent then mark sent_at" .-> BUS
+    DBD -. "outbox relay : poll unsent then mark sent_at" .-> BUS
+
+    %% ---- NATS async : durable consumers subscribe ----
+    BUS -. "NATS async : PaymentSettled" .-> CMM
+    BUS -. "NATS async : PaymentIntentExpired" .-> CMM
+    BUS -. "NATS async : OrderFulfilled{kind=credits}" .-> ACC
+    BUS -. "NATS async : OrderFulfilled{kind=file}" .-> ENT
+    BUS -. "NATS async : CreditsReleased{cause=ttl_sweep}" .-> FRG
+    BUS -. "NATS async : SkillPublished / SkillUnpublished (P2)" .-> CMM
+    BUS -. "NATS async : SkillPublished / SkillUnpublished (P2)" .-> DSC
+
+    %% ---- ACL ports to external systems ----
+    PAY == "ACL port : Provider md5 + amount-as-key" ==> VMQ
+    PAY == "ACL port : Provider HMAC raw-bytes" ==> BTCPAY
+    PAY == "ACL port : PayoutProvider sign/broadcast/confirm" ==> TRON
+    ACC == "ACL port : WeChatProvider Exchange(code)" ==> WECHATO
+    DSC == "ACL port : RecallPort embed + recall" ==> MEM
+    DSC == "ACL port : RerankPort rerank + reason" ==> WM
+    FRG == "ACL port : ArtifactStorePort.PutObject (write)" ==> OBJ
+    ENT == "ACL port : ObjectStorePort.SignGetURL (read)" ==> OBJ
+
+    %% =====================================================================
+    %% LEGEND
+    %%   REST sync     solid arrow  --> synchronous request/response
+    %%   NATS async    dotted arrow -.-> durable JetStream pub/sub (past-tense events)
+    %%   ACL port      thick arrow  ==> anticorruption adapter to an external system
+    %%   DB conn       solid arrow  --> service owns this single Postgres database
+    %%   outbox relay  dotted arrow -.-> per-service relay drains db.outbox into JetStream
+    %%   node red core = core subdomain - blue = supporting - grey = edge/stateless
+    %%   node cylinder = Postgres db (db name + key tables + outbox)
+    %%   node hexagon  = message bus - dashed box = external system
+    %%   DB FACTS: account_db UNIQUE(account_id, ref_no) idempotency floor on credit_ledger
+    %%             payment_db amount_locks = unique-tail amount-as-key allocator (V免签)
+    %%   EXTERNAL: V免签 collect - BTCPay USDt collect - TRON payout - WeChat OAuth -
+    %%             Memory recall - World-Model rerank - Object Store put/sign
+    %% =====================================================================

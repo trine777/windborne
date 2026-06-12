@@ -1,0 +1,63 @@
+%% =====================================================================
+%% windborne - L3 State Machine: RESERVATION lifecycle (Account/Wallet BC)
+%% technical_diagram_forge.S0.1-E0-A0-L1 - caller_family=ddd_design_forge
+%% grammar=mermaid stateDiagram-v2 - diagram_type=state_machine
+%% audience=engineer - abstraction_level=component_l3 - medium=mermaid (markdown_embed)
+%% SOURCE: tech_design.md §1.2 (INV-W4 / INV-W5) + §0.3 + §6.2 + §4.1
+%%         reuse-of: docs/diagrams/raw_source/state_reservation.mmd (DDD slice)
+%% INTRO: A reservation lives held -> committed OR released. TTL sweep auto-releases
+%%        a stale held. The ErrResNotHeld guard fails-closed on late-commit-after-release
+%%        and on the symmetric late-release-after-commit so a swept hold is never re-debited.
+%% LINT(a6): NO U+00B7 mid-dot - NO semicolon in labels - parens balanced -
+%%           punctuated labels quoted - ONE arrow convention (-->) - legend below.
+%% =====================================================================
+stateDiagram-v2
+    direction LR
+
+    [*] --> held : "Reserve(amount,refNo) OR ReserveFree(refNo) / CreditsReserved [INV-W2 reserved<=balance]"
+
+    held --> committed : "Commit() forge success / CreditsCommitted [balance-=N reserved-=N]"
+    held --> committed_free : "CommitFree() forge success / CreditsCommitted kind=free [freeForgeQuota-=1 no debit]"
+    held --> released : "Release() forge fail / CreditsReleased cause=forge_fail [hold returned balance unchanged]"
+    held --> released_free : "ReleaseFree() forge fail / CreditsReleased cause=forge_fail kind=free [freeForgeQuota UNCHANGED]"
+    held --> released : "TTL sweep now>expiresAt auto release / CreditsReleased cause=ttl_sweep"
+
+    committed --> committed : "Commit() retried at-least-once / no-op [INV-W4 terminal idempotent]"
+    released --> released : "Release() retried at-least-once / no-op [INV-W4 terminal idempotent]"
+
+    committed --> [*]
+    committed_free --> [*]
+    released --> [*]
+    released_free --> [*]
+
+    state "ErrResNotHeld GUARD (fail-closed)" as guard
+    released --> guard : "late Commit() after release / REJECT ErrResNotHeld [INV-W5 never silent re-debit]"
+    committed --> guard : "late Release() after commit / REJECT ErrResNotHeld [INV-W5 symmetric]"
+    guard --> released : "balance NOT touched - state preserved"
+
+    note right of held
+        held is the ONLY non-terminal state.
+        Idempotent by refNo: re-Reserve same refNo
+        returns the existing reservation (no new hold).
+        UNIQUE(account_id, ref_no) backs Reserve dedup.
+    end note
+    note right of guard
+        late-commit-after-release: a slow forge that
+        returns AFTER the TTL sweep released its hold
+        MUST be rejected (ErrResNotHeld), never re-debited.
+        Symmetric: Release after committed is rejected too.
+        Couples with cause=ttl_sweep on the release edge.
+    end note
+    note right of released_free
+        free path: ReleaseFree leaves freeForgeQuota
+        unchanged so the next forge is still free
+        (PRICING failure does not consume the quota).
+    end note
+
+    %% LEGEND
+    %%   held              = active hold (only non-terminal)
+    %%   committed         = paid debit applied (balance-=N reserved-=N) terminal
+    %%   committed_free    = free quota consumed (freeForgeQuota-=1 no debit) terminal
+    %%   released          = paid hold returned (forge_fail OR ttl_sweep) balance unchanged terminal
+    %%   released_free     = free hold returned freeForgeQuota UNCHANGED terminal
+    %%   guard             = ErrResNotHeld fail-closed on terminal->Commit/Release

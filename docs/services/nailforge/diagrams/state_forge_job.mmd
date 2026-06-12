@@ -1,0 +1,69 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - nailforge - ForgeJob State Machine (L3 service-local) - medium=mermaid_stateDiagram
+%% Forged with technical_diagram_forge.S0.1 (a1->a9) - caller_family=backend_eng_spec_forge
+%% diagram_type=state_machine - audience=engineer - abstraction=component_l3
+%% SOURCE: tech_design.md §1.1 / §1.3 (ForgeJob lifecycle) + §4.2 (TTL link consume) + §6 (billing).
+%% LIFECYCLE: pending -> forging -> done | failed | rejected (done/failed/rejected terminal).
+%% ★ TTL LINK kills dead forging: CreditsReleased{cause=ttl_sweep} -> forging->failed(ttl_release),
+%%   idempotent by reservation_id (invariant ttl_link_kills_dead_forging, delta_v3 §8 GAP-T).
+%% a6 failure-guard scan: NO U+00B7 mid-dot in any label. NO semicolon in labels. NO arrow glyph
+%%   inside labels. Brackets balanced. Labels with punctuation are double-quoted. One arrow style (-->).
+%% ─────────────────────────────────────────────────────────────────────────
+stateDiagram-v2
+    direction LR
+
+    [*] --> pending : "POST /v1/forge {spec} writes forge_jobs(pending) plus outbox ForgeRequested in one tx"
+
+    pending --> rejected : "token cost gate over single-call limit (reserve never sent)"
+    pending --> rejected : "wallet.reserve insufficient (402 ErrInsufficient, never enters forging)"
+    pending --> forging : "reserve held then attachReservation then enqueue worker"
+
+    forging --> done : "pipeline all steps ok then wallet.commit then write skills plus SkillForged"
+    forging --> failed : "any pipeline step error then wallet.release (not charged)"
+    forging --> failed : "CreditsReleased{cause=ttl_sweep} then ttl_release (idempotent by reservation_id)"
+
+    done --> [*]
+    failed --> [*]
+    rejected --> [*]
+
+    note right of pending
+        ForgeJob aggregate root (forge_db.forge_jobs)
+        token cost gate runs BEFORE reserve (protects DeepSeek R1 margin)
+        TBD §9 (4): gate threshold constant is runtime config, not yet set
+    end note
+
+    note right of forging
+        reservation_id attached, DeepSeek pipeline runs on async worker
+        steps parse to generate to validate to package logged to forge_steps
+        TBD §9 (1)(2): spec definition and pipeline depth (9 atoms vs lightweight) not yet decided
+    end note
+
+    note right of done
+        terminal HAPPY, wallet.commit succeeded (balance debited 500c, or free quota minus 1)
+        writes skills row (owner equals account_id, artifact_ref) plus ForgeCompleted plus SkillForged
+        TBD §9 (3): success criterion (validate-pass vs artifact-produced) not yet decided
+    end note
+
+    note right of failed
+        terminal, NOT charged. two causes:
+        cause A pipeline step error, worker actively released the reservation
+        cause B ★ TTL LINK, worker crashed, account TTL sweep released, nailforge consumes
+        CreditsReleased{cause=ttl_sweep} and kills the stuck forging job, fail_reason equals ttl_release
+        late commit after sweep hits ErrResNotHeld terminal guard, never re-debits
+    end note
+
+    note right of rejected
+        terminal, NOT charged, never entered forging
+        reason A token cost gate over limit (reserve never sent)
+        reason B wallet.reserve insufficient credits (402)
+    end note
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% pending  : intake recorded, awaiting token gate then reserve outcome
+    %% forging  : reserve held, async worker running DeepSeek pipeline (parse generate validate package)
+    %% done     : terminal HAPPY, committed and charged, skill persisted with owner, SkillForged emitted
+    %% failed   : terminal, released and NOT charged (pipeline error OR ttl_release via TTL link)
+    %% rejected : terminal, NOT charged, never entered forging (token gate OR insufficient credits)
+    %% ★ TTL link : CreditsReleased{cause=ttl_sweep} is the ONLY async event nailforge consumes to drive state
+    %%   (reserve/commit/release replies are synchronous REST, not event-driven). Kills worker-crash dead state.
+    %% Arrow style: forward lifecycle only. Two distinct forging->failed edges = pipeline error vs ttl_release.

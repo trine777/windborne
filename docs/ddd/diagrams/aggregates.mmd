@@ -1,0 +1,229 @@
+%% ⚠️ SUPERSEDED pre-v0.2 历史图（已被 v0.2 修订，2026-06-11 标注）: 整图按历史留痕保留，未删改。
+%%   已过时处: Product 旧闭集 kind∈{credits_pack,course,subscription}（现行={credits_pack,nail_pack}）、
+%%   Entitlement 旧闭集 kind∈{course,subscription} 与 CourseGranted 事件（现行仅 kind=asset，course/
+%%   subscription/refund 已 descope）、旧状态机/不变量随之失效——一律以 ddd/design_doc_delta_v4.md §2 为准。
+%%   现行权威: docs/context_map.md + eng_spec/（api_spec/migration_plan/event_wire_spec）。
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Aggregate UML (a4 + a5 tactical) · medium=mermaid_classDiagram
+%% Each aggregate root <<root>> + child entities + value objects <<VO>> + invariants.
+%% reference_strategy=by_id_only across aggregates · one_aggregate_per_transaction.
+%% No public setters · semantic behavior methods only · VO immutable + equals-by-value.
+%% ─────────────────────────────────────────────────────────────────────────
+classDiagram
+    direction TB
+
+    %% ════════ Account BC ════════
+    class Account {
+        <<root>>
+        +AccountId id
+        -AccountStatus status
+        -Time createdAt
+        +register() AccountRegistered
+        +suspend()
+        +linkIdentity(Identity) IdentityLinked
+    }
+    class Identity {
+        <<entity>>
+        +IdentityId id
+        -Provider provider
+        -ProviderUid providerUid
+        -UnionId unionId
+    }
+    class Credential {
+        <<entity>>
+        +CredentialId id
+        -CredentialKind kind
+        -PasswordHash hash
+    }
+    note for Account "INV: unique(provider, providerUid) across identities\nINV: at most one Credential of kind=password\nINV: status transitions active->suspended only"
+    Account "1" *-- "1..*" Identity : owns (child)
+    Account "1" *-- "0..1" Credential : owns (child)
+
+    %% ════════ Wallet (core subdomain inside Account BC) ════════
+    %% ⚠️ v0.2 NOTE (2026-06-10): 本图 Wallet 缺 freeForgeQuota 字段与 ReserveFree/CommitFree/ReleaseFree 三方法,
+    %%   Reservation 缺 kind{paid,free} 字段（首锻免费 GAP-FFQ 的 L2 建模）, 见 ddd/design_doc_delta_v4.md §1（INV-W6）。
+    class Wallet {
+        <<root>>
+        +AccountId accountId
+        -Credits balance
+        -Credits reserved
+        +credit(Credits, RefNo) WalletCredited
+        +reserve(Credits, RefNo) CreditsReserved
+        +commit(ReservationId) CreditsCommitted
+        +release(ReservationId) CreditsReleased
+        +available() Credits
+    }
+    class Reservation {
+        <<entity>>
+        +ReservationId id
+        -Credits amount
+        -RefNo refNo
+        -ReservationState state
+        -Time expiresAt
+    }
+    class CreditLedgerEntry {
+        <<entity>>
+        +LedgerId id
+        -Credits delta
+        -LedgerReason reason
+        -RefNo refNo
+    }
+    note for Wallet "INV: balance >= 0\nINV: reserved <= balance (available = balance - reserved >= 0)\nINV: reservation lifecycle held -> committed | released (terminal)\nINV: refNo idempotent (dup refNo = no-op, return same result)\nINV: commit decrements balance AND reserved by amount"
+    Wallet "1" *-- "0..*" Reservation : holds (child)
+    Wallet "1" *-- "0..*" CreditLedgerEntry : appends (child)
+
+    %% ════════ Commerce BC ════════
+    class Product {
+        <<root>>
+        +ProductId id
+        -ProductKind kind
+        -Money price
+        -Credits grantCredits
+        -Period grantPeriod
+        +isPurchasable() bool
+    }
+    note for Product "INV: kind in {credits_pack, course, subscription}\nINV: credits_pack => grantCredits > 0\nINV: subscription => grantPeriod present"
+    class Order {
+        <<root>>
+        +OrderNo orderNo
+        +AccountId accountId
+        +ProductId productId
+        -OrderStatus status
+        -Money amount
+        -ProductSnapshot snapshot
+        +place() OrderPlaced
+        +markPaid() OrderFulfilled
+        +fulfill() OrderFulfilled
+    }
+    note for Order "INV: paid-once idempotent (markPaid twice = no-op)\nINV: status machine created->paid->fulfilled (no skip/reverse)\nINV: amount = product price at place() time (snapshot frozen)\nINV: references Product by id only (snapshot copied in)"
+    Product ..> Order : referenced by-id (NOT held)
+
+    %% ════════ Payment BC ════════
+    class PaymentIntent {
+        <<root>>
+        +IntentId id
+        +OrderNo orderNo
+        -ProviderRef providerRef
+        -Money expectedAmount
+        -IntentStatus status
+        +create() PaymentIntentCreated
+        +settle(Money paid, Sig) PaymentSettled
+    }
+    class AmountLock {
+        <<entity>>
+        +AmountLockId id
+        -Money lockedAmount
+        -Time expiresAt
+    }
+    note for PaymentIntent "INV: settle-once (second settle = no-op)\nINV: amount-match (paid amount == expectedAmount incl. unique tail)\nINV: signature verified before settle (md5 / HMAC-SHA256)\nINV: AmountLock unique among pending intents (V免签 concurrency key)"
+    PaymentIntent "1" *-- "0..1" AmountLock : holds (child)
+
+    %% ════════ Entitlement BC ════════
+    class Entitlement {
+        <<root>>
+        +EntitlementId id
+        +AccountId accountId
+        -EntitlementKind kind
+        -EntitlementRef ref
+        -Period validity
+        -EntitlementStatus status
+        +grant() CourseGranted
+        +isActive(Time now) bool
+        +expire()
+    }
+    note for Entitlement "INV: kind in {course, subscription}\nINV: subscription => validity.to present, active iff now in validity\nINV: course => perpetual (no expiry)\nINV: grant idempotent per (accountId, ref)"
+
+    %% ════════ Forge BC ════════
+    class ForgeJob {
+        <<root>>
+        +ForgeJobId id
+        +AccountId accountId
+        -ForgeSpec spec
+        -ForgeStatus status
+        -ReservationId reservationId
+        -SkillId skillId
+        -StepLog steps
+        +request(ForgeSpec) ForgeRequested
+        +attachReservation(ReservationId) CreditsReserved
+        +advance(Step)
+        +complete(SkillId) ForgeCompleted
+        +fail(Reason) ForgeFailed
+    }
+    class Skill {
+        <<entity>>
+        +SkillId id
+        -SkillManifest manifest
+        -ArtifactRef artifactRef
+    }
+    note for ForgeJob "INV: status machine pending->forging->done|failed|rejected\nINV: done requires committed reservation; failed requires released reservation\nINV: exactly one reservationId per job (reserve before forging)\nINV: rejected (no credits) never enters forging"
+    ForgeJob "1" *-- "0..1" Skill : produces (child)
+
+    %% ════════ Value Objects (immutable + equals-by-value + ctor validation) ════════
+    class Money {
+        <<VO>>
+        +Decimal amount
+        +Currency currency
+        +equals(Money) bool
+        +add(Money) Money
+    }
+    note for Money "ctor: amount has 2 decimals; currency in {CNY, USDT}; immutable"
+    class Credits {
+        <<VO>>
+        +int value
+        +equals(Credits) bool
+    }
+    note for Credits "ctor: value >= 0 (non-negative int); immutable"
+    class AccountId {
+        <<VO>>
+        +UUIDv7 value
+    }
+    note for AccountId "ctor: valid uuid_v7 (time-ordered)"
+    class OrderNo {
+        <<VO>>
+        +string value
+    }
+    note for OrderNo "ctor: non-empty business key, globally unique"
+    class ProviderRef {
+        <<VO>>
+        +string value
+    }
+    note for ProviderRef "external provider correlation (invoiceId / payId)"
+    class ChainAddress {
+        <<VO>>
+        +string value
+        +Chain chain
+    }
+    note for ChainAddress "ctor: TRON T.. / EVM 0x.. checksum-valid"
+    class Period {
+        <<VO>>
+        +Time from
+        +Time to
+        +contains(Time) bool
+    }
+    note for Period "ctor: from <= to; immutable"
+    class SkillManifest {
+        <<VO>>
+        +string name
+        +string version
+        +JSON spec
+    }
+    note for SkillManifest "immutable snapshot of forged skill metadata"
+    class ForgeSpec {
+        <<VO>>
+        +JSON inputSpec
+    }
+    note for ForgeSpec "immutable request descriptor; ctor validates schema"
+    class RefNo {
+        <<VO>>
+        +string value
+    }
+    note for RefNo "idempotency key; equals-by-value dedup"
+
+    Money ..> Order : amount
+    Money ..> PaymentIntent : expectedAmount
+    Money ..> Product : price
+    Credits ..> Wallet : balance/reserved
+    Period ..> Entitlement : validity
+    AccountId ..> Account : id
+    SkillManifest ..> Skill : manifest
+    ForgeSpec ..> ForgeJob : spec

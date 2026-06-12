@@ -1,0 +1,173 @@
+# E2E orchestration (ops_and_deploy §6.2): production subset + provider
+# mocks. Pulled up/down by testcontainers-go ComposeStack from the Go
+# test process. No host ports except none -- tests join the network.
+name: windborne-test
+
+x-test-env: &test-env
+  ENV: dev
+  LOG_LEVEL: DEBUG
+  NATS_URL: nats://nats:4222
+  INTERNAL_TOKEN: test-internal-token
+  OBS_HASH_SALT: test-salt
+  MIGRATE_ON_START: "true"
+  MINIO_ENDPOINT: http://minio:9000
+  # Distinct public host so the smoke can assert the §7.5 dual-endpoint
+  # split (signed URL host != internal endpoint); nothing fetches it.
+  MINIO_PUBLIC_ENDPOINT: http://storage.windborne.test:9000
+  MINIO_ACCESS_KEY: testminio
+  MINIO_SECRET_KEY: testminio123
+  MINIO_BUCKET: windborne-artifacts
+  VMQ_BASE_URL: http://vmq-mock:18080
+  VMQ_KEY: test-vmq-key
+  BTCPAY_URL: http://btcpay-mock:18081
+  BTCPAY_STORE_ID: teststore
+  BTCPAY_API_KEY: test-btcpay-key
+  BTCPAY_WEBHOOK_SECRET: test-btcpay-webhook-secret
+  ACCOUNT_JWT_PRIVATE_KEY: ${TEST_ACCOUNT_JWT_PRIVATE_KEY:-}
+  GATEWAY_JWT_PUBLIC_KEYS: ${TEST_GATEWAY_JWT_PUBLIC_KEYS:-}
+
+x-go-test-service: &go-test-service
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    nats:
+      condition: service_healthy
+
+services:
+  gateway:
+    image: windborne/gateway:${IMAGE_TAG:-dev}
+    restart: unless-stopped
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8080"
+    ports:
+      - "127.0.0.1:18088:8080"
+
+  account:
+    <<: *go-test-service
+    image: windborne/account:${IMAGE_TAG:-dev}
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8081"
+      DATABASE_URL: postgres://windborne:test@postgres:5432/account_db?sslmode=disable
+
+  commerce:
+    <<: *go-test-service
+    image: windborne/commerce:${IMAGE_TAG:-dev}
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8082"
+      DATABASE_URL: postgres://windborne:test@postgres:5432/commerce_db?sslmode=disable
+
+  payment:
+    <<: *go-test-service
+    image: windborne/payment:${IMAGE_TAG:-dev}
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8083"
+      DATABASE_URL: postgres://windborne:test@postgres:5432/payment_db?sslmode=disable
+      PROVIDER_POLL_INTERVAL: 2s
+      INTENT_TTL_CNY: 30s
+      INTENT_TTL_USDT: 60s
+
+  entitlement:
+    <<: *go-test-service
+    image: windborne/entitlement:${IMAGE_TAG:-dev}
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8084"
+      DATABASE_URL: postgres://windborne:test@postgres:5432/entitlement_db?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  nailforge-control:
+    <<: *go-test-service
+    image: windborne/nailforge:${IMAGE_TAG:-dev}
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8085"
+      DATABASE_URL: postgres://windborne:test@postgres:5432/forge_db?sslmode=disable
+      ACCEPT_DEADLINE: 30s
+      QUEUE_DEADLINE: 60s
+      ENGRAVE_GRACE: 5s
+
+  admin:
+    <<: *go-test-service
+    image: windborne/admin:${IMAGE_TAG:-dev}
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8087"
+      DATABASE_URL: postgres://windborne:test@postgres:5432/admin_db?sslmode=disable
+      ADMIN_TOKEN: test-admin-token
+    ports:
+      - "127.0.0.1:18091:8087"
+
+  forge-worker:
+    image: windborne/forge-worker:${IMAGE_TAG:-dev}
+    restart: unless-stopped
+    environment:
+      <<: *test-env
+      HTTP_ADDR: ":8090"
+    depends_on:
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  vmq-mock:
+    image: windborne/vmq-mock:${IMAGE_TAG:-dev}
+    environment:
+      HTTP_ADDR: ":18080"
+      VMQ_KEY: test-vmq-key
+      PAYMENT_WEBHOOK_URL: http://payment:8083/webhooks/wechat
+    ports:
+      - "127.0.0.1:18089:18080"
+
+  btcpay-mock:
+    image: windborne/btcpay-mock:${IMAGE_TAG:-dev}
+    environment:
+      HTTP_ADDR: ":18081"
+      BTCPAY_WEBHOOK_SECRET: test-btcpay-webhook-secret
+      PAYMENT_WEBHOOK_URL: http://payment:8083/webhooks/usdt
+    ports:
+      - "127.0.0.1:18090:18081"
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: test
+    volumes:
+      - ../deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  nats:
+    image: nats:2-alpine
+    command: ["-js", "-m", "8222"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    image: minio/minio
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: testminio
+      MINIO_ROOT_PASSWORD: testminio123
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

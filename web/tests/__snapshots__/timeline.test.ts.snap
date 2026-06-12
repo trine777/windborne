@@ -1,0 +1,425 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`C5 timeline 六节点映射 > fail_reason 8 值文案 + 未知值/缺省兜底 1`] = `
+{
+  "accept_timeout": "受理超时，任务未能开始",
+  "artifact_upload_failed": "产物保存失败",
+  "audit_failed": "质量审查未通过，本次锻造未达交付标准",
+  "enqueue_lost": "任务投递失败",
+  "escalate_abort": "锻造需要人工裁夺而中止",
+  "pipeline_error": "锻造执行出现异常",
+  "token_budget_exceeded": "锻造规模超出预算被终止",
+  "ttl_release": "锻造超时已终止",
+}
+`;
+
+exports[`C5 timeline 六节点映射 > statusChip 六态快照 1`] = `
+{
+  "done": {
+    "color": "var(--ws-success)",
+    "label": "已锻成",
+    "pulse": false,
+  },
+  "failed": {
+    "color": "var(--ws-error)",
+    "label": "失败",
+    "pulse": false,
+  },
+  "forging": {
+    "color": "var(--ws-accent)",
+    "label": "锻造中",
+    "pulse": true,
+  },
+  "pending": {
+    "color": "var(--ws-ink-faint)",
+    "label": "排队中",
+    "pulse": true,
+  },
+  "queued": {
+    "color": "var(--ws-ink-faint)",
+    "label": "排队中",
+    "pulse": true,
+  },
+  "rejected": {
+    "color": "var(--ws-error)",
+    "label": "已取消",
+    "pulse": false,
+  },
+}
+`;
+
+exports[`C5 timeline 六节点映射 > status×phase → 活跃节点 index + 六节点视觉态 全矩阵快照 1`] = `
+{
+  "done": {
+    "active": 6,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+    ],
+  },
+  "done/auditing": {
+    "active": 6,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+    ],
+  },
+  "done/clarifying": {
+    "active": 6,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+    ],
+  },
+  "done/documenting": {
+    "active": 6,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+    ],
+  },
+  "done/forging": {
+    "active": 6,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+    ],
+  },
+  "failed": {
+    "active": null,
+    "nodes": [
+      "done",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "failed/auditing": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "todo",
+      "todo",
+    ],
+  },
+  "failed/clarifying": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "failed/documenting": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "todo",
+    ],
+  },
+  "failed/forging": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "forging": {
+    "active": 2,
+    "nodes": [
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "forging/auditing": {
+    "active": 4,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "active",
+      "todo",
+      "todo",
+    ],
+  },
+  "forging/clarifying": {
+    "active": 2,
+    "nodes": [
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "forging/documenting": {
+    "active": 5,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "active",
+      "todo",
+    ],
+  },
+  "forging/forging": {
+    "active": 3,
+    "nodes": [
+      "done",
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "pending": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "pending/auditing": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "pending/clarifying": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "pending/documenting": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "pending/forging": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "queued": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "queued/auditing": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "queued/clarifying": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "queued/documenting": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "queued/forging": {
+    "active": 1,
+    "nodes": [
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "rejected": {
+    "active": null,
+    "nodes": [
+      "done",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "rejected/auditing": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "todo",
+      "todo",
+    ],
+  },
+  "rejected/clarifying": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "rejected/documenting": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "todo",
+    ],
+  },
+  "rejected/forging": {
+    "active": null,
+    "nodes": [
+      "done",
+      "done",
+      "done",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+}
+`;
+
+exports[`C5 timeline 六节点映射 > 六节点常量表形状（index/id/label/domain） 1`] = `
+[
+  [
+    1,
+    "queue",
+    "排队",
+    null,
+  ],
+  [
+    2,
+    "parse",
+    "解析",
+    "wind",
+  ],
+  [
+    3,
+    "forge",
+    "锻造",
+    "fire",
+  ],
+  [
+    4,
+    "audit",
+    "审查",
+    "earth",
+  ],
+  [
+    5,
+    "document",
+    "成文",
+    "water",
+  ],
+  [
+    6,
+    "settle",
+    "沉淀",
+    "void",
+  ],
+]
+`;

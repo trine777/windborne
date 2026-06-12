@@ -1,0 +1,66 @@
+# observability_spec §4: A22-A30 entitlement/forge domain.
+groups:
+  - name: forge
+    rules:
+      - alert: download_202_ratio_high
+        expr: >
+          rate(asset_downloads_total{path="buyer",result="pending_202"}[15m])
+          / rate(asset_downloads_total{path="buyer"}[15m]) > 0.2
+        for: 15m
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/grant_lag.md }
+      - alert: sign_url_errors
+        expr: increase(entitlement_sign_url_errors_total[10m]) > 3
+        labels: { severity: page }
+        annotations: { runbook: runbooks/object_store.md }
+      - alert: ip_boundary_block
+        expr: increase(entitlement_ip_boundary_block_total[5m]) > 0
+        labels: { severity: page }
+        annotations: { runbook: runbooks/ip_boundary.md }
+      - alert: forge_success_drop
+        expr: rate(forge_jobs_total{result="done"}[1h]) / rate(forge_jobs_total[1h]) < 0.5
+        for: 1h
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/forge_fail.md }
+      - alert: forge_token_gate_spike
+        expr: increase(forge_token_gate_rejected_total[1h]) > 10
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/token_gate.md }
+      - alert: orphan_commit_intent
+        expr: forge_orphan_commit_intents > 0
+        for: 5m
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/engrave_reconcile.md }
+      - alert: forge_cost_spike
+        # ¥0.5 baseline x 3 multiplier / 7.2 CNY-per-USD ≈ 0.21 USD.
+        expr: histogram_quantile(0.95, rate(forge_cost_per_forge_usd_bucket[1h])) > 0.21
+        labels: { severity: page }
+        annotations: { runbook: runbooks/forge_cost.md }
+      - alert: forge_escalate_rate_high
+        expr: rate(forge_escalate_total[1h]) / rate(forge_jobs_total[1h]) > 0.3
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/escalate.md }
+      - alert: void_isolation_failed
+        expr: increase(void_isolation_assert_failed_total[5m]) > 0
+        labels: { severity: page }
+        annotations: { runbook: runbooks/void_isolation.md }
+  # payment_integration_spec §3.5: DeepSeek relay key-pool health (A31-A33).
+  - name: relay
+    rules:
+      - alert: relay_key_removed
+        # 401 bad key / 402 balance exhausted: key pulled from rotation,
+        # needs immediate operator action (rotate key / top up account).
+        expr: increase(relay_requests_total{code=~"401|402"}[5m]) > 0
+        labels: { severity: page }
+        annotations: { runbook: runbooks/relay_keys.md }
+      - alert: relay_429_sustained
+        # §3.5 decision table: frequent 429 -> add (异源) keys.
+        expr: increase(relay_requests_total{code="429"}[15m]) > 30
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/relay_capacity.md }
+      - alert: relay_sem_wait_high
+        # §3.5 decision table: high sem wait with 429≈0 -> add workers.
+        expr: histogram_quantile(0.95, rate(relay_sem_wait_seconds_bucket[15m])) > 5
+        for: 15m
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/relay_capacity.md }

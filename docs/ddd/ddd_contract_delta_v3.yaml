@@ -1,0 +1,140 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# a9 forge_ddd_contract · L2 gap-fix v3 · output=ddd_contract_delta_v3 · windborne
+# ADDITIVE over ddd_contract.yaml (v1) + ddd_contract_delta.yaml (v2). v1/v2 clauses UNCHANGED.
+# Governs the v3 gap closures: idempotency invariants, payout, amount-quarantine, account/identity,
+# rerank degradation, download race, subscription/unpublish sweeps, refund saga, cross-consumer ordering.
+# ═══════════════════════════════════════════════════════════════════════════
+ddd_contract_delta_v3:
+  base_contract: "ddd_contract.yaml (v1) + ddd_contract_delta.yaml (v2)"
+  envelope:
+    producer: claude-opus-4-8
+    produced_at: "2026-06-09T00:00:00Z"
+    expires_at: "2027-06-09T00:00:00Z"     # 12-month TTL (DDD stable methodology)
+    recheck_at: "2026-12-09T00:00:00Z"
+    audience: [domain_architect, tech_lead_reviewing_aggregate, backend_engineer_implementing_ddd, business_expert_glossary_signer]
+    source_intent: "windborne DDD governance gap-fix v3: idempotency / payout / amount-quarantine / account-merge / deprecation governance"
+    source_kind: design_synthesis
+    confidence: 0.81
+
+  compatibility_promise_v3:
+    bc_count: "7 (unchanged from v2); v3 adds aggregates/invariants WITHIN existing BCs (Payout + RefundRequest in Payment)"
+    ubiquitous_language_stability_tier: beta
+    aggregate_count: "v1 7 + v2 3 (Discovery) + v3 2 (Payout, RefundRequest) = 12"
+
+  # ── Idempotency invariants (ADR-008) — the most critical closure ──────────
+  idempotency_invariants:
+    credit_and_reserve:
+      rule: "unique(account_id, ref_no) on credit_ledger; Credit/Reserve dedup by real indexed lookup (NOT a stub); duplicate ref_no => no-op returning the prior fact"
+      enforcement: "DB unique constraint (hard floor) + application ledger lookup (fast path); Save rolls back a duplicate insert and the repo surfaces it as a no-op"
+      classification: MAJOR
+      note: "Replaces the v1 design_doc.md §7 stub helpers seenRef()/findByRef() which returned false/nil (zero dedup)."
+    commit_release_terminal_guard:
+      rule: "Reservation lifecycle held -> committed | released (terminals). Commit/Release keyed by reservationId + terminal state. A Commit on an already-released reservation is REJECTED (ErrResNotHeld), never silently re-charged. Symmetric for Release after committed."
+      classification: MAJOR
+      late_commit_after_release: "after a TTL sweep Releases a stale hold, a late Commit (slow forge finishing past TTL) MUST fail closed; this is the explicit terminal-state guard"
+    payout:
+      rule: "unique payout_no; request(payoutNo) is a no-op returning prior state; txHash is the on-chain broadcast-level idempotency anchor"
+      classification: MAJOR
+    changing_any_idempotency_key: "removing or weakening a unique constraint or the terminal-state guard is a MAJOR change requiring a superseding ADR (supersedes ADR-008)"
+
+  # ── Payout governance (ADR-009 · GAP-Y) ──────────────────────────────────
+  payout_governance:
+    aggregate: Payout
+    bc: Payment
+    state_machine: "requested -> signing -> broadcast -> confirmed | failed | frozen"
+    funds_safety_invariant: "hot wallet debited exactly once, ONLY on confirmed; failed/frozen never debit"
+    classification_funds_safety: MAJOR
+    failure_taxonomy: [insufficient_hot_wallet, signing_error, broadcast_failed, address_flagged]
+    acl: { external: "TRON network", port: PayoutProvider, dependency_direction: Inside_to_outside_via_port, domain_purity: "payment/domain MUST NOT import the TRON SDK; TronPayoutAdapter in payment/infra" }
+    events: [PayoutRequested, PayoutBroadcast, PayoutConfirmed, PayoutFailed, PayoutFrozen]
+
+  # ── Amount loss-cluster policy (ADR-010 · GAP-S + GAP-R) ──────────────────
+  amount_mismatch_policy:
+    expiry:
+      rule: "TTL sweep moves unpaid PaymentIntent created|processing -> expired; emits PaymentIntentExpired; Commerce moves Order placed -> expired and frees the amount slot"
+      classification: MAJOR
+    mismatch_quarantine:
+      rule: "sig-valid but amount/slot non-exact-match -> mismatched(quarantine) + PaymentAmountMismatched + operator escalate; amount NEVER silently credited"
+      by_kind:
+        underpay: "quarantine + escalate (operator may request top-up or refund)"
+        overpay: "quarantine + escalate (operator refunds the excess via refund_saga; matched part may settle)"
+        wrong_slot: "quarantine + escalate (manual reconcile)"
+      classification: MAJOR
+      forbidden: "silent settle of a mismatched amount is forbidden (financial control)"
+    slot_exhaustion:
+      rule: "unique-tail pool full -> reject new order with ErrAmountSlotExhausted (retryable busy); NEVER reuse a tail; expired intents free slots"
+      classification: MAJOR
+
+  # ── Account / Identity governance (ADR-011 · S1) ──────────────────────────
+  account_identity_governance:
+    providers: [password, wallet_signature, wechat_oauth]
+    nonce_anti_replay:
+      rule: "wallet login/link uses NonceStore.issue + consumeOnce (single-use, short TTL); a captured signature cannot be replayed"
+      classification: MAJOR
+    link_identity_conflict:
+      rule: "linkIdentity to a (provider, providerUid) owned by ANOTHER account -> 409 IdentityConflict; no silent merge or steal; same-account link is an idempotent 200 no-op"
+      classification: MAJOR
+      no_account_merge: "automatic account-to-account merge is OUT of scope (single-user); linkIdentity ADDS an identity to one account"
+    account_state: "active -> suspended; suspended cannot authenticate (403); no delete (financial/audit history persists)"
+    events: [AccountRegistered, IdentityLinked]
+    acl: { external: "WeChat OAuth", port: WeChatProvider, domain_purity: "account/domain MUST NOT import the WeChat SDK" }
+
+  # ── Discovery rerank degradation (ADR-012 · GAP-W) ────────────────────────
+  rerank_degradation_policy:
+    primary: "fail-closed: on RerankError/RecallError, recommend() returns RecommendationUnavailable; IntentSubmitted still recorded; DirectLinkPurchase always works"
+    invariant_self_consistency: "the reason-per-item MAJOR invariant (ADR-005) is preserved: a Recommendation ALWAYS has WM reasons; degraded output is a distinct UnrankedCandidates type (unranked=true, no reason field) that does NOT bind the Recommendation invariant"
+    forbidden: "returning a reasonless recall-only ranking AS a Recommendation (would violate reason-per-item / opaque ranking)"
+    classification: MAJOR
+
+  # ── Download race (ADR-013 · GAP-X) ───────────────────────────────────────
+  download_race_policy:
+    rule: "issueDownload: active entitlement -> sign + AssetAccessIssued; paid file Order with grant in flight -> 202 DownloadPending + Retry-After; no entitlement and no paid order -> 403"
+    classification: MAJOR
+    distinction: "202 (paid, grant pending, eventual-consistency window) is DISTINCT from 403 (never purchased)"
+
+  # ── Sweeps + cascade (S2) ─────────────────────────────────────────────────
+  sweep_and_cascade_governance:
+    ttl_sweeps_consistent:
+      members:
+        - "Wallet reservation TTL sweep -> CreditsReleased(cause=ttl_sweep) -> Forge consumes -> ForgeJob forging -> failed (GAP-T; kills the dead forging state)"
+        - "PaymentIntent TTL sweep -> PaymentIntentExpired -> Commerce frees slot (GAP-S)"
+        - "Entitlement expiry scan -> SubscriptionExpired -> Entitlement active -> expired (S2)"
+      rule: "all TTL/expiry sweeps emit a past-tense event consumed idempotently by the owning aggregate (consistent pattern)"
+    skill_unpublish_cascade:
+      rule: "Skill.unpublish() -> SkillUnpublished{skillId} -> Commerce delists Product(kind=file) (not purchasable) + Discovery SkillIndex.retire (drop from recall set)"
+      in_flight_order_policy: "an in-flight order for a now-unpublished skill is HONORED to completion (buyer already committed); only new purchases are blocked"
+      asset_rights_protection: "unpublish MUST NOT revoke already-granted kind=asset entitlements (carried from v2 contract; perpetual download right preserved)"
+      classification: MAJOR
+    recall_port_resilience:
+      rule: "RecallPort adapter (Memory ACL) gets retry + circuit-breaker + per-intent cache (lean); on open breaker, fail-closed per rerank_degradation_policy"
+      classification: MINOR
+
+  # ── Cross-consumer event ordering / causation (S2) ────────────────────────
+  event_ordering_and_causation:
+    ordering: "stream_per_aggregate ordered (NATS JetStream); cross-aggregate order is NOT globally guaranteed"
+    causation_rule: "every consumed-then-emitted event sets causation_id = triggering event's event_id; correlation_id threads the saga (e.g. == orderNo / intentId / payoutNo)"
+    cross_consumer_assertion: "a consumer MUST be idempotent and MUST NOT assume a sibling consumer has processed the same source event (e.g. SkillPublished reaching Commerce and Discovery are independent; neither blocks the other)"
+    out_of_order_guard: "a consumer receiving a later-causal event before its prerequisite (e.g. AssetAccessIssued before AssetGranted observed) treats the prerequisite-missing case as not-yet-ready (download race: 202), never as an error"
+    classification: MAJOR
+
+  # ── Refund saga (S2) ──────────────────────────────────────────────────────
+  refund_saga_governance:
+    aggregate: RefundRequest
+    flow: "RefundRequested -> (usdt: via Payout | wechat: manual desk) -> Refunded | RefundFailed"
+    idempotency: "unique refund_no; refund settle-once"
+    rail_policy: "USDT refund == a Payout (payoutNo = refundNo, reuses ADR-009 machine); WeChat refund is human-in-the-loop (V免签 has no refund API)"
+    trigger: "operator decision on a settled order OR an overpay/unrecoverable AmountQuarantine"
+    classification: MAJOR
+
+  deprecation_protocol_v3:
+    grace_period: 6_months   # Pi4 (unchanged from v1)
+    cascade_notify_within: 24h   # Pi5
+    cascade_notify_channels: [audit_log, downstream_caller_webhook]
+    notes:
+      - "weakening any MAJOR invariant above (idempotency keys, terminal-state guard, funds-safety, quarantine-not-silent, reason-per-item, perpetual-asset, link-conflict-409) requires a superseding ADR + 6-month grace + cascade notify."
+      - "swapping the Memory/WM/TRON/WeChat/object-store provider happens BEHIND the ACL port with no domain change (no deprecation event)."
+
+  v3_summary:
+    closed: "idempotency stub -> DB-unique + ledger dedup + terminal-state guard; Payout model; amount expiry+quarantine+slot-exhaustion; account 3-provider login+nonce+link-conflict+state; rerank fail-closed; download 202-vs-403; subscription expiry + unpublish cascade + recall resilience + cross-consumer ordering + refund saga"
+    additive_only: "zero rewrite of v1/v2; new aggregates (Payout, RefundRequest) and new invariants live WITHIN existing BCs; account/wallet/payment v1 invariants preserved and HARDENED (idempotency made concrete)"
+    honesty: "design-level closures; code must enforce DB unique constraints, terminal-state guard, ACL import-boundary lint, and the named v3 tests (handoffs_delta_v3)"

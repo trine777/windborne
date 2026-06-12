@@ -1,0 +1,92 @@
+%% =====================================================================
+%% windborne - Sequence: RECHARGE (credits_pack) with FAILURE + TIMEOUT paths
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid sequenceDiagram · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★). Solid=REST sync, dashed(-->>)=NATS async.
+%% Focus: verify-fail, amount-mismatch, unique-amount-lock TTL, dup-callback idempotency.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant CM as Commerce (Order)
+    participant PM as Payment (Intent + AmountLock)
+    participant EXT as Provider (V免签 / BTCPay)
+    participant BUS as NATS JetStream (outbox)
+    participant WL as Account (Wallet)
+
+    Note over User,WL: HAPPY PATH = blue - FAILURE / TIMEOUT = red (review focus)
+
+    rect rgb(232,240,254)
+    Note over User,PM: Place order + create payment intent (unique amount)
+    User->>GW: POST /v1/orders {credits_pack, provider}
+    GW->>CM: createOrder (X-Account-Id)
+    CM->>CM: Order.place() [status=placed, amount=snapshot]
+    CM-->>BUS: OrderPlaced {orderNo, accountId, amount}
+    CM->>PM: CreateIntent(order)
+    PM->>PM: AmountAllocator: base + unused tail [INV unique tail among pending]
+    PM->>PM: AmountLock.hold(amount, ttl) then Intent.create()
+    PM-->>BUS: PaymentIntentCreated {intentId, orderNo, expectedAmount}
+    PM-->>CM: PayInfo {qr / redirect, providerRef}
+    CM-->>User: render QR / redirect
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,PM: FAILURE F0 - no free amount tail (all 0.01..0.99 in use)
+    PM-->>CM: error: no_amount_slot (retry-after)
+    CM-->>User: 503 try again shortly (capacity = distinct amounts)
+    end
+
+    User->>EXT: pay (external rail, off-system)
+
+    rect rgb(232,240,254)
+    Note over EXT,WL: Webhook -> verify -> settle -> fulfil -> credit
+    EXT-->>PM: webhook (V免签 notify GET / BTCPay InvoiceSettled)
+    PM->>PM: verify signature (md5 / HMAC raw-bytes, constant-time)
+    PM->>PM: match expectedAmount == reallyPrice/paid
+    PM->>PM: PaymentIntent.settle() [INV settle-once]
+    PM->>PM: AmountLock.release()
+    PM-->>EXT: ack (V免签 MUST return literal success)
+    PM-->>BUS: PaymentSettled {orderNo, paidAmount}
+    BUS-->>CM: PaymentSettled (durable, at-least-once)
+    CM->>CM: Order.markPaid() [INV paid-once idempotent by orderNo]
+    CM-->>BUS: OrderFulfilled {accountId, kind=credits_pack, credits=N}
+    BUS-->>WL: OrderFulfilled
+    WL->>WL: Wallet.credit(N, refNo=orderNo) [INV refNo idempotent]
+    WL-->>BUS: WalletCredited {accountId, credits=N}
+    WL-->>User: balance +N (via poll / push)
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,PM: FAILURE F1 - signature verify FAIL
+    EXT-->>PM: webhook (tampered / wrong key)
+    PM->>PM: verify signature -> MISMATCH
+    PM-->>EXT: Vmianqian - DO NOT return success (provider re-notifies) / BTCPay - 400
+    PM->>PM: log + alert (no settle, no event published)
+    Note over PM: GAP-Q: dead-letter / max-retry / manual review path not specified
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,PM: FAILURE F2 - amount MISMATCH (sig ok, paid != expected)
+    EXT-->>PM: webhook (paid amount != expectedAmount)
+    PM->>PM: verify sig ok BUT amount-match FAIL
+    PM-->>EXT: ack-but-quarantine (do not settle order)
+    PM->>PM: flag for manual reconciliation (underpay / overpay / wrong-slot)
+    Note over PM: GAP-R: under/overpay refund + reconciliation policy not specified
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,PM: TIMEOUT F3 - user never pays -> AmountLock TTL expires
+    PM->>PM: scheduler: AmountLock.expired() -> release tail
+    PM->>PM: PaymentIntent -> expired then Order -> expired (via event?)
+    PM-->>BUS: PaymentIntentExpired {orderNo}  [GAP-S: event exists? consumer cancels Order?]
+    Note over CM: GAP-S: Order.expire() trigger + edge from PaymentIntentExpired not in DDD
+    end
+
+    rect rgb(253,226,226)
+    Note over EXT,WL: DUPLICATE F4 - provider re-delivers same webhook (at-least-once)
+    EXT-->>PM: webhook (REPEAT of an already-settled intent)
+    PM->>PM: Intent already settled -> no-op, ack success again
+    PM-->>EXT: success (idempotent ack)
+    Note over WL: downstream credit also idempotent (refNo=orderNo) -> no double-credit
+    end

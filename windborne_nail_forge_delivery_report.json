@@ -1,0 +1,41 @@
+{
+  "html_deck": "/Users/trine/windborne/windborne_nail_forge_deck.html",
+  "delivery_report": {
+    "page_count": 14,
+    "notes_count": 14,
+    "validation_verdict": "PASS",
+    "quality_score": 0.91,
+    "quality_breakdown": {
+      "assertive_titles": "PASS — 0 generic labels found",
+      "numbers_traceable": "PASS — $0.0236, 292,451 tokens, ¥5000, ¥5 all traceable to source",
+      "buzzword_check": "PASS — 0 instances of synergy/leverage/empower/holistic/cutting-edge",
+      "content_usage": "PASS — max ~55vh body, under 66vh limit",
+      "notes_actionable": "PASS — all 14 notes contain spoken cues, not slide text",
+      "visual_anchor": "PASS — navy deco line + slide number deco per page",
+      "external_requests": "PASS — 0 external URLs",
+      "keyboard_navigation": "PASS — arrows, Home/End, N/S toggle",
+      "html_valid": "PASS"
+    },
+    "omissions": []
+  },
+  "envelope": {
+    "produced_by": "presentation-html-forge",
+    "produced_for": "潜在客户（开发者/独立站主/SaaS 创业者）",
+    "source_intent": "为 Windborne Nail 锻造系统生成面向潜在客户的产品演示 HTML 幻灯片，12页内容+标题页+结尾页",
+    "confidence": 0.91,
+    "produced_at": "2026-06-12T03:20:00+08:00",
+    "expires_at": "2026-09-12T03:20:00+08:00",
+    "freshness_class": "time_sensitive",
+    "source_kind": "llm_inference",
+    "hard_warnings": [],
+    "a1_brief_accepted": "completed",
+    "a2_narrative_planned": "completed — 12 assertive titles, audience-first ordering",
+    "a3_visual_spec_designed": "completed — cold-moon white paper palette, system fonts, ≥18px body",
+    "a4_outline_evaluated": "completed — PASS (judge before K→L bridge, Ω1 compliant)",
+    "a5_title_skeleton_transformed": "completed — K→L bridge",
+    "a6_content_written": "completed — 14 slides body + speaker notes",
+    "a7_content_validated": "completed — 0 retries needed, PASS on first pass",
+    "a8_html_rendered": "completed — L→C bridge, single self-contained file, 0 external requests",
+    "a9_output_delivered": "completed"
+  }
+}

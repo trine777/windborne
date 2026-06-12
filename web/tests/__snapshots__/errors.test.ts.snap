@@ -1,0 +1,202 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`C2 errorView O4 全码映射 > O4 闭集全码 → {message, action} 快照 1`] = `
+{
+  "AccountSuspended": {
+    "action": {
+      "href": "mailto:qq5721108@gmail.com",
+      "kind": "contact",
+      "label": "联系站主",
+    },
+    "message": "账号已停用，请联系站主",
+  },
+  "AssetGone": {
+    "action": {
+      "href": "mailto:qq5721108@gmail.com",
+      "kind": "contact",
+      "label": "联系站主",
+    },
+    "message": "下载已停止——该文件已不可用，你的权益仍在，请联系站主恢复",
+  },
+  "AssetNotEntitled": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "当前账号没有这个文件的下载权益",
+  },
+  "AuthFailed": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "账号或凭证不正确",
+  },
+  "ClarifyTurnStale": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+  },
+  "DownloadPending": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "准备中…",
+  },
+  "ErrAmountMismatch": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+  },
+  "ErrAmountSlotExhausted": {
+    "action": {
+      "kind": "reorder",
+      "label": "重新下单",
+    },
+    "message": "这个金额档位现在有点拥挤，请稍等片刻再下单",
+  },
+  "ErrInsufficient": {
+    "action": {
+      "href": "/me/wallet",
+      "kind": "recharge",
+      "label": "去充值",
+    },
+    "message": "余额不足——本次锻造需 500c（¥5）",
+  },
+  "ErrNotFound": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "这里没有东西——风把它吹走了",
+  },
+  "ErrTokenBudgetExceeded": {
+    "action": {
+      "field": "intent_brief",
+      "kind": "field",
+    },
+    "message": "这个意图太大了，超出单炉预算。请精简描述，或拆成几炉分开锻",
+  },
+  "ForgeQueueSaturated": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "锻造队列已满，稍后再试。你没有被扣费",
+  },
+  "ForgeSessionClosed": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+  },
+  "Gone": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+  },
+  "IdentityConflict": {
+    "action": {
+      "href": "/login",
+      "kind": "login",
+      "label": "去登录",
+    },
+    "message": "该身份已绑定其他账号",
+  },
+  "NonceExpired": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "签名已过期，重新发起",
+  },
+  "NonceReplay": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "签名请求已失效，请重试",
+  },
+  "ObjectStoreUnavailable": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "暂不可用，自动重试中",
+  },
+  "ProductDelisted": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "该商品当前不可购买",
+  },
+  "ProviderUnavailable": {
+    "action": {
+      "kind": "reorder",
+      "label": "重新下单",
+    },
+    "message": "支付通道暂时不可用，本次下单未生效——请稍后重新下单",
+  },
+  "RecommendationUnavailable": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+  },
+  "SkillNotForged": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+  },
+  "SkillNotOwned": {
+    "action": {
+      "kind": "retry",
+      "label": "重试",
+    },
+    "message": "主控台遇到了一个意外错误",
+  },
+  "TooManyActiveSessions": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "同时进行的炉次已达上限——等当前的锻完再开新炉",
+  },
+  "ValidationError": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "请求内容不合法",
+  },
+}
+`;
+
+exports[`C2 errorView O4 全码映射 > ValidationError 三子码（detail 字符串/对象两种 wire 形） 1`] = `
+{
+  "INTENT_REQUIRED": {
+    "action": {
+      "field": "intent_brief",
+      "kind": "field",
+    },
+    "message": "先写下你的意图",
+  },
+  "INTENT_TOO_LONG": {
+    "action": {
+      "field": "intent_brief",
+      "kind": "field",
+    },
+    "message": "意图描述超过 4000 字上限",
+  },
+  "UPLOAD_NOT_SUPPORTED": {
+    "action": {
+      "kind": "none",
+    },
+    "message": "暂不支持上传附件",
+  },
+}
+`;

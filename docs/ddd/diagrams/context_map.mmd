@@ -1,0 +1,70 @@
+%% ⚠️ SUPERSEDED pre-v0.2 历史图（已被 v0.2 修订，2026-06-10 标注）: dotted 边上的事件名为旧形态
+%%   （order.fulfilled{kind=credits_pack} / {kind=course|subscription} 均非 D7 锁定形态），且 Entitlement 的
+%%   course/subscription 已 descope（v0.2 仅 kind=asset，delta_v4 §2.3/§3）。
+%%   现行权威: docs/context_map.md + eng_spec/event_wire_spec.md。内容保留为历史留痕，未删改。
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Context Map (a3 strategic) · medium=mermaid_flowchart
+%% 6 Bounded Contexts + Evans 7+1 mapping patterns (each edge labelled with pattern)
+%% Subdomain: core=锻造价值核心/钱包/支付/身份 · supporting=商品订单/权益
+%% Layer: hexagonal_ports_adapters · Domain layer zero framework deps
+%% rationale per edge embedded in edge label + comment block below
+%% ─────────────────────────────────────────────────────────────────────────
+flowchart TB
+    classDef core fill:#fde2e2,stroke:#c0392b,stroke-width:2px;
+    classDef supporting fill:#e8f0fe,stroke:#3367d6,stroke-width:1px;
+    classDef generic fill:#eee,stroke:#888,stroke-width:1px,stroke-dasharray:4 2;
+    classDef external fill:#fff7e6,stroke:#d68910,stroke-width:1px,stroke-dasharray:6 3;
+
+    GW["Gateway BC\n(generic · JWT edge / routing)\nno aggregates · stateless"]:::generic
+
+    subgraph Account["Account BC (core)"]
+        IDENTITY["Identity subdomain\nAccount + Identity + Credential"]
+        WALLET["Wallet subdomain (core)\ncredits ledger + reservations"]
+    end
+    class Account core
+
+    COMMERCE["Commerce BC\n(supporting)\nProduct + Order"]:::supporting
+    PAYMENT["Payment BC (core)\nPaymentIntent + AmountLock\namount-matching + webhook verify"]:::core
+    ENTITLEMENT["Entitlement BC\n(supporting)\nEntitlement (course/subscription)"]:::supporting
+    FORGE["Forge BC (core)\nForgeJob + Skill\nnailforge thick-shell pipeline"]:::core
+
+    WECHAT["V免签 / WeChat\n(external upstream)"]:::external
+    BTCPAY["BTCPay USDt / TRON\n(external upstream)"]:::external
+
+    %% ── Gateway → all domain services: published_language (REST + JWT) ──
+    GW -- "PL: REST + JWT (X-Account-Id injected)\ndownstream trusts gateway claims" --> Account
+    GW -- "PL: REST + JWT" --> COMMERCE
+    GW -- "PL: REST + JWT" --> PAYMENT
+    GW -- "PL: REST + JWT" --> ENTITLEMENT
+    GW -- "PL: REST + JWT" --> FORGE
+
+    %% ── Forge → Account.Wallet: customer_supplier (sync reserve/commit/release) ──
+    FORGE -- "C/S (sync REST): wallet.reserve/commit/release\nForge=customer, Wallet=supplier · only sync wallet entry" --> WALLET
+
+    %% ── Commerce → Payment: customer_supplier (sync CreateIntent) ──
+    COMMERCE -- "C/S (sync REST): CreateIntent(order)\nCommerce=customer, Payment=supplier" --> PAYMENT
+
+    %% ── Payment → Commerce: published_language async (payment.settled via NATS) ──
+    PAYMENT -. "PL (async NATS): payment.settled{order_no}\noutbox + JetStream durable" .-> COMMERCE
+
+    %% ── Commerce → Account / Entitlement: published_language async (order.fulfilled) ──
+    COMMERCE -. "PL (async NATS): order.fulfilled{kind=credits_pack}\neventually consistent · ref_no idempotent" .-> WALLET
+    COMMERCE -. "PL (async NATS): order.fulfilled{kind=course|subscription}" .-> ENTITLEMENT
+
+    %% ── Forge → (NATS): published_language async (forge.completed for notify/memory) ──
+    FORGE -. "PL (async NATS): forge.completed (notify/memory sink)" .-> ENTITLEMENT
+
+    %% ── Payment → external providers: anticorruption_layer (provider adapters) ──
+    PAYMENT == "ACL: Provider port adapts V免签 md5-sign + amount-match\ntranslate dirty external model → PaymentIntent" ==> WECHAT
+    PAYMENT == "ACL: Provider port adapts BTCPay HMAC-SHA256 raw-bytes\nInvoiceSettled → PaymentSettled" ==> BTCPAY
+
+    %% ── rationale digest (comments) ──
+    %% GW→*  published_language: gateway publishes a stable REST+JWT contract; one entry point (no-gateway is anti-pattern). rationale-confidence 0.9
+    %% FORGE→WALLET customer_supplier: user waits for forge result → sole synchronous wallet path; reserve/commit/release saga. confidence 0.85
+    %% COMMERCE→PAYMENT customer_supplier: order needs a pay intent synchronously to render QR/redirect. confidence 0.85
+    %% PAYMENT→COMMERCE published_language(async): settlement is a fact broadcast; decouple pay from fulfilment. confidence 0.9
+    %% COMMERCE→WALLET/ENTITLEMENT published_language(async): fulfilment saga fan-out; new product = new consumer, core unchanged. confidence 0.9
+    %% PAYMENT→external anticorruption_layer: external providers have alien models/sign schemes; adapter translates, domain stays clean. confidence 0.8
+    %% NOT USED (Omega8 explicit omission): shared_kernel (rejected: single-user, no shared code core warranted),
+    %%   conformist (rejected: we control all internal BCs), separate_ways (rejected: BCs collaborate via saga),
+    %%   partnership (rejected: single team, no co-evolving peer teams), open_host_service (folded into published_language).

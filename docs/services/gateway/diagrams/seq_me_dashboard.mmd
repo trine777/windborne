@@ -1,0 +1,64 @@
+%% =====================================================================
+%% windborne - Sequence: GET /me/dashboard BFF fan-out + degrade - component altitude
+%% technical_diagram_forge.S0.1 - caller_family=design_doc_forge - gateway L3 logic
+%% grammar=mermaid sequenceDiagram - audience=engineer - medium=mermaid
+%% Source: services/gateway/tech_design.md S2.1 (dashboard read model), S5.1 (pipeline),
+%%   S5.2 (multi-downstream concurrent fan-out), S5.4 (graceful degradation),
+%%   S5.5 (X-Account-Id derived header). v0.2: discovery recos postponed, slice always empty.
+%% NO U+00B7 mid-dot in any label (a6 star). NO semicolon in labels. Parens balanced.
+%% Solid (->>) = REST sync downstream call. dashed (-->>) = reply. par = concurrent fan-out.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor Web as Web (Next.js SPA)
+    participant GW as Gateway BFF (8080)
+    participant ACC as Account (8081)
+    participant FRG as NailForge (8085)
+    participant CMM as Commerce (8082)
+    participant ENT as Entitlement (8084)
+    participant DSC as Discovery (8086 postponed P2)
+
+    Note over Web,DSC: HAPPY = blue - DEGRADED slice = red. One slow or 5xx downstream NEVER blocks the whole page (S5.4).
+
+    Web->>GW: GET /me/dashboard (Authorization bearer JWT)
+
+    rect rgb(232,240,254)
+    Note over GW: Pipeline S5.1 steps 1 to 5 (per request, before fan-out)
+    GW->>GW: verify JWT signature + exp/iat -> 401 AuthFailed on fail
+    GW->>GW: derive Subject = claims.sub then set X-Account-Id (strip client header)
+    GW->>GW: rate-limit by X-Account-Id -> 429 on over-limit
+    end
+
+    rect rgb(232,240,254)
+    Note over GW,DSC: Concurrent fan-out (S5.2) - all carry injected X-Account-Id + traceparent
+    par wallet slice
+        GW->>ACC: GET /v1/wallet/balance
+        ACC-->>GW: {balance, reserved, available}
+    and recent forge jobs slice
+        GW->>FRG: GET forge_jobs WHERE account_id=self (recent)
+        FRG-->>GW: recent_jobs[]
+    and recent orders slice
+        GW->>CMM: GET orders WHERE account_id=self (recent)
+        CMM-->>GW: recent_orders[]
+    and library count slice
+        GW->>ENT: GET entitlements WHERE account_id=self AND kind=asset (count)
+        ENT-->>GW: library_count
+    and recommendations slice (postponed)
+        GW->>DSC: GET latest Recommendation for self
+        DSC-->>GW: {unavailable:true} (P2 not deployed in v0.2)
+    end
+    end
+
+    GW->>GW: compose read model in memory (no persistence, stateless S1.3)
+    GW-->>Web: 200 {wallet, recent_jobs[], recent_orders[], library_count, recos: []}
+
+    rect rgb(253,226,226)
+    Note over GW,CMM: DEGRADED - one slice times out or returns 5xx (S5.4)
+    GW->>CMM: GET orders (recent) -> timeout OR 5xx
+    CMM-->>GW: error OR no response
+    GW->>GW: set recent_orders = null then mark degraded:[commerce] (other slices unaffected)
+    GW-->>Web: 200 {wallet, recent_jobs[], recent_orders: null, library_count, degraded:[commerce]}
+    Note over GW: counter me_dashboard_degraded_total{svc} increments (S7.3). Page not blocked, no fabricated data.
+    end
+
+    Note over GW: gateway owns no DB - it composes downstream reads, never persists them (invariant stateless). recos slice is permanently empty in v0.2 (discovery postponed P2).

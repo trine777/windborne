@@ -1,0 +1,61 @@
+%% =====================================================================
+%% windborne - Sequence: REFUND SAGA (v3, GAP-Y refund half) - system altitude
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% grammar=mermaid sequenceDiagram - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any rendered label (a6 ★). NO semicolon in labels.
+%% Solid (->>) = REST sync, dashed (-->>) = NATS async event.
+%% USDT refund REUSES the payout rail (payoutNo = refundNo, one TRON adapter).
+%% WeChat refund is manual (V免签 has no refund API). Idempotent by refundNo.
+%% Triggered by an operator decision on a settled order OR by an overpay/unrecoverable
+%% amount quarantine (see seq_recharge.mmd F2 + state_payment.mmd mismatched).
+%% Domain semantics mirror L2 v3 seq_refund.mmd. Asset rights are perpetual (v2 contract):
+%% a refund does NOT auto-revoke a granted asset entitlement.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor Operator
+    participant GW as Gateway
+    participant PAY as Payment (Refund)
+    participant PO as Payment (Payout)
+    participant ACLP as [ACL] PayoutProvider
+    participant WXM as WeChat manual desk (external)
+    participant BUS as NATS JetStream (outbox)
+
+    Note over Operator,BUS: HAPPY = blue - FAILURE = red - USDT reuses payout rail, WeChat is human-in-the-loop
+
+    rect rgb(232,240,254)
+    Note over Operator,PAY: Refund request (idempotent by refundNo)
+    Operator->>GW: POST /v1/refunds {refundNo, orderNo, reason}
+    GW->>PAY: requestRefund(refundNo, orderNo, reason)
+    PAY->>PAY: RefundRequest.open() [INV idempotent by refundNo, INV order settled OR quarantined]
+    PAY-->>BUS: RefundRequested {refundNo, orderNo, amount, rail}
+    end
+
+    rect rgb(232,251,232)
+    Note over PAY,ACLP: RAIL USDT - reuse the payout machine (payoutNo = refundNo)
+    PAY->>PO: createPayout(payoutNo=refundNo, toAddress, amount)
+    PO->>ACLP: sign + broadcast (see seq_payout.mmd)
+    ACLP-->>PO: txHash then confirmations
+    PO-->>BUS: PayoutConfirmed {payoutNo}
+    PAY->>PAY: RefundRequest.settle() [INV refund settle-once]
+    PAY-->>BUS: Refunded {refundNo, orderNo, rail=usdt}
+    end
+
+    rect rgb(253,226,226)
+    Note over PAY,Operator: FAILURE U0 - underlying payout failed OR frozen
+    PO-->>BUS: PayoutFailed {payoutNo} (insufficient hot wallet OR broadcast OR frozen)
+    PAY->>PAY: RefundRequest to failed
+    PAY-->>BUS: RefundFailed {refundNo, reason}
+    PAY-->>Operator: refund failed (no double payout, safe to re-request same refundNo)
+    end
+
+    rect rgb(232,240,254)
+    Note over PAY,WXM: RAIL WeChat - manual (V免签 has no refund API)
+    PAY-->>WXM: manual refund task (operator processes in WeChat console)
+    WXM-->>PAY: manual confirmation
+    PAY->>PAY: RefundRequest.settle() [INV refund settle-once]
+    PAY-->>BUS: Refunded {refundNo, orderNo, rail=wechat}
+    end
+
+    Note over PAY: USDT refund equals a payout (one rail, one TRON adapter). WeChat refund is human-in-the-loop.
+    Note over PAY: A quarantined overpay can open a PARTIAL RefundRequest for the excess - the matched part may still settle. Granted asset rights are NOT revoked (perpetual, v2 contract). Mirrors L2 v3 seq_refund.mmd.

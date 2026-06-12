@@ -1,0 +1,60 @@
+# a6 domain_event_spec.repository_contract · L2 DELTA · medium=openapi_yaml
+# Aggregate: Entitlement (kind=asset view) (Entitlement BC · entitlement_db)
+# ADDITIVE: extends the v1 EntitlementRepository (repository_entitlement.yaml) for the ASSET kind.
+# Delivery (issueDownload) lives in the Entitlement APPLICATION layer; it reads via this port then
+# signs a time-limited URL from the SHARED object store (= Forge.artifactRef store · zero extra).
+openapi: 3.0.3
+info:
+  title: AssetEntitlementRepository (Domain port · kind=asset extension)
+  version: "1.0.0"
+  x-bounded-context: entitlement
+  x-aggregate-root: Entitlement
+  x-aggregate-variant: "kind=asset (perpetual download right)"
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, entitlement_db) + ObjectStorePort (MinIO/S3 adapter)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-shared-object-store: "SAME store as Forge.Skill.artifactRef (assetRef == artifactRef); no extra bucket"
+  x-external-acl-ports:
+    - { port: ObjectStorePort, external: "MinIO/S3", direction: Inside_to_outside_via_port, note: "signGetURL(assetRef, ttl); domain defines port, infra adapter calls SDK" }
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.8 }
+x-domain-interface:
+  name: EntitlementRepository   # same root as v1; these are the asset-kind methods (additive)
+  methods:
+    - signature: "FindActiveAsset(ctx, AccountId, AssetRef) (*Entitlement, error)"
+      maps_to: "findById (asset access-check query path)"
+      notes: "active iff a granted kind=asset entitlement exists for (accountId, assetRef); asset = perpetual (no expiry)."
+    - signature: "Save(ctx, *Entitlement) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "grant(kind=asset) idempotent per (accountId, assetRef) via unique index; outbox release of AssetGranted."
+    - signature: "NextEntitlementId() EntitlementId"
+      maps_to: "nextIdentity() -> Id"
+x-application-service:   # NOT a repository method — app-layer orchestration; emits AssetAccessIssued
+  issueDownload:
+    signature: "issueDownload(ctx, AccountId, AssetRef) (SignedURL, error)"
+    steps:
+      - "repo.FindActiveAsset(accountId, assetRef) -> must be active (else 403)"
+      - "objectStore.SignGetURL(assetRef, ttl=10m)  # ACL port; shared store"
+      - "emit AssetAccessIssued{accountId, assetRef, expiresAt}  # access audit fact, NOT a re-grant"
+    invariants:
+      - "must hold a perpetual asset entitlement before any URL is signed"
+      - "AssetAccessIssued is idempotent-safe to replay (re-sign on demand); entitlement unchanged"
+x-acl-port-signatures:   # port in entitlement/domain; adapter in entitlement/infra (domain never imports MinIO SDK)
+  ObjectStorePort:
+    - "SignGetURL(ctx, AssetRef, ttl time.Duration) (SignedURL, error)"
+paths:
+  /domain/entitlement/asset/{assetRef}/active:
+    get:
+      operationId: findActiveAsset
+      parameters: [ { name: accountId, in: query, required: true, schema: { type: string } } ]
+      responses: { "200": { description: active asset entitlement }, "404": { description: not entitled (no active asset right) } }
+  /domain/entitlement/asset/{assetRef}:
+    put: { operationId: save, responses: { "204": { description: granted + outbox AssetGranted }, "409": { description: idempotency unique(accountId,assetRef) -> no-op rollback } } }
+  /app/entitlement/asset/{assetRef}/download:
+    post:
+      operationId: issueDownload
+      summary: "App-layer: verify active asset entitlement -> sign time-limited URL -> AssetAccessIssued"
+      parameters: [ { name: accountId, in: query, required: true, schema: { type: string } } ]
+      responses:
+        "302": { description: "redirect to signed object-store URL (ttl 10m)" }
+        "403": { description: "no active asset entitlement" }

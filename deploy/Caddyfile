@@ -1,0 +1,21 @@
+# front-proxy route whitelist (ops_and_deploy §1.1):
+# only /, /v1/*, /me/*, /webhooks/* are reachable from the public edge.
+# /internal/** and /metrics are NOT routed -> unreachable from the internet.
+{$PUBLIC_HOST:localhost} {
+	@api path /v1/* /me/* /webhooks/*
+	handle @api {
+		reverse_proxy gateway:8080
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# storage site: presigned artifact downloads (OPEN_ISSUES §7.5).
+# Must match MINIO_PUBLIC_ENDPOINT's host. reverse_proxy forwards Host,
+# path and query untouched -- the SigV4 signature covers all three, any
+# rewrite would invalidate it. Auth = the presigned query itself; MinIO
+# rejects unsigned/expired requests, so no extra gating here.
+{$STORAGE_HOST:storage.localhost} {
+	reverse_proxy minio:9000
+}

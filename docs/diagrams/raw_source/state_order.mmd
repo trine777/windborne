@@ -1,0 +1,27 @@
+%% =====================================================================
+%% windborne - State Machine: ORDER (Commerce BC)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid stateDiagram-v2 · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Review: does every state have the in/out edges it needs?
+%% =====================================================================
+stateDiagram-v2
+    [*] --> placed : Order.place() / OrderPlaced
+    placed --> paid : PaymentSettled (idempotent by orderNo)
+    placed --> expired : AmountLock TTL OR PaymentIntentExpired
+    placed --> canceled : user/admin cancel (GAP - cancel path not in DDD)
+    paid --> fulfilled : Order.markPaid -> OrderFulfilled
+    fulfilled --> [*]
+    expired --> [*]
+    canceled --> [*]
+
+    note right of expired
+        GAP-S: edge placed->expired needs a
+        PaymentIntentExpired consumer. Not modeled
+        in DDD event_flow. Review.
+    end note
+    note right of paid
+        paid->fulfilled is the saga fan-out.
+        No edge back from fulfilled (refund/dispute
+        absent) - GAP-Y refund/chargeback.
+    end note

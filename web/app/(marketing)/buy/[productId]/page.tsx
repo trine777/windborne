@@ -1,0 +1,79 @@
+/**
+ * 商品页（UX §3.5，SSG · 仅 nail_pack ✅裁决 M8——credits 充值在 /me/wallet 就地完成）。
+ * 构建时拉 GET /v1/products/:id（服务端，需 NEXT_PUBLIC_API_BASE 绝对地址）；
+ * 失败回退占位（FRONTEND §3：单用户站商品固定）。购买交互在 BuyClient（客户端）。
+ */
+import Link from "next/link";
+import type { Product } from "@/lib/api/types";
+import { BuyClient } from "./buy-client";
+
+async function fetchProduct(productId: string): Promise<Product | null> {
+  const base = process.env.NEXT_PUBLIC_API_BASE;
+  if (!base) return null; // 构建环境无 API base → 回退占位
+  try {
+    const res = await fetch(
+      `${base}/v1/products/${encodeURIComponent(productId)}`,
+      { cache: "force-cache" },
+    );
+    if (!res.ok) return null; // ErrNotFound / ProductDelisted → 回退占位
+    return (await res.json()) as Product;
+  } catch {
+    return null;
+  }
+}
+
+export default async function BuyPage({
+  params,
+}: {
+  params: Promise<{ productId: string }>;
+}) {
+  const { productId } = await params;
+  const product = await fetchProduct(productId);
+
+  return (
+    <div className="ws-fade-up mx-auto min-h-screen max-w-[640px] px-6 py-8">
+      <Link
+        href="/"
+        className="text-sm text-[var(--ws-ink-soft)] hover:text-[var(--ws-ink)]"
+      >
+        ← 返回
+      </Link>
+
+      <h1 className="mt-6 text-2xl">成套钉装文件包</h1>
+      {product ? (
+        <p className="ws-mono mt-2 text-[32px] leading-[1.2]">
+          ¥{product.price}
+        </p>
+      ) : (
+        <p className="mt-2 text-base text-[var(--ws-ink-soft)]">
+          成套包 · 详情稍后
+        </p>
+      )}
+      <p className="mt-1 text-xs text-[var(--ws-ink-soft)]">
+        一次买断 · 永久可重下 · 不退款（退款走邮件人工）
+      </p>
+
+      {/* 内容物清单（IP 边界：theory_formal/ 与 warehouse/ 均不入包，不出现在清单——PRICING §5）
+          ✅站主澄清 2026-06-11: 包内容物=认知原子论 md 文档集 */}
+      <div className="mt-6 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4">
+        <h2 className="mb-3 text-base">内容物清单</h2>
+        <ul className="ws-mono flex flex-col gap-1 text-sm text-[var(--ws-ink-soft)]">
+          <li>认知原子论文档集（数份 md）</li>
+          <li>manifest.json</li>
+        </ul>
+        {product?.grant_spec !== undefined && product?.grant_spec !== null ? (
+          <details className="mt-3 border-t border-[var(--ws-line)] pt-3">
+            <summary className="cursor-pointer text-xs text-[var(--ws-ink-soft)]">
+              ▸ manifest 预览
+            </summary>
+            <pre className="ws-mono mt-2 overflow-x-auto text-xs text-[var(--ws-ink-faint)]">
+              {JSON.stringify(product.grant_spec, null, 2)}
+            </pre>
+          </details>
+        ) : null}
+      </div>
+
+      <BuyClient productId={productId} product={product} />
+    </div>
+  );
+}

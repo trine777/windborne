@@ -1,0 +1,106 @@
+%% =====================================================================
+%% windborne - commerce - L3 Sequence: FULFILMENT SAGA (two exits)
+%% medium=mermaid (sequenceDiagram) - audience=engineer - grammar=mermaid v10/v11
+%% Brief: the commerce-orchestrated saga
+%%   OrderPlaced -> PaymentIntentCreated -> PaymentSettled -> OrderFulfilled
+%%   -> two exits { WalletCredited (credits_pack) | AssetGranted (nail_pack 5000) }.
+%%   Shows the outbox relay seam (save aggregate + INSERT outbox in one tx,
+%%   relay drains to NATS) and the paid-once / no_silent_fulfill guards.
+%% Source: tech_design.md 6.1 (saga) + 4.1/4.2 (events in/out) + 4.3 (outbox relay)
+%%   + 6.2 (two-exit table) + 5.x (payment/account/entitlement edges).
+%% Forged with technical_diagram_forge.S0.1 - caller_family=commerce.
+%% Convention (aligns docs/diagrams legend):
+%%   solid ->>  = REST sync (caller blocks)
+%%   dashed -->> = NATS async event (durable, at-least-once)
+%%   blue rect = happy path - red rect = failure / terminal-guard path (review focus)
+%% a6 hard rules: NO U+00B7 mid-dot, NO semicolon in labels, arrows uniform,
+%%   labels with punctuation quoted via Note text, balanced brackets.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor Buyer
+    participant GW as Gateway
+    participant CM as Commerce (Order)
+    participant OBX as Commerce outbox + relay
+    participant PM as Payment (Intent)
+    participant BUS as NATS JetStream
+    participant WL as Account (Wallet)
+    participant ENT as Entitlement (Asset)
+
+    Note over Buyer,ENT: HAPPY = blue - FAILURE / GUARD = red. Solid = REST sync, dashed = NATS async.
+
+    rect rgb(232,240,254)
+    Note over Buyer,PM: Place order (freeze snapshot) then sync create payment intent
+    Buyer->>GW: POST /v1/orders {product_id}
+    GW->>CM: createOrder (X-Account-Id)
+    CM->>CM: Order.place() [INV product_snapshot_frozen]
+    CM->>OBX: INSERT order(status=placed) + outbox(OrderPlaced) one tx [INV outbox]
+    OBX-->>BUS: relay drains OrderPlaced (audit / read-model)
+    CM->>PM: POST /internal/intents {order_no, expected_amount, provider} (tx outside)
+    PM-->>CM: 201 {intent_id, pay_info} = PaymentIntentCreated
+    CM-->>Buyer: 201 Order {status placed, pay_info QR or USDT expected}
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,Buyer: FAILURE F0 - no free amount slot at intent creation
+    PM-->>CM: ErrAmountSlotExhausted (retry-after busy)
+    CM-->>Buyer: 503 try again - no half placed order left (compensate expire / TTL sweep)
+    end
+
+    Note over Buyer,PM: Buyer pays on external rail - matching and verify are payment job
+
+    rect rgb(232,240,254)
+    Note over PM,ENT: Settle then mark-paid then fulfill then fan-out to the matching exit
+    PM-->>BUS: PaymentSettled {order_no} (durable, at-least-once)
+    BUS-->>CM: PaymentSettled
+    CM->>CM: Order.markPaid() [INV order_paid_once - guard placed only]
+    CM->>CM: Order.fulfill() maps Order.kind to exit kind
+    CM->>OBX: set status=fulfilled + outbox(OrderFulfilled) one tx [INV outbox]
+    OBX-->>BUS: relay drains OrderFulfilled
+    end
+
+    alt Order.kind = credits_pack (recharge order)
+        rect rgb(232,240,254)
+        Note over BUS,WL: Exit A - credits. Discount math lives in Account, not Commerce.
+        BUS-->>WL: OrderFulfilled {kind=credits, account_id, amount_rmb=N}
+        WL->>WL: discount d by N then credits = floor(N*100 / d) fen-credit
+        WL->>WL: Wallet.Credit(credits, ref_no=order_no) [INV unique(account_id, ref_no)]
+        WL-->>BUS: WalletCredited {account_id, credits}
+        end
+    else Order.kind = nail_pack (5000 file order)
+        rect rgb(232,240,254)
+        Note over BUS,ENT: Exit B - file. Perpetual asset grant. Packaging lives in Entitlement.
+        BUS-->>ENT: OrderFulfilled {kind=file, account_id, asset_ref}
+        ENT->>ENT: grant(kind=asset, ref=asset_ref) [INV unique(account_id, kind, ref) perpetual]
+        ENT-->>BUS: AssetGranted {account_id, asset_ref}
+        end
+    end
+
+    rect rgb(253,226,226)
+    Note over BUS,CM: GUARD G1 - PaymentSettled re-delivered (NATS at-least-once)
+    BUS-->>CM: PaymentSettled (REPEAT of an already paid order)
+    CM->>CM: markPaid() no-op - returns existing paid fact, fulfill NOT re-run
+    Note over WL,ENT: downstream also idempotent (ref_no / account_id+kind+ref) - no double fulfil
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,CM: GUARD G2 - PaymentIntentExpired (TTL) before settle
+    PM-->>BUS: PaymentIntentExpired {intent_id}
+    BUS-->>CM: PaymentIntentExpired
+    CM->>CM: Order.expire() placed to expired (idempotent by intent_id) - slot freed
+    end
+
+    rect rgb(253,226,226)
+    Note over PM,CM: GUARD G3 - amount mismatch never reaches Commerce
+    Note over PM: payment quarantine plus manual email - no event published to Commerce
+    Note over CM: INV no_silent_fulfill - Commerce never fulfills without PaymentSettled
+    end
+
+    %% -- LEGEND --
+    %% Solid ->>  = REST sync (caller blocks). Dashed -->> = NATS async event.
+    %% blue rect = happy path. red rect = failure or terminal-guard path (review focus).
+    %% Saga spine: OrderPlaced -> PaymentIntentCreated -> PaymentSettled
+    %%   -> OrderFulfilled -> { WalletCredited | AssetGranted }.
+    %% correlation_id = order_no threads the whole saga.
+    %% Commerce orchestrates only - it does not compute discount (Account),
+    %%   USDT rate (Payment), or sign download URLs (Entitlement).

@@ -1,0 +1,187 @@
+/**
+ * 买家资产库（UX §3.7 / INTERACTION §4.1/§5）：asset_ref 截断等宽为主标识
+ * （v0.2 无技能名——source_skill_name 已删）；下载按钮 = useAssetDownload 7 态；
+ * doc_status chip 缺字段不显示（开口#1）。
+ */
+"use client";
+
+import Link from "next/link";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { listLibrary } from "@/lib/api/endpoints/assets";
+import type { LibraryItem } from "@/lib/api/types";
+import {
+  COPY_DOC_PENDING_CHIP,
+  COPY_DOC_PENDING_TOOLTIP,
+  errorView,
+} from "@/lib/errors";
+import { qk } from "@/lib/query/keys";
+import { formatDate } from "@/lib/format";
+import { NAIL_PACK_PRODUCT_ID } from "@/lib/catalog";
+import {
+  useAssetDownload,
+  type DownloadState,
+} from "@/components/download/useAssetDownload";
+import { Button, buttonClasses } from "@/components/ui/Button";
+import { Chip } from "@/components/ui/Chip";
+import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
+import { ListSkeleton } from "@/components/ui/Skeleton";
+
+export default function LibraryPage() {
+  const q = useInfiniteQuery({
+    queryKey: qk.library,
+    queryFn: ({ pageParam }) => listLibrary(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.cursor ?? undefined,
+  });
+  const items = q.data?.pages.flatMap((p) => p.items) ?? [];
+
+  return (
+    <div className="ws-fade-up flex flex-col gap-4">
+      <h1 className="text-2xl">资产库</h1>
+
+      {q.isLoading ? (
+        <ListSkeleton />
+      ) : q.isError ? (
+        <div className="flex items-center justify-between rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4 text-sm">
+          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error).message}</span>
+          <button className="underline" onClick={() => void q.refetch()}>
+            重试
+          </button>
+        </div>
+      ) : items.length === 0 ? (
+        <div className="flex flex-col items-center gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-12">
+          <p className="text-sm text-[var(--ws-ink-soft)]">
+            资产库还是空的——锻造或购买后会出现在这里
+          </p>
+          <div className="flex gap-3">
+            <Link href="/forge" className={buttonClasses("secondary")}>
+              去锻造
+            </Link>
+            <Link
+              href={`/buy/${NAIL_PACK_PRODUCT_ID}`}
+              className={buttonClasses("ghost")}
+            >
+              看看成套包
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)]">
+          {items.map((item) => (
+            <LibraryRow key={item.asset_ref} item={item} />
+          ))}
+        </div>
+      )}
+
+      <InfiniteSentinel
+        hasNextPage={Boolean(q.hasNextPage)}
+        isFetchingNextPage={q.isFetchingNextPage}
+        fetchNextPage={() => void q.fetchNextPage()}
+        loadedCount={items.length}
+      />
+    </div>
+  );
+}
+
+/** 7 态按钮视觉映射（UX §3.7 表 / INTERACTION §4.1） */
+function downloadButton(state: DownloadState): {
+  label: string;
+  disabled: boolean;
+  loading: boolean;
+  color?: string;
+} {
+  switch (state.phase) {
+    case "idle":
+      return { label: "下载", disabled: false, loading: false };
+    case "requesting":
+    case "downloading":
+      return { label: "下载", disabled: true, loading: true };
+    case "done":
+      return { label: "已开始下载", disabled: false, loading: false, color: "var(--ws-success)" };
+    case "preparing":
+      return { label: "准备中…", disabled: true, loading: true };
+    case "denied":
+      return {
+        label: "当前账号没有这个文件的下载权益",
+        disabled: true,
+        loading: false,
+        color: "var(--ws-error)",
+      };
+    case "gone":
+      return { label: "已下架，下载已停止", disabled: true, loading: false, color: "var(--ws-error)" };
+    case "unavailable":
+      return {
+        label: `暂不可用，${state.nextRetryInSec}s 后自动重试`,
+        disabled: true,
+        loading: false,
+        color: "var(--ws-warning)",
+      };
+    case "timeout":
+      return { label: "准备超时，点击重试", disabled: false, loading: false, color: "var(--ws-warning)" };
+  }
+}
+
+function LibraryRow({ item }: { item: LibraryItem }) {
+  const { state, trigger } = useAssetDownload(item.asset_ref);
+  const btn = downloadButton(state);
+
+  return (
+    <div className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 last:border-b-0">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {/* F2：去 JS 截断，CSS truncate 自适应吃满行宽；F5：icon shrink-0 + chip 可下行 */}
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="shrink-0" aria-hidden>
+              ▣
+            </span>
+            <span className="ws-mono min-w-0 flex-1 truncate text-sm">
+              {item.asset_ref}
+            </span>
+          </span>
+          {item.doc_status === "pending" ? (
+            <Chip tone="warning" title={COPY_DOC_PENDING_TOOLTIP}>
+              {COPY_DOC_PENDING_CHIP}
+            </Chip>
+          ) : null}
+        </span>
+        <span className="text-xs text-[var(--ws-ink-faint)]">
+          入库于 {formatDate(item.granted_at)}
+        </span>
+        {state.phase === "denied" ? (
+          <Link
+            href={`/buy/${NAIL_PACK_PRODUCT_ID}`}
+            className="text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
+          >
+            购买入口 →
+          </Link>
+        ) : null}
+        {state.phase === "gone" ? (
+          <span className="text-xs" style={{ color: "var(--ws-error)" }}>
+            下载已停止——该文件已不可用，你的权益仍在，请联系站主恢复
+          </span>
+        ) : null}
+      </div>
+      <Button
+        variant="wind"
+        className="shrink-0"
+        disabled={btn.disabled}
+        loading={btn.loading}
+        onClick={trigger}
+        style={btn.color ? { color: btn.color, borderColor: btn.color } : undefined}
+      >
+        {/* unavailable = 禁用 + warning 点 pulse（UX §3.7 表） */}
+        {state.phase === "unavailable" ? (
+          <span
+            className="ws-pulse inline-block h-2 w-2 rounded-full"
+            style={{ backgroundColor: "var(--ws-warning)" }}
+            aria-hidden
+          />
+        ) : null}
+        {/* M1：下载按钮状态文案对读屏播报 */}
+        <span role="status" aria-live="polite">
+          {btn.label}
+        </span>
+      </Button>
+    </div>
+  );
+}

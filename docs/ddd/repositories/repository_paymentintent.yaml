@@ -1,0 +1,33 @@
+# a6 domain_event_spec.repository_contract · medium=openapi_yaml
+# Aggregate: PaymentIntent (Payment BC) · child: AmountLock
+openapi: 3.0.3
+info:
+  title: PaymentIntentRepository (Domain port)
+  version: "1.0.0"
+  x-bounded-context: payment
+  x-aggregate-root: PaymentIntent
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, payment_db)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.78 }
+x-domain-interface:
+  name: PaymentIntentRepository
+  methods:
+    - signature: "FindById(ctx, IntentId) (*PaymentIntent, error)"
+      maps_to: "findById(id) -> Aggregate?"
+    - signature: "FindByProviderRef(ctx, ProviderRef) (*PaymentIntent, error)"
+      maps_to: "findById (alt key for webhook correlation)"
+      notes: "webhook arrives with provider handle (payId/invoiceId), not internal id."
+    - signature: "Save(ctx, *PaymentIntent) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "settle-once + amount-match enforced in aggregate; AmountLock persisted as child; outbox release."
+    - signature: "NextIntentId() IntentId"
+      maps_to: "nextIdentity() -> Id"
+  invariants_enforced_by_aggregate:
+    - "settle-once; amount-match (paid == expected incl. unique tail); signature verified before settle"
+    - "AmountLock unique among pending intents (unique(locked_amount) where status=pending)"
+paths:
+  /domain/payment-intent/{intentId}:
+    get: { operationId: findById, responses: { "200": { description: PaymentIntent + AmountLock }, "404": { description: ErrNotFound } } }
+    put: { operationId: save, responses: { "204": { description: saved + outbox }, "409": { description: settle-once/amount-match violation → rollback } } }

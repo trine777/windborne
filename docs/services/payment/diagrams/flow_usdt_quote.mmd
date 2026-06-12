@@ -1,0 +1,27 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - payment L3 - RMB to USDT Quote with unique tail delta - medium=mermaid flowchart
+%% audience=engineer - caller_family=other (payment service L3) - forged by technical_diagram_forge.S0.1
+%% SOURCE: docs/services/payment/tech_design.md S6.1 + S1.2 + S5.1 (literal v0.2 pricing truth).
+%% Fixed rate 1 USDT = 6 RMB (constant, no rate service). base = round(price_rmb / 6, 6dp).
+%% delta in 0.000001 .. 0.000999 (6dp, about 999 slots per base), allocated as the smallest unused tail.
+%% Invariants: amount-as-key (expected = base + delta), tail-no-reuse (EXCLUDE held), pool-exhaust busy (never silent, never reuse).
+%% LINT: no U+00B7 mid-dot in labels - no semicolon in labels - balanced parentheses - one arrow style - punctuated labels quoted.
+%% ─────────────────────────────────────────────────────────────────────────
+flowchart TD
+    A["USDT collect requested price_rmb (example 600)"] --> B["base = round(price_rmb / 6, 6dp) - fixed rate 1 to 6 - example 100.000000"]
+    B --> C{"AmountAllocator picks smallest unused delta in 0.000001 .. 0.000999"}
+    C -->|"free slot exists"| D["expected = base + delta (example 100.000123)"]
+    C -->|"same base concurrency fills the pool - tail-no-reuse forbids reuse"| X["ErrAmountSlotExhausted 503 busy retryable - log + alert - never silent - never reuse a tail"]
+    D --> E["INSERT amount_locks (intent_id, locked_amount = expected, state = held, ttl) - EXCLUDE held keeps the amount unique"]
+    E --> F["INSERT payment_intents (order_no, provider, expected, expires_at) + outbox PaymentIntentCreated in same tx"]
+    F --> G["show pay info - USDT address + exact expected amount + QR - WeChat rail shows price_rmb with 2dp"]
+    X --> Y["upstream Commerce gets 503 and retries - short intent TTL frees slots to relieve pressure"]
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% Shapes: rectangle = step / state-write - diamond = decision (delta allocation).
+    %% Why delta: under fixed 1 to 6 two same-price orders share the same USDT amount (two 600 RMB both map to 100.000000)
+    %%   so the chain amount alone cannot tell them apart. A unique micro tail makes amount-as-key hold.
+    %% Pool exhaust path (C -> X -> Y): reject the new order for THAT base with a retryable 503, log it,
+    %%   and NEVER reuse an occupied tail - reusing a tail would destroy amount-as-key reconciliation.
+    %% expected = base + delta is the single key used later by webhook / on-chain reconcile (see seq_webhook_reconcile.mmd).
+    %% Slot is freed when the intent reaches settled / expired / mismatched (all release the held AmountLock).

@@ -1,0 +1,116 @@
+%% =====================================================================
+%% windborne - DB INTERACTION : FORGE (reserve -> pipeline -> commit | release)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge
+%% diagram_type=data_flow rendered as sequenceDiagram - audience=engineer
+%% PURPOSE: surface the DATABASE + EXTERNAL + OUTBOX dimension that the v2
+%%   code-logic sequence (raw_source/seq_forge.mmd) left implicit. Adds the
+%%   account_db and forge_db lifelines, the external LLM / Sandbox / Object Store
+%%   lifelines, the per-tx outbox writes, and the terminal-state guard
+%%   (a Commit on an already-released reservation is REJECTED, never debits).
+%% NO U+00B7 mid-dot in any rendered label (a6 ★). NO semicolon in labels.
+%% NO arrow glyph inside any label. Solid (->>) = REST sync / SQL / ACL call,
+%%   dashed (-->>) = NATS async / relay / reply.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor User
+    participant FJ as Forge (ForgeJob)
+    participant DBF as forge_db
+    participant WL as Account (Wallet)
+    participant DBA as account_db
+    participant WK as Forge Worker (async)
+    participant LLM as LLM (external)
+    participant SBX as Sandbox (external)
+    participant OBJ as Object Store (external)
+    participant RLY as Outbox Relay
+    participant BUS as NATS JetStream
+
+    Note over User,BUS: HAPPY = blue - REJECT / FAILURE / TTL = red. reservation held -> committed | released (terminal).
+
+    rect rgb(232,240,254)
+    Note over User,DBA: Intake then reserve 1 credit in account_db (two-phase wallet)
+    User->>FJ: POST /v1/forge {spec}
+    FJ->>DBF: BEGIN
+    FJ->>DBF: INSERT forge_jobs (status=pending, input_spec)
+    FJ->>DBF: INSERT outbox (ForgeRequested)
+    FJ->>DBF: COMMIT
+    FJ->>WL: REST sync wallet.reserve(1, ref=jobId)
+    WL->>DBA: SELECT 1 FROM credit_ledgers WHERE account_id AND ref_no=jobId [idempotent reserve lookup]
+    WL->>DBA: BEGIN
+    WL->>DBA: UPDATE wallets SET reserved = reserved + 1 [INV reserved <= balance]
+    WL->>DBA: INSERT reservations (state=held, ref_no=jobId, expires_at=now+ttl) [UNIQUE(account_id, ref_no)]
+    WL->>DBA: INSERT outbox (CreditsReserved)
+    WL->>DBA: COMMIT
+    WL-->>FJ: 200 reservationId
+    end
+
+    rect rgb(253,226,226)
+    Note over WL,User: REJECT R0 - insufficient available credits (balance - reserved < 1)
+    WL->>DBA: available < 1 then ROLLBACK (no reservation row)
+    WL-->>FJ: 409 reject
+    FJ->>DBF: UPDATE forge_jobs SET status=rejected [INV never enters forging]
+    FJ-->>User: 402 insufficient credits (guide recharge)
+    end
+
+    rect rgb(232,240,254)
+    Note over FJ,OBJ: Reserved then enqueue then pipeline (each step logged to forge_steps)
+    FJ->>DBF: UPDATE forge_jobs SET status=forging, reservation_id
+    FJ-->>WK: enqueue job (NATS work-queue)
+    WK->>LLM: ACL parse intent
+    WK->>DBF: INSERT forge_steps (step=parse, status=ok, ms, log)
+    WK->>LLM: ACL generate artifact
+    WK->>DBF: INSERT forge_steps (step=generate, status=ok)
+    WK->>SBX: ACL validate (lint / dry-run)
+    WK->>DBF: INSERT forge_steps (step=validate, status=ok)
+    WK->>OBJ: ACL ArtifactStorePort.PutObject (write artifact)
+    OBJ-->>WK: artifact_ref
+    WK->>DBF: INSERT forge_steps (step=package, status=ok)
+    end
+
+    rect rgb(232,240,254)
+    Note over WK,BUS: SUCCESS then commit (debit 1) with terminal-state guard
+    WK->>WL: REST sync wallet.commit(reservationId)
+    WL->>DBA: SELECT reservations WHERE id=reservationId [guard]
+    Note over WL,DBA: if state=released then REJECT ErrResNotHeld (never debit). if committed then idempotent no-op.
+    WL->>DBA: BEGIN
+    WL->>DBA: UPDATE wallets SET balance = balance - 1, reserved = reserved - 1
+    WL->>DBA: UPDATE reservations SET state=committed (terminal)
+    WL->>DBA: INSERT credit_ledgers (delta=-1, reason=forge, ref_no=jobId)
+    WL->>DBA: INSERT outbox (CreditsCommitted)
+    WL->>DBA: COMMIT
+    WK->>DBF: BEGIN then UPDATE forge_jobs SET status=done, skill_id
+    WK->>DBF: INSERT skills (forge_job_id, manifest, artifact_ref)
+    WK->>DBF: INSERT outbox (ForgeCompleted then SkillForged)
+    WK->>DBF: COMMIT
+    RLY-->>DBF: poll outbox then publish SkillForged then mark sent_at
+    RLY-->>DBA: poll outbox then publish CreditsCommitted then mark sent_at
+    FJ-->>User: job=done (skill ready)
+    end
+
+    rect rgb(253,226,226)
+    Note over WK,User: FAILURE R1 - any pipeline step fails then release (Omega4 cancel-pair)
+    WK->>DBF: INSERT forge_steps (step=generate, status=error, log)
+    WK->>WL: REST sync wallet.release(reservationId)
+    WL->>DBA: SELECT reservations WHERE id=reservationId [guard]
+    Note over WL,DBA: if state=committed then REJECT ErrResNotHeld. if released then idempotent no-op.
+    WL->>DBA: BEGIN
+    WL->>DBA: UPDATE wallets SET reserved = reserved - 1 (balance unchanged)
+    WL->>DBA: UPDATE reservations SET state=released (terminal)
+    WL->>DBA: INSERT outbox (CreditsReleased)
+    WL->>DBA: COMMIT
+    WK->>DBF: UPDATE forge_jobs SET status=failed, error, failed_step
+    FJ-->>User: job=failed (NOT charged)
+    end
+
+    rect rgb(253,226,226)
+    Note over WL,FJ: FAILURE R2 - worker crash then TTL sweep release then cascade kills the dead job
+    WK--xWK: worker dies mid-pipeline (no commit, no release sent)
+    Note over DBA: reservation row stays state=held, balance frozen
+    WL->>DBA: scheduler sweep WHERE state=held AND now > expires_at then BEGIN
+    WL->>DBA: UPDATE wallets SET reserved = reserved - 1 then UPDATE reservations SET state=released
+    WL->>DBA: INSERT outbox (CreditsReleased cause=ttl_sweep)
+    WL->>DBA: COMMIT
+    RLY-->>BUS: publish CreditsReleased{cause=ttl_sweep}
+    BUS-->>FJ: CreditsReleased{cause=ttl_sweep, reservationId}
+    FJ->>DBF: UPDATE forge_jobs SET status=failed (forging -> failed) [INV idempotent by reservationId]
+    end

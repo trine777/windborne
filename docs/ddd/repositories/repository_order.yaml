@@ -1,0 +1,30 @@
+# a6 domain_event_spec.repository_contract · medium=openapi_yaml
+# Aggregate: Order (Commerce BC)
+openapi: 3.0.3
+info:
+  title: OrderRepository (Domain port)
+  version: "1.0.0"
+  x-bounded-context: commerce
+  x-aggregate-root: Order
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, commerce_db)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.8 }
+x-domain-interface:
+  name: OrderRepository
+  methods:
+    - signature: "FindByOrderNo(ctx, OrderNo) (*Order, error)"
+      maps_to: "findById(id) -> Aggregate?"
+    - signature: "Save(ctx, *Order) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "paid-once idempotent enforced in aggregate; Save persists + releases events to outbox."
+    - signature: "NextOrderNo() OrderNo"
+      maps_to: "nextIdentity() -> Id"
+      notes: "business key, globally unique."
+  references:
+    - "Product referenced by ProductId only; ProductSnapshot copied into Order (no cross-aggregate entity hold)."
+paths:
+  /domain/order/{orderNo}:
+    get: { operationId: findById, responses: { "200": { description: Order hydrated }, "404": { description: ErrNotFound } } }
+    put: { operationId: save, responses: { "204": { description: saved + outbox }, "409": { description: state-machine/invariant violation → rollback } } }

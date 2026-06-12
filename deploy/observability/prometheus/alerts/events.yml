@@ -1,0 +1,17 @@
+# observability_spec §4: A3-A5 (source: event_wire_spec §4.5).
+groups:
+  - name: events
+    rules:
+      - alert: outbox_lag
+        expr: outbox_unsent_rows > 100
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/outbox.md }
+      - alert: outbox_stuck
+        expr: outbox_oldest_unsent_age_seconds > 300
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/outbox.md }
+      - alert: dead_events_pending
+        expr: dead_events_total > 0
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/dead_events.md }

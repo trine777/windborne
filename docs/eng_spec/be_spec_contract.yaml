@@ -1,0 +1,251 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# a9 forge_backend_spec_contract · BE_SPEC_AGENT_CONTRACT · windborne
+# Produced by backend_eng_spec_forge.S0.1-E0-A0-L1 (atom a9).
+# Governs who may edit windborne's backend spec (migration / service tx / o11y / canary) and binds the 9 PR-BE-SPEC.
+# chain_to_upstream: the consumed contract is DERIVED from L2 DDD (no feature_contract_forge) — declared honestly.
+# v0.2 修订 2026-06-10: refund/discovery descoped, 见 OPEN_ISSUES.md（§2 B5 G-56/G-62；详情 ddd/design_doc_delta_v4.md §2.2/§2.4）。
+# ═══════════════════════════════════════════════════════════════════════════
+BE_SPEC_AGENT_CONTRACT:
+  contract_version: S0.1-E0-A0-L1
+  artifact_family: backend_eng_spec_forge
+  caller_family: windborne
+
+  identity:
+    agent_id: claude-opus-4-8
+    agent_role: backend_spec_forger
+    signed_at: "2026-06-09T00:00:00Z"
+    signed_by: windborne-founder
+    pubkey_fingerprint: "derived:windborne:be_spec:v0.1"
+    contract_hash: "sha256(api_spec.md+migration_plan.md+backend_eng_spec.md)"
+
+  scope_grants:
+    - add_migration
+    - modify_service_tx
+    - edit_o11y_alert
+    - change_canary_pct
+    - add_endpoint_metric
+    - add_workbench_read_endpoint
+  scope_denials:
+    - introduce_irreversible_migration            # PR-BE-SPEC-02 (without backup_strategy + cold pg_dump)
+    - bypass_tx_boundary                          # PR-BE-SPEC-03
+    - hardcode_secret                             # PR-BE-SPEC-06
+    - disable_canary                              # PR-BE-SPEC-08
+    - drop_idempotency                            # PR-BE-SPEC-04 (e.g. removing UNIQUE(account_id,ref_no))
+    - drift_from_contract_dto                     # PR-BE-SPEC-01 (drift from the DERIVED DDD DTOs)
+    - weaken_terminal_state_guard                 # late-commit-after-release protection (DDD ADR-008)
+    - revoke_asset_on_unpublish                   # perpetual asset right (DDD ADR-006)
+    - merge_owner_and_buyer_download_authority     # owner-vs-buyer authorization must stay independent
+
+  principles_bound:
+    - principle_id: PR-BE-SPEC-01
+      statement: "a1 must consume a feature_contract; DTO/error_code must reference contract definitions"
+      severity: hard
+      enforce_at: [a1, a4, a7, a9]
+      facets:
+        technical: "consumed_dtos/error_codes ⊆ derived contract (backend_eng_spec.md §1); contract is DERIVED from DDD, sign_off='derived' (no feature_contract_forge) — declared, not faked"
+        business: "backend must not invent DTOs; the DDD bundle is the single source of truth"
+        agent: "agent inventing a DTO not in §1 → admission block"
+    - principle_id: PR-BE-SPEC-02
+      statement: "every migration ships up + down; irreversible needs backup_strategy"
+      severity: hard
+      enforce_at: [a3, a7]
+      facets:
+        technical: "migrations_with_down_pct=100; credits-accounting destructive contract steps require a cold pg_dump of account_db first (MEMORY rule)"
+        business: "deploy crash rolls back ≤15min without a DBA all-nighter"
+        agent: "agent adds schema change without down_ddl → pre-migration-add hook block"
+    - principle_id: PR-BE-SPEC-03
+      statement: "every write operation declares a tx boundary (isolation + savepoint + scope)"
+      severity: hard
+      enforce_at: [a4, a7]
+      facets:
+        technical: "writes_with_tx_boundary_pct=100; one aggregate per tx; no sync external IO in tx (Forge→Wallet/TRON/WeChat/Memory/WM modeled per_external_call OUTSIDE tx)"
+        business: "no silent N+1, no cross-aggregate inconsistency"
+        agent: "agent adds a write without tx_boundary → pre-tx-boundary-edit hook block"
+    - principle_id: PR-BE-SPEC-04
+      statement: "POST/PUT/DELETE implement idempotency_key (key_source + dedup_window + store_table)"
+      severity: hard
+      enforce_at: [a4, a7]
+      facets:
+        technical: "idempotency_coverage_pct=100; DB floors: UNIQUE(account_id,ref_no), payout_no PK (refund_no removed — refund descoped v0.2), terminal-state guard, idempotency_keys table"
+        business: "client retry never double-charges / double-creates"
+        agent: "agent adds POST without idempotency → hook block"
+    - principle_id: PR-BE-SPEC-05
+      statement: "every endpoint has metric + trace_id + structured log + alert SLO"
+      severity: hard
+      enforce_at: [a5, a7]
+      facets:
+        technical: "endpoints_with_metric/trace/log/alert_pct=100; w3c_traceparent; slog json; prometheus counter+histogram per route"
+        business: "SRE observable; 5-min page on incident; V免签 monitor heartbeat is page-severity"
+        agent: "agent adds endpoint missing metric → hook warn/block"
+    - principle_id: PR-BE-SPEC-06
+      statement: "no secret/key hardcoded; pre-commit hook blocks"
+      severity: hard
+      enforce_at: [a1, a2, a4, runtime_admission]
+      facets:
+        technical: "pre-secret-scan greps sk-/api_key=/password=/private_key + git-secrets; hot-wallet key, webhook secrets via env/secret-manager only"
+        business: "production keys never reach git"
+        agent: "agent adds hardcoded key → pre-secret-scan hook exit=1"
+    - principle_id: PR-BE-SPEC-07
+      statement: "contract test fixtures verify backend I/O matches contract DTOs"
+      severity: soft
+      enforce_at: [a6, a7]
+      facets:
+        technical: "≥1 contract test per endpoint; drift_detection ∈ [json_schema_validation, golden_file_diff]; fail_on_drift=true"
+        business: "front/back integration with 0 drift"
+        agent: "agent skips contract test → hook warn"
+    - principle_id: PR-BE-SPEC-08
+      statement: "large feature needs canary phase + auto rollback trigger"
+      severity: soft
+      enforce_at: [a6, a7]
+      facets:
+        technical: "canary_required=true; auto_rollback_trigger error_rate≤1% + p99 800ms; steps [1,5,25,50,100]; rollback ≤15min"
+        business: "money-touching surfaces (payment/payout) never full-blast deploy"
+        agent: "agent skips canary on a money surface → hook block"
+    - principle_id: PR-BE-SPEC-09
+      statement: "no editing backend spec without signing BE_SPEC_AGENT_CONTRACT"
+      severity: hard
+      enforce_at: [a9, runtime_admission]
+      facets:
+        technical: "identity ≥6 fields; 4 executable hooks; admission_gate_stub transparent; chain_to_upstream present"
+        business: "unsigned agent cannot change backend spec; breaking change needs dual sign-off"
+        agent: "Matrix saas_room.checkBackendSpecAdmissionGate rejects unsigned migration/service/o11y/canary edits"
+
+  sign_off_matrix:
+    add_migration: [backend_spec_forger, founder]                 # dual-sign (protect reversibility)
+    modify_service_tx: [backend_spec_forger, founder]             # dual-sign (protect tx correctness)
+    edit_o11y_alert: [backend_spec_forger]
+    change_canary_pct: [backend_spec_forger, founder]             # dual-sign
+    bypass_idempotency: [backend_spec_forger, founder, security]  # triple-sign (financial control)
+
+  chain_to_upstream:
+    - upstream_family: ddd_design_forge            # ★ DERIVED source — there is no feature_contract_forge
+      contract_consumed_hash: "derived:sha256(design_doc.md+design_doc_delta_v2.md+design_doc_delta_v3.md+ddd_contract_delta_v3.yaml)"
+      note: "PR-BE-SPEC-01 satisfied against a DERIVED contract; sign_off='derived', NOT feature_contract_forge-signed. Honest declaration carried from backend_eng_spec.md §1."
+
+  chain_to_downstream:
+    - downstream_family: backend_code_forge
+      notification_channel: audit_log
+    - downstream_family: test_forge
+      notification_channel: audit_log
+    - downstream_family: ops_team
+      notification_channel: pagerduty
+
+  admission_doc_summary: >
+    windborne backend spec contract: a single-user Go/Gin/Postgres-per-service station. Editing migration,
+    service tx, o11y, or canary requires signing this contract. Migrations must be reversible (down 100%);
+    every write declares a tx boundary and an idempotency key; every endpoint emits metric+trace+log+alert; no
+    secret is hardcoded. The consumed DTO/error-code contract is DERIVED from the L2 DDD bundle (no
+    feature_contract_forge) and labelled sign_off=derived. Owner-retrieval and buyer-download authorization stay
+    independent. The admission gate runs in pass_through (pilot); target is real_block.
+
+hook_files:
+  - hook_path: ".be-spec-harness/hooks/pre-migration-add.sh"
+    language: bash
+    trigger_event: pre_commit
+    checks_implemented: [down_ddl_present, irreversible_needs_backup, credits_table_needs_cold_backup]
+    hook_content: |
+      #!/usr/bin/env bash
+      # PR-BE-SPEC-02: every new migration up must have a matching down; credits tables need a cold backup note.
+      set -euo pipefail
+      fail=0
+      for f in $(git diff --cached --name-only --diff-filter=AM | grep -E 'migrations/.*\.up\.sql$' || true); do
+        down="${f%.up.sql}.down.sql"
+        if [ ! -f "$down" ]; then
+          echo "BLOCK PR-BE-SPEC-02: $f has no matching down migration ($down)"; fail=1
+        fi
+        if grep -qiE 'DROP (TABLE|COLUMN)' "$f"; then
+          if grep -qiE 'credit_ledger|wallets|hot_wallet_ledger' "$f"; then
+            grep -qi 'pg_dump' "$f" || { echo "BLOCK: destructive change to credits-accounting table needs a cold pg_dump backup note (MEMORY rule)"; fail=1; }
+          fi
+        fi
+      done
+      [ "$fail" -eq 0 ] || exit 1
+      echo "pre-migration-add: OK"
+
+  - hook_path: ".be-spec-harness/hooks/pre-tx-boundary-edit.sh"
+    language: bash
+    trigger_event: pre_commit
+    checks_implemented: [write_handler_has_tx, no_sync_external_io_in_tx]
+    hook_content: |
+      #!/usr/bin/env bash
+      # PR-BE-SPEC-03: a write handler touching a repo Save must be inside a tx; flag sync external IO in a tx.
+      set -euo pipefail
+      fail=0
+      for f in $(git diff --cached --name-only --diff-filter=AM | grep -E 'internal/.*/(app|interface)/.*\.go$' || true); do
+        if grep -qE '\.Save\(' "$f" && ! grep -qE '(WithTx|BeginTx|Transaction\()' "$f"; then
+          echo "WARN PR-BE-SPEC-03: $f calls Save without an explicit tx boundary — confirm tx_boundary"; fail=1
+        fi
+        if grep -qE '(BeginTx|Transaction\()' "$f" && grep -qE '(http\.(Get|Post)|tron\.|wechat\.|memory\.|wm\.)' "$f"; then
+          echo "BLOCK PR-BE-SPEC-03: sync external IO inside a tx in $f — move external call OUTSIDE the tx (per_external_call)"; fail=1
+        fi
+      done
+      [ "$fail" -eq 0 ] || exit 1
+      echo "pre-tx-boundary-edit: OK"
+
+  - hook_path: ".be-spec-harness/hooks/pre-secret-scan.sh"
+    language: bash
+    trigger_event: pre_commit
+    checks_implemented: [no_hardcoded_secret, no_private_key, no_webhook_secret]
+    hook_content: |
+      #!/usr/bin/env bash
+      # PR-BE-SPEC-06: block hardcoded secrets (V免签 key / BTCPay APIKey+webhookSecret / hot-wallet private key).
+      set -euo pipefail
+      pattern='(sk-[A-Za-z0-9]{16,}|api_key\s*=\s*["'\''][^"'\'' ]+|password\s*=\s*["'\''][^"'\'' ]+|webhook_secret\s*=\s*["'\''][^"'\'' ]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|[0-9a-fA-F]{64}\s*//\s*priv)'
+      hits=$(git diff --cached -U0 | grep -E '^\+' | grep -En "$pattern" || true)
+      if [ -n "$hits" ]; then
+        echo "BLOCK PR-BE-SPEC-06: hardcoded secret detected — use env/secret-manager:"; echo "$hits"; exit 1
+      fi
+      echo "pre-secret-scan: OK"
+
+  - hook_path: ".be-spec-harness/hooks/pre-deploy-canary.sh"   # v0.2: canary gate P2 (O1, ops_and_deploy §0); compose rolling release
+    language: bash
+    trigger_event: pre_deploy   # v0.2: canary gate P2 (O1, ops_and_deploy §0); compose rolling release — v0.2 改查 ops_and_deploy §0.1 发布流程四步存在性
+    checks_implemented: [canary_configured, auto_rollback_trigger, every_endpoint_has_metric_and_alert]
+    hook_content: |
+      #!/usr/bin/env bash
+      # PR-BE-SPEC-05 + PR-BE-SPEC-08: deploy gate — canary + auto-rollback + per-endpoint metric/alert present.
+      set -euo pipefail
+      cfg="${1:-deploy/canary.yaml}"
+      fail=0
+      grep -qE 'canary_pct_steps:\s*\[1,\s*5,\s*25,\s*50,\s*100\]' "$cfg" || { echo "BLOCK PR-BE-SPEC-08: canary steps must be [1,5,25,50,100]"; fail=1; }
+      grep -qE 'error_rate_threshold:\s*0?\.0?1' "$cfg" || { echo "BLOCK PR-BE-SPEC-08: auto_rollback error_rate_threshold must be <=1%"; fail=1; }
+      grep -qE 'time_to_rollback_target_minutes:\s*(1[0-5]|[1-9])\b' "$cfg" || { echo "BLOCK: rollback target must be <=15min"; fail=1; }
+      # o11y completeness: every route in the openapi/endpoints manifest must have a prometheus metric + an alert rule
+      python3 .be-spec-harness/check_o11y_complete.py || { echo "BLOCK PR-BE-SPEC-05: an endpoint is missing metric or alert"; fail=1; }
+      [ "$fail" -eq 0 ] || exit 1
+      echo "pre-deploy-canary: OK"
+
+admission_gate_stub:
+  stub_path: "matrix-stub/checkBackendSpecAdmissionGate.go"
+  stub_signature: "func CheckBackendSpecAdmissionGate(req AdmissionRequest) AdmissionResult"
+  current_mode: pass_through       # pilot · schema_only_with_anchor (transparent; not yet runtime-enforcing)
+  target_mode: real_block
+  stub_content: |
+    package admission
+    // checkBackendSpecAdmissionGate — pilot stub for windborne backend_eng_spec.
+    // current_mode=pass_through: it validates the contract is present + signed and logs, but does NOT block yet.
+    type AdmissionRequest struct {
+        AgentID     string
+        ChangeKind  string // add_migration | modify_service_tx | edit_o11y_alert | change_canary_pct | bypass_idempotency
+        ContractRef string
+    }
+    type AdmissionResult struct {
+        Allowed bool
+        Mode    string
+        Reason  string
+    }
+    func CheckBackendSpecAdmissionGate(req AdmissionRequest) AdmissionResult {
+        // pass_through: always allow, but record the change kind + whether dual/triple sign-off would be required.
+        needs := map[string]int{"add_migration": 2, "modify_service_tx": 2, "change_canary_pct": 2, "bypass_idempotency": 3}
+        _ = needs[req.ChangeKind]
+        return AdmissionResult{Allowed: true, Mode: "pass_through", Reason: "pilot: schema_only_with_anchor; sign-off matrix recorded, not enforced"}
+    }
+
+contract_emit_audit:
+  identity_field_count: 6
+  principles_bound_count: 9
+  hook_files_count: 4
+  admission_gate_stub_present: true
+  governance_profile_actual: schema_only_with_anchor
+  schema_validator_post_processor_present: false   # honest: inherits family FM-BE-SPEC-06 (pending task #71)
+  chain_to_upstream_count: 1                        # ddd_design_forge (DERIVED; declared, not feature_contract_forge)

@@ -1,0 +1,30 @@
+%% =====================================================================
+%% windborne - State Machine: RESERVATION (Account/Wallet BC)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid stateDiagram-v2 · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Review: held/committed/released/expired - the two-phase wallet core.
+%% =====================================================================
+stateDiagram-v2
+    [*] --> held : Wallet.reserve(amount, refNo) / CreditsReserved [INV reserved<=balance]
+    held --> committed : Wallet.commit() (forge success) / CreditsCommitted [balance-=N]
+    held --> released : Wallet.release() (forge fail) / CreditsReleased [hold returned]
+    held --> expired : TTL sweep (now > expiresAt) -> auto release / CreditsReleased(cause=ttl)
+    committed --> [*]
+    released --> [*]
+    expired --> [*]
+
+    note right of held
+        held is the ONLY non-terminal state.
+        expired is effectively a released variant
+        (hold returned, balance unchanged).
+        Idempotent by refNo: re-reserve same refNo
+        returns existing reservation (no new hold).
+    end note
+    note right of committed
+        GAP-U: if commit REST call is retried
+        (at-least-once), committed->committed must be
+        a no-op (no double-debit). Idempotency of
+        commit/release by reservationId is implied,
+        not explicitly stated. Review.
+    end note

@@ -1,0 +1,63 @@
+# a6 domain_event_spec.repository_contract · L2 gap-fix v3 · medium=openapi_yaml
+# Aggregate: Payout (Payment BC · GAP-Y · USDT first-class P1)
+# ADDITIVE: new repository for the new Payout aggregate. Domain-layer PORT; infra adapter in payment/infra.
+# NOTE: Payout sends USDT out to a TRON address via the PayoutProvider ACL port. The Payment domain
+#       NEVER imports the TRON SDK; TronPayoutAdapter (payment/infra) is the only place it appears.
+openapi: 3.0.3
+info:
+  title: PayoutRepository (Domain port) + PayoutProvider (ACL port)
+  version: "1.0.0"
+  x-bounded-context: payment
+  x-aggregate-root: Payout
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM, payment_db.payouts)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-state-machine: "requested -> signing -> broadcast -> confirmed | failed | frozen (terminals: confirmed/failed/frozen)"
+  x-idempotency: "unique payout_no (business key); txHash = on-chain broadcast-level anchor (ADR-008/ADR-009)"
+  x-external-acl-ports:
+    - { port: PayoutProvider, external: "TRON network", direction: Inside_to_outside_via_port, note: "sign + broadcast + confirmations; domain depends on port, not the TRON SDK" }
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.80 }
+x-domain-interface:
+  name: PayoutRepository
+  methods:
+    - signature: "FindByPayoutNo(ctx, PayoutNo) (*Payout, error)"
+      maps_to: "findById(id) -> Aggregate?"
+      notes: "identity = PayoutNo (business key). Returns ErrNotFound if absent."
+    - signature: "Save(ctx, *Payout) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "Persists payout row in one tx; releases uncommitted events (PayoutRequested/Broadcast/Confirmed/Failed/Frozen) to outbox. Hot-wallet debit recorded ONLY on confirm()."
+    - signature: "NextPayoutId() PayoutId"
+      maps_to: "nextIdentity() -> Id"
+      notes: "uuid_v7; PayoutNo is the externally-supplied business idempotency key (unique constraint)."
+  invariants_enforced_by_aggregate_not_repo:
+    - "idempotent by payout_no (dedup at Save via unique(payout_no))"
+    - "hot wallet debited exactly once, only on confirm()"
+    - "state transitions follow requested->signing->broadcast->confirmed|failed|frozen; terminals are final"
+    - "failed/frozen never debit the hot wallet"
+x-acl-port-signatures:   # port lives in payment/domain; TronPayoutAdapter in payment/infra (never imported by domain)
+  PayoutProvider:        # ANTICORRUPTION_LAYER -> TRON network (external)
+    interface_location: payment/domain
+    adapter_location: payment/infra (TronPayoutAdapter)
+    signatures:
+      - "Sign(ctx, toAddress ChainAddress, amount Money, payoutNo PayoutNo) (SignedTx, error)"
+      - "Submit(ctx, SignedTx) (TxHash, error)               # broadcast to chain; returns pending txHash"
+      - "GetConfirmations(ctx, TxHash) (int, error)          # confirmation poll"
+      - "Rebroadcast(ctx, TxHash) error                      # resubmit a dropped tx (bounded retries + backoff)"
+    acl_translation: "chain/provider results -> domain VOs (TxHash, confirmations); provider errors -> domain PayoutError {insufficient_hot_wallet | signing_error | broadcast_failed | address_flagged}"
+paths:
+  /domain/payment/payouts/{payoutNo}:
+    get:
+      operationId: findByPayoutNo
+      summary: PayoutRepository.FindByPayoutNo
+      parameters:
+        - { name: payoutNo, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Payout aggregate hydrated }
+        "404": { description: ErrNotFound }
+    put:
+      operationId: save
+      summary: PayoutRepository.Save (state transition + outbox)
+      responses:
+        "204": { description: saved; uncommitted payout events released to outbox }
+        "409": { description: unique(payout_no) violation (idempotent re-request) -> return prior state, not an error to caller }

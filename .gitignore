@@ -1,0 +1,27 @@
+# Operator secrets (real LLM keys etc.) -- template lives in .env.example
+.env
+.env.local
+*.pem
+*.key
+
+# Local raw-materials yard (IP boundary: material bodies never enter git or
+# images; only the manifest + import tooling are committed -- see
+# docs/ops/materials_import_manifest.md). Populate via scripts/materials_sync.sh.
+data/
+
+# Local build outputs (e.g. linux materials-import binary for in-network runs)
+bin/
+backend/genkeys
+
+# Build/dependency outputs
+node_modules/
+.next/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Local/editor noise
+.DS_Store
+.idea/
+.vscode/

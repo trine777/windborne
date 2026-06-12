@@ -1,0 +1,61 @@
+%% =====================================================================
+%% windborne - Sequence: JWT verify + derive X-Account-Id + downstream trust pipeline - component altitude
+%% technical_diagram_forge.S0.1 - caller_family=design_doc_forge - gateway L3 logic
+%% grammar=mermaid sequenceDiagram - audience=engineer - medium=mermaid
+%% Source: services/gateway/tech_design.md S1.2 (session/identity, account issues / gateway verifies),
+%%   S5.1 (per-request pipeline steps 1 to 7), S5.5 (derived header contract),
+%%   S1.3-1 no path-level account id, S1.3-2 header trust boundary, S8 conflict adjudication.
+%%   Cross-ref docs/diagrams/raw_source/seq_login.mmd (token issuance lives in account).
+%% v0.2: single-user, jwt+owner implicit, no RBAC. JWT signing key shared with account (algo TBD S9-1).
+%% NO U+00B7 mid-dot in any label (a6 star). NO semicolon in labels. Parens balanced.
+%% Solid (->>) = REST sync. dashed (-->>) = reply. Note rect blue = trust, red = reject.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor Web as Web (Next.js SPA)
+    participant GW as Gateway (8080, stateless)
+    participant ACC as Account (8081, JWT issuer)
+    participant DOWN as Downstream svc (commerce/forge/entitlement)
+
+    Note over Web,DOWN: HAPPY = blue - REJECT = red. account ISSUES the JWT, gateway only VERIFIES it (S1.2, S8 adjudication).
+
+    rect rgb(232,240,254)
+    Note over Web,ACC: Issuance - public route, gateway passes through, NO token to verify yet (S1.2)
+    Web->>GW: POST /v1/auth/login (public, no bearer)
+    GW->>GW: route auth=public -> skip verify, apply IP rate-limit (anti brute-force)
+    GW->>ACC: proxy login (3 providers, see seq_login.mmd)
+    ACC->>ACC: account issues self JWT (sub=account_id, exp, iat) signed with shared verify key
+    ACC-->>GW: 200 JWT (bearer)
+    GW-->>Web: 200 JWT (gateway does NOT mint tokens)
+    end
+
+    rect rgb(232,240,254)
+    Note over Web,DOWN: Authenticated request - gateway verify then derive X-Account-Id then downstream trust (S5.1, S5.5)
+    Web->>GW: GET /me/orders (Authorization bearer JWT)
+    GW->>GW: parse bearer then verify signature with shared key + check exp/iat + optional revocation
+    GW->>GW: derive Subject = claims.sub
+    GW->>GW: STRIP any client-supplied X-Account-Id (anti-forgery, invariant S1.3-2)
+    GW->>GW: set X-Account-Id = claims.sub then set traceparent (w3c)
+    GW->>GW: rate-limit by X-Account-Id
+    Note over GW: path carries NO account id - subject is ALWAYS claims.sub (invariant S1.3-1 no path-level account id)
+    GW->>DOWN: GET orders WHERE account_id=self (header X-Account-Id, NO bearer forwarded)
+    DOWN->>DOWN: trust X-Account-Id (does NOT re-verify JWT) and resolve owner
+    DOWN-->>GW: 200 orders[]
+    GW-->>Web: 200 orders[]
+    end
+
+    rect rgb(253,226,226)
+    Note over Web,GW: REJECT R1 - bad / expired / unsigned token
+    Web->>GW: GET /me/orders (missing OR expired OR bad-signature JWT)
+    GW->>GW: verify fails
+    GW-->>Web: 401 AuthFailed (request never reaches downstream)
+    end
+
+    rect rgb(253,226,226)
+    Note over Web,DOWN: REJECT R2 - trust-boundary - forged X-Account-Id bypassing gateway
+    Web->>DOWN: direct call to downstream with spoofed X-Account-Id (bypassing gateway)
+    DOWN->>DOWN: header arrived NOT via gateway (network policy / mTLS check)
+    DOWN-->>Web: rejected - internal route not exposed to public, X-Account-Id only trusted from gateway (S1.3-2)
+    end
+
+    Note over GW: stateless (S1.3-3) - no server session table, no refresh token storage. Session state lives in the JWT itself plus account refresh store. Header contract S5.5 - inject X-Account-Id + traceparent + pass-through Idempotency-Key, never forward raw bearer.

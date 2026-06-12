@@ -1,0 +1,55 @@
+%% =====================================================================
+%% windborne - L3 Flow: RESERVE / COMMIT / RELEASE (wallet side of forge billing)
+%% technical_diagram_forge.S0.1-E0-A0-L1 - caller_family=ddd_design_forge
+%% grammar=mermaid flowchart - diagram_type=data_flow rendered as flowchart TD
+%% audience=engineer - abstraction_level=component_l3 - medium=mermaid (markdown_embed)
+%% SOURCE: tech_design.md §6.2 (mermaid 2) + §1.2 behaviour table (INV-W2/W5/W6)
+%%         + §2.2/§2.3 endpoints - reuse-of: state_reservation.mmd (this dir)
+%% INTRO: This is the WALLET-SIDE two-phase path for paid forging. The forge picks ONE
+%%        path: paid Reserve(500 fen) when free_forge_quota=0, OR ReserveFree when quota>0.
+%%        On success Commit (debit balance) OR CommitFree (consume quota, no debit). On fail
+%%        Release (return hold) OR ReleaseFree (quota UNCHANGED). The single token-budget gate
+%%        lives in nailforge, not here. ErrResNotHeld guards late-commit-after-release.
+%% LINT(a6): NO U+00B7 mid-dot - NO semicolon in labels - parens balanced -
+%%           punctuated labels quoted - ONE arrow convention (-->) - legend below.
+%% =====================================================================
+flowchart TD
+    A["nailforge submits forge job_id account_id (internal sync - only sync wallet path)"] --> Q{"free_forge_quota greater than 0 ?"}
+
+    Q -->|"yes first forge free"| FR["ReserveFree ref_no=job_id -> reservation kind=free state=held (does NOT touch balance)"]
+    Q -->|"no paid"| RS["Reserve 500 fen ref_no=job_id (serializable single_aggregate Wallet)"]
+
+    RS --> RB{"available = balance minus reserved at least 500 ?"}
+    RB -->|"no"| INS["ErrInsufficient 402 prompt recharge - job rejected [INV-W2]"]
+    RB -->|"yes"| HELD["reservation kind=paid state=held reserved += 500"]
+
+    FR --> RUN["run DeepSeek forge pipeline"]
+    HELD --> RUN
+    RUN --> S{"forge success ?"}
+
+    S -->|"success free path"| CF["CommitFree -> free_forge_quota -= 1 no credit debit / CreditsCommitted kind=free [INV-W6]"]
+    S -->|"success paid path"| CC["Commit -> balance -= 500 reserved -= 500 write ledger ref_no=job_id / CreditsCommitted"]
+    S -->|"fail or exception"| RL{"which path ?"}
+
+    RL -->|"free"| RLF["ReleaseFree -> free_forge_quota UNCHANGED still free next time / CreditsReleased cause=forge_fail kind=free"]
+    RL -->|"paid"| RLP["Release -> reserved -= 500 balance unchanged / CreditsReleased cause=forge_fail"]
+
+    SWEEP["TTL sweep now greater than expires_at"] --> TS["auto Release held -> released / CreditsReleased cause=ttl_sweep"]
+    TS --> LATE{"slow forge returns then late Commit ?"}
+    LATE -->|"reservation already released"| GUARD["ErrResNotHeld REJECT never silent re-debit [INV-W5 late-commit-after-release]"]
+
+    CF --> DONE["forge delivered (forge_db.skills owner=account_id)"]
+    CC --> DONE
+    RLF --> ENDF["failed - not billed - free quota NOT consumed"]
+    RLP --> ENDF
+    GUARD --> ENDF
+
+    %% LEGEND
+    %%   500 fen      = one standard paid forge = 5 yuan
+    %%   kind=paid    = touches balance and reserved (INV-W2 reserved<=balance)
+    %%   kind=free    = touches free_forge_quota only (does NOT touch balance)
+    %%   diamond      = decision (quota / availability / outcome / path / late-commit)
+    %%   rectangle    = action or terminal
+    %%   INV-W2       = reserved <= balance (available = balance - reserved >= 0)
+    %%   INV-W5       = ErrResNotHeld guard (terminal->Commit/Release rejected fail-closed)
+    %%   INV-W6       = free_forge_quota >=0 - commit_free -1 - release_free unchanged

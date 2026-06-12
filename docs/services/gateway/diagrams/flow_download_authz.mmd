@@ -1,0 +1,60 @@
+%% =====================================================================
+%% windborne - Flowchart: owner-vs-buyer download authorization (TWO INDEPENDENT PATHS) - component altitude
+%% technical_diagram_forge.S0.1 - caller_family=design_doc_forge - gateway L3 logic
+%% grammar=mermaid flowchart - audience=engineer/architect - medium=mermaid
+%% Source: services/gateway/tech_design.md S6 (load-bearing design, invariant owner_vs_buyer_independent),
+%%   S6.1 (the load-bearing distinction table), S6.2 (inline decision), S6.3 (gateway role),
+%%   api_spec S5.1 / S7.2, backend_eng_spec S3.1 / S4.7, ddd delta_v3 S6 ADR-013 (202/403 race).
+%% INVARIANT: two paths NEVER merged, two predicates independent, no mutual fallback (S1.3-4).
+%%   owner path NEVER queries entitlements. buyer path NEVER queries skill ownership.
+%% NO U+00B7 mid-dot in any label (a6 star). NO semicolon in labels (classDef exempt). Parens balanced.
+%% Solid arrows = control/proxy flow. Path A (owner) = blue. Path B (buyer) = green. 403/202 = red.
+%% =====================================================================
+flowchart TD
+    classDef ownp fill:#e8f0fe,stroke:#3367d6,stroke-width:1.5px,color:#0b1d51;
+    classDef buyp fill:#e8fbe8,stroke:#1e8449,stroke-width:1.5px,color:#0c2b16;
+    classDef deny fill:#fde2e2,stroke:#c0392b,stroke-width:2px,color:#3d0a0a;
+    classDef gate fill:#fff3d6,stroke:#b9770e,stroke-width:1.5px,color:#3d2a05;
+    classDef store fill:#f0e8fe,stroke:#6c3dd6,stroke-width:1.5px,color:#1d0b51;
+
+    subgraph OWNER["PATH A - owner (retrieval) - auth jwt+owner - predicate OWNERSHIP - NEVER checks entitlement"]
+        direction TB
+        REQO["GET /me/skills/:id/download<br/>(BFF route on gateway)"]:::ownp
+        GWO["gateway verify JWT then derive X-Account-Id = claims.sub<br/>(gateway holds no skills table, cannot judge owner locally)"]:::gate
+        FWDO["proxy to forge<br/>GET /internal/skills/:id/artifact-url (owner-resolved)"]:::ownp
+        OWN{"forge: skills.account_id == X-Account-Id ?"}:::ownp
+        E403O["403 SkillNotOwned"]:::deny
+        SIGNO["forge: ObjectStorePort.SignGetURL(artifact_ref, ttl=10m)"]:::ownp
+        REQO --> GWO --> FWDO --> OWN
+        OWN -->|"yes (ownership, no purchase needed)"| SIGNO
+        OWN -->|"no"| E403O
+    end
+
+    subgraph BUYER["PATH B - buyer (download) - auth jwt+entitlement - predicate ENTITLEMENT - NEVER checks ownership"]
+        direction TB
+        REQB["GET /v1/assets/:asset_ref/download<br/>(gateway pass-through proxy)"]:::buyp
+        GWB["gateway verify JWT then derive X-Account-Id<br/>(only passes JWT gate, no authz decision here)"]:::gate
+        FWDB["proxy to entitlement<br/>issue_buyer_download(asset_ref)"]:::buyp
+        ENT{"entitlement: active kind=asset for (account_id, asset_ref) ?<br/>(3-state disambiguation, ADR-013)"}:::buyp
+        SIGNB["entitlement: ObjectStorePort.SignGetURL(asset_ref, ttl=10m)<br/>+ emit AssetAccessIssued (audit)"]:::buyp
+        E202["202 DownloadPending + Retry-After<br/>(paid file order, grant in flight)"]:::deny
+        E403B["403 AssetNotEntitled<br/>(never purchased)"]:::deny
+        REQB --> GWB --> FWDB --> ENT
+        ENT -->|"active entitlement"| SIGNB
+        ENT -->|"no entitlement but paid order grant in flight"| E202
+        ENT -->|"no entitlement and no paid order"| E403B
+    end
+
+    OBJ["Object Store (same blob)<br/>time-limited signed URL"]:::store
+    SIGNO --> OBJ
+    SIGNB --> OBJ
+
+    %% -- LEGEND --
+    %% blue (PATH A owner)  = entry GET /me/skills/:id/download, predicate skills.account_id == self, queries forge_db.skills ONLY
+    %% green (PATH B buyer) = entry GET /v1/assets/:asset_ref/download, predicate active kind=asset entitlement, queries entitlement_db ONLY
+    %% red    = denial / not-ready outcome (403 SkillNotOwned, 403 AssetNotEntitled, 202 DownloadPending)
+    %% yellow = gateway gate (verify JWT, inject X-Account-Id) - gateway makes NO authz decision, only proxies
+    %% purple = shared Object Store blob - both paths sign the SAME artifact, two independent predicates reach it
+    %% INVARIANT (S1.3-4): the two routes are two separate route-table entries, two auth levels, two downstreams.
+    %%   They are NEVER collapsed into a single check-owner-then-fallback-to-entitlement decision in gateway.
+    %% unpublish does NOT revoke either path (owner perpetual, asset entitlement perpetual, delta_v3 S9).

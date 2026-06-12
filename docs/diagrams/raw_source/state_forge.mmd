@@ -1,0 +1,28 @@
+%% =====================================================================
+%% windborne - State Machine: FORGE JOB (Forge BC)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid stateDiagram-v2 · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Review: pending/forging/done/failed/rejected coverage + crash path.
+%% =====================================================================
+stateDiagram-v2
+    [*] --> pending : ForgeJob.request(spec) / ForgeRequested
+    pending --> rejected : wallet.reserve fails (available < 1)
+    pending --> forging : reservation attached / CreditsReserved
+    forging --> done : pipeline ok -> wallet.commit / ForgeCompleted + SkillForged
+    forging --> failed : any step error -> wallet.release / ForgeFailed
+    rejected --> [*]
+    done --> [*]
+    failed --> [*]
+
+    note right of forging
+        GAP-T: worker crash leaves job stuck in
+        "forging". Wallet TTL-sweep releases the hold,
+        but NO edge moves ForgeJob forging->failed.
+        Needs a reconcile/timeout transition. Review.
+    end note
+    note right of done
+        done is terminal. Skill.publish() is a SEPARATE
+        lifecycle (unpublished->published) on the Skill
+        child, not on ForgeJob - see state machines set.
+    end note

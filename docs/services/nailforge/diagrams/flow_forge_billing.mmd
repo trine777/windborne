@@ -1,0 +1,64 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - nailforge - Forge Billing Atomic Flow (L3 service-local) - medium=mermaid_flowchart
+%% Forged with technical_diagram_forge.S0.1 (a1->a9) - caller_family=backend_eng_spec_forge
+%% diagram_type=data_flow-as-flowchart - audience=engineer - abstraction=component_l3
+%% SOURCE: tech_design.md §6 (billing atomic flow inline mermaid, authoritative) + §5.2 (reserve/commit/
+%%   release semantics) + §5.3 (token gate, real DeepSeek cost recording) + PRICING §3/§7/§8.
+%% PURPOSE: the load-bearing money path. token cost gate -> first-free/reserve(500c) -> DeepSeek pipeline
+%%   (parse generate validate package) -> success commit / failure release / TTL terminal guard. Records
+%%   real per-step DeepSeek cost to forge_steps.detail for gross-margin accounting (revenue 500c vs cost).
+%% INVARIANTS: token_cost_gate, first_forge_free, reserve_commit_release, ErrResNotHeld, ttl_link_kills_dead_forging.
+%% ★ TBD (product decisions, §9, NOT fabricated): T = gate threshold (§9-4) - RUN = pipeline depth 9-atoms
+%%   vs lightweight (§9-2) - S = success criterion (§9-3) - spec = customer input shape (§9-1).
+%% a6 failure-guard scan: NO U+00B7 mid-dot. NO semicolon in labels. NO arrow glyph inside labels.
+%%   Brackets balanced. All labels with punctuation are double-quoted. One arrow style (-->).
+%% ─────────────────────────────────────────────────────────────────────────
+flowchart TD
+    A["POST /v1/forge {spec} writes forge_jobs(pending) plus outbox ForgeRequested in one tx (spec shape TBD §9-1)"]
+    A --> T{"single-call token budget gate, DeepSeek estimate (★ threshold TBD §9-4)"}
+
+    T -->|"estimate over single-call limit"| REJ["job equals rejected, hint reduce scope or change model (cost gate, protects R1 margin, never enters forging)"]
+    T -->|"OK (first-free also subject to gate)"| Q{"free_forge_quota greater than 0 ? (first forge free)"}
+
+    Q -->|"yes (first-free path)"| FR["wallet.reserve_free(ref equals forge_id) reserves free quota, credits balance untouched"]
+    Q -->|"no (paid path)"| RS["wallet.reserve(500, ref equals forge_id) REST sync, outside local tx"]
+
+    RS --> RB{"available equals balance minus reserved greater than or equal to 500 ?"}
+    RB -->|"no"| INS["ErrInsufficient then job equals rejected then 402 hint recharge (never enters forging)"]
+    RB -->|"yes (held, attachReservation)"| FG["forge_jobs.status equals forging plus reservation_id"]
+    FR --> FG
+
+    FG --> RUN["enqueue worker then DeepSeek pipeline parse to generate to validate to package (★ depth TBD §9-2)"]
+    RUN --> COST["each step writes forge_steps.detail equals real token cost {prompt, completion, model, cost_usd} (gross-margin accounting PRICING §8)"]
+    COST --> S{"forge success ? (★ success criterion TBD §9-3, validate-pass vs artifact-produced)"}
+
+    S -->|"success, free path"| CF["wallet.commit_free then free_forge_quota minus 1"]
+    S -->|"success, paid path"| CC["wallet.commit(reservation_id) terminal guard held to committed, debit 500, write credit_ledger(delta minus 500, reason equals forge, ref_no equals forge_id)"]
+    S -->|"failure, any step error"| RL["wallet.release(reservation_id) then reserved minus 500 (balance unchanged), free quota or credits restored"]
+    S -->|"worker crash or timeout"| TTL["account TTL sweep, held expired then release then CreditsReleased{cause equals ttl_sweep}"]
+
+    CF --> DONE["forge_jobs.status equals done, write skills (owner equals account_id, artifact_ref) plus ForgeCompleted plus SkillForged in one tx"]
+    CC --> DONE
+    RL --> FAIL["forge_jobs.status equals failed plus ForgeFailed (NOT charged)"]
+    TTL --> KILL["nailforge consumes CreditsReleased{ttl_sweep} then forge_jobs forging to failed(ttl_release), idempotent by reservation_id"]
+
+    KILL --> LATE{"slow forge finishes AFTER sweep ?"}
+    LATE -->|"yes, late commit"| GUARD["wallet.commit then ErrResNotHeld (reservation already released, terminal guard, never re-debits)"]
+
+    DONE --> ENDS["delivered, owner retrieves via GET /me/skills/:id/download then /internal artifact-url"]
+    FAIL --> ENDF["failed, NOT charged"]
+    GUARD --> ENDF
+    REJ --> ENDR["rejected, NOT charged, never entered forging"]
+    INS --> ENDR
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% T     : token cost gate runs BEFORE reserve. over-limit rejects without sending reserve (no wallet_reserve_total). ★ threshold TBD §9-4
+    %% Q     : first_forge_free branch. quota greater than 0 uses reserve_free/commit_free/release_free, credits balance untouched
+    %% RUN   : DeepSeek pipeline parse->generate->validate->package via LLMForgePort (ACL, domain has zero SDK import). ★ depth TBD §9-2
+    %% COST  : forge_steps.detail holds real per-step DeepSeek token cost. revenue 500c equals 5 RMB vs real cost = gross margin
+    %% S     : success criterion gate. only commit on success debits. failure always releases (never charged). ★ TBD §9-3
+    %% commit/commit_free : success-only debit. paid debits 500c and writes ledger. free decrements quota by 1
+    %% release/release_free : failure restore. paid frees the reservation. free does NOT consume quota (next forge still free)
+    %% GUARD : ErrResNotHeld terminal guard. a late commit after TTL release is rejected, never re-debits (delta_v3 §1 ADR-008)
+    %% ★ Four TBD nodes are product decisions held in tech_design §9, drawn at realistic minimum, NOT fabricated.
+    %% Arrow style: single --> throughout. Diamonds are decisions. Terminal nodes ENDS/ENDF/ENDR.

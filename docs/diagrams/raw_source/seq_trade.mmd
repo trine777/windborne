@@ -1,0 +1,102 @@
+%% =====================================================================
+%% windborne - Sequence: INTENT TRADE (recall -> WM rerank -> file purchase -> download)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid sequenceDiagram · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Focus: RecallError, RerankError, cold-index empty -> direct-link fallback,
+%%        entitlement-not-active -> refuse signed URL.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor Buyer
+    participant GW as Gateway
+    participant DS as Discovery (Intent / Reco)
+    participant RC as [ACL] RecallPort
+    participant MEM as Memory System (external)
+    participant RR as [ACL] RerankPort
+    participant WM as World-Model (external)
+    participant CM as Commerce (Order kind=file)
+    participant PM as Payment
+    participant BUS as NATS JetStream (outbox)
+    participant ENT as Entitlement (Asset)
+    participant OBJ as Object Store (shared)
+
+    Note over Buyer,OBJ: HAPPY = blue - FAILURE / FALLBACK = red (review focus)
+
+    rect rgb(232,240,254)
+    Note over Buyer,WM: Intent -> recommendation (recall initial-screen + WM rerank)
+    Buyer->>GW: POST /v1/intents {needText | structured}
+    GW->>DS: submitIntent (X-Account-Id)
+    DS->>DS: BuyerIntent.submit() [INV non-empty, immutable]
+    DS-->>BUS: IntentSubmitted {intentId, accountId}
+    DS->>RC: recall(embed(intent), topK)
+    RC->>MEM: ACL port - vectorSearch(intent_vec, K)
+    MEM-->>RC: [candidate skillIds + raw scores]
+    RC-->>DS: [CandidateSkill VOs] (foreign model quarantined)
+    DS->>RR: rerank(candidates, intent)
+    RR->>WM: ACL port - reason(intent, candidates)
+    WM-->>RR: [{skillId, fit, rationale}]
+    RR-->>DS: [RelevanceScore VOs + reason]
+    DS->>DS: Recommendation.assemble(topN) [INV ordered desc, reason per item]
+    DS-->>BUS: RecommendationsGenerated {intentId, items}
+    DS-->>Buyer: top-N skill products (with reason-why)
+    end
+
+    rect rgb(253,226,226)
+    Note over RC,Buyer: FAILURE T0 - RecallError (Memory System down / timeout)
+    RC->>MEM: vectorSearch -> error / timeout
+    RC-->>DS: RecallError (translated domain error, no SDK leak)
+    DS-->>Buyer: 503 reco unavailable -> fallback to direct-link purchase (entry B)
+    Note over DS: GAP-V: recall retry / circuit-breaker / cache last-good not specified
+    end
+
+    rect rgb(253,226,226)
+    Note over RR,Buyer: FAILURE T1 - RerankError (World-Model down / timeout)
+    RR->>WM: reason -> error / timeout
+    RR-->>DS: RerankError (translated - recall result NOT leaked raw)
+    Note over DS: GAP-W: degrade to recall-only order (no reason) OR fail? policy undefined
+    DS-->>Buyer: 503 OR recall-only list (UNDECIDED - review)
+    end
+
+    rect rgb(253,226,226)
+    Note over MEM,Buyer: FALLBACK T2 - cold index -> empty recall
+    MEM-->>RC: [] (few/no published skills)
+    RC-->>DS: empty candidate set
+    DS->>DS: EmptyRecommendation(intentId)
+    DS-->>Buyer: no recos -> use direct product link (entry B still works)
+    end
+
+    rect rgb(232,240,254)
+    Note over Buyer,ENT: File purchase saga (reuses recharge shape, kind=file)
+    Buyer->>GW: POST /v1/orders {productId(file), provider}
+    GW->>CM: createOrder (X-Account-Id)
+    CM->>CM: Order.place() [INV kind=file, assetRef frozen in snapshot]
+    CM-->>BUS: OrderPlaced {orderNo, kind=file, assetRef}
+    CM->>PM: CreateIntent(order) (same path as recharge)
+    Note over PM: see seq_recharge for verify/amount/timeout/dup failure paths
+    PM-->>BUS: PaymentSettled {orderNo, paidAmount}
+    BUS-->>CM: PaymentSettled
+    CM->>CM: Order.markPaid() [INV paid-once idempotent]
+    CM-->>BUS: OrderFulfilled {accountId, kind=file, assetRef}
+    BUS-->>ENT: OrderFulfilled{kind=file}
+    ENT->>ENT: Entitlement.grant(kind=asset) [INV idempotent per (accountId, assetRef) - perpetual]
+    ENT-->>BUS: AssetGranted {accountId, assetRef}
+    end
+
+    rect rgb(232,240,254)
+    Note over Buyer,OBJ: Download (lazy, signed URL, shared object store)
+    Buyer->>GW: GET /v1/assets/{assetRef}/download
+    GW->>ENT: issueDownload(accountId, assetRef)
+    ENT->>ENT: verify active Asset entitlement
+    ENT->>OBJ: ACL port - signGetURL(assetRef, ttl=10m)
+    OBJ-->>ENT: time-limited URL
+    ENT-->>BUS: AssetAccessIssued {accountId, assetRef, expiresAt}
+    ENT-->>Buyer: 302 -> signed URL
+    end
+
+    rect rgb(253,226,226)
+    Note over ENT,Buyer: FAILURE T3 - entitlement NOT active -> refuse URL
+    ENT->>ENT: verify -> no active asset right (not purchased / not yet granted)
+    ENT-->>Buyer: 403 (no URL signed, no AssetAccessIssued)
+    Note over ENT: GAP-X: paid but grant lagging (saga in-flight) -> 403 race? retry/poll window undefined
+    end

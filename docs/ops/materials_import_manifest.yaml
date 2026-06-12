@@ -1,0 +1,105 @@
+# Machine-readable import manifest for the windborne materials yard.
+# Consumed by backend/cmd/materials-import together with the local
+# (git-ignored) data/materials/ directory populated by
+# scripts/materials_sync.sh. Human review doc: materials_import_manifest.md.
+#
+# IP grading principle (站主 directive 2026-06-12):
+#   - theory/ market-public tree           -> commercial candidate
+#   - warehouse/ and theory_formal/ source -> internal_only by default
+#   - externally collected public corpus   -> commercial (provenance kept;
+#     站主 may downgrade per item in this file)
+version: 1
+groups:
+  - name: skillsmp_corpus
+    kind: skillsmp
+    path: skillsmp
+    source: skillsmp
+    category: domain_reference
+    ip_grade: commercial
+    tags: [skillsmp, skill]
+
+  - name: quality_sources
+    kind: files
+    items:
+      - path: quality_sources/frontend_design_substance_lib.md
+        source: nailforge_theory
+        external_id: frontend_design_substance_lib
+        title: "前端设计源质库 · Frontend Design Substance Library"
+        description: "形质二分的质源库：前端 5 流派真规则 + 反 AI-slop 负面清单，锻造时作为设计判断的领域质源。源：NailForge theory/substance/。"
+        tags: [frontend, design, substance, quality-source]
+        category: quality_source
+        ip_grade: commercial
+      - path: quality_sources/design_philosophy_lib.md
+        source: nailforge_warehouse
+        external_id: design_philosophy_lib
+        title: "设计哲学质源（huashu 5 流派×20 哲学）"
+        description: "PPT/视觉设计判断质源：5 流派代表作色彩与排版真锚 + 反 AI-slop 负面清单。源：NailForge warehouse/content_workshop/ppt_bakeoff/。"
+        tags: [design, philosophy, quality-source]
+        category: quality_source
+        # 站主裁决 2026-06-12「IP 放开」: internal_only -> commercial（整条放开）。
+        ip_grade: commercial
+      - path: quality_sources/fengyin_design_lib.md
+        source: nailforge_warehouse
+        external_id: fengyin_design_lib
+        title: "风隐设计学质源"
+        description: "品牌美学内核六句真源 + 语义造词，蒸馏自 culture_manifesto。品牌私有质源。源：NailForge warehouse/content_workshop/ppt_bakeoff/。"
+        tags: [brand, design, quality-source]
+        category: quality_source
+        # 站主裁决 2026-06-12: 原条维持 internal_only；通用方法论节抽取为
+        # selfwritten/fengyin_design_methodology.md（commercial，见下组）。
+        ip_grade: internal_only
+
+  # Windborne-authored quality sources (canon bodies in docs/ops/materials/,
+  # staged into data/materials/selfwritten/ by materials_sync.sh). Our own
+  # IP -> commercial; human-authored -> review_status defaults approved.
+  - name: selfwritten_quality_sources
+    kind: files
+    items:
+      - path: selfwritten/fengyin_design_methodology.md
+        source: selfwritten
+        external_id: fengyin-design-methodology
+        title: "设计方法论质源（fengyin 方法论节抽取）"
+        description: "站主裁决 2026-06-12 放开的通用方法论节：语言风格方法（温和说明式标题/平实口吻/句式节奏/人称习惯）+ 反 AI-slop 视觉工艺清单。品牌私有美学与品牌名锚点未抽取。"
+        tags: [design, voice, anti-slop, quality-source]
+        category: quality_source
+        ip_grade: commercial
+      - path: selfwritten/copy_voice_positive_paradigm.md
+        source: selfwritten
+        external_id: copy-voice-positive-paradigm
+        title: "Copy voice positive paradigm (style & voice judgment rules)"
+        description: "文案语感正面判则：标题风格谱系×场景、口吻正例、句式节奏、中英空话扩展词表与替换策略。补 diff 报告 W3/W4（自写）。"
+        tags: [copywriting, voice, slop-lexicon, quality-source]
+        category: quality_source
+        ip_grade: commercial
+      - path: selfwritten/design_direction_anchors.md
+        source: selfwritten
+        external_id: design-direction-anchors
+        title: "Design direction anchors with numeric parameters"
+        description: "Visual design judgment rules for slides and pages: color palette selection, typography hierarchy, spacing grid, slide layout templates, tone-to-school selection. 公域设计流派参数锚：调性→流派选择规则 + 瑞士网格/编辑式排版/极简/东方留白/大字报式五派的网格、留白、字阶、配色数字参数。补 diff 报告 W1/V2（自写）。"
+        tags: [design, layout, typography, visual, palette, quality-source]
+        category: quality_source
+        ip_grade: commercial
+      - path: selfwritten/chart_diagram_construction.md
+        source: selfwritten
+        external_id: chart-diagram-construction
+        title: "Chart and diagram construction judgment"
+        description: "Chart and diagram construction rules: table vs diagram vs prose medium-mapping decisions with fallback chains, chart-type selection, zero-dependency HTML chart craft (CSS bars / inline SVG), chart anti-slop. 图示构造判则：何时用图判定表、图型选择学、零依赖 HTML 构图工艺、图表反 slop。补 diff 报告 V4（自写，双方皆缺的反超点）。"
+        tags: [charts, diagrams, presentation, data-visualization, quality-source]
+        category: quality_source
+        ip_grade: commercial
+      - path: selfwritten/speaker_notes_construction.md
+        source: selfwritten
+        external_id: speaker-notes-construction
+        title: "Speaker notes construction methodology"
+        description: "Speaker notes judgment rules: narrative expansion (headline->why->evidence->implication), pacing cues and per-slide time budgets, audience engagement devices, failure smells. Closes the confirm-supervisor gap report from forge ddc7acc8（自写）。"
+        tags: [speaker-notes, presentation, narration, pacing, quality-source]
+        category: quality_source
+        ip_grade: commercial
+      - path: selfwritten/html_deck_craft.md
+        source: selfwritten
+        external_id: html-deck-craft-001
+        title: "Self-contained HTML deck craft rules (rev 2)"
+        description: "自包含 HTML deck 工程判则修订版：rev 1 的 system-font-stack-only 误把零外部请求工程约束绑成字体美学约束，rev 2 拆分（本地 display 栈/内嵌子集字体允许，远程字体仍禁）。修 diff 报告 A-4。"
+        tags: [html, deck, craft, quality-source]
+        category: quality_source
+        ip_grade: commercial

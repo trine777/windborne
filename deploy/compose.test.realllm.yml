@@ -1,0 +1,17 @@
+# Real-LLM override for compose.test.yml (TBD-B verification runs).
+# Usage from repo root (key is interpolated from root .env, never committed):
+#   docker compose --env-file .env \
+#     -f deploy/compose.test.yml -f deploy/compose.test.realllm.yml up -d
+# Also relaxes the test-tightened control-plane deadlines back to prod
+# defaults: real DeepSeek calls take minutes, not the mock's milliseconds.
+services:
+  forge-worker:
+    environment:
+      DEEPSEEK_KEYS: ${DEEPSEEK_KEYS:?set DEEPSEEK_KEYS in root .env}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-flash}
+  nailforge-control:
+    environment:
+      ACCEPT_DEADLINE: 5m
+      QUEUE_DEADLINE: 15m
+      ENGRAVE_GRACE: 1m

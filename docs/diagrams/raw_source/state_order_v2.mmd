@@ -1,0 +1,47 @@
+%% =====================================================================
+%% windborne - State Machine: ORDER v2 (Commerce BC, v3 gaps closed)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% SUPERSEDES state_order.mmd (v1): v1 flagged GAP-S (placed->expired had no consumer
+%% trigger) and GAP-Y (no edge out of fulfilled). This v2 wires both.
+%% grammar=mermaid stateDiagram-v2 - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any label (a6 ★). NO semicolon in labels (no classDef here).
+%% Mirrors L2 v3: PaymentIntentExpired consumer + refund saga + unpublish honors in-flight orders.
+%% =====================================================================
+stateDiagram-v2
+    direction LR
+
+    [*] --> placed : Order.place() / OrderPlaced
+    placed --> paid : PaymentSettled (idempotent by orderNo)
+    placed --> expired : consume PaymentIntentExpired (idem by intentId) - free amount slot
+    paid --> fulfilled : Order.markPaid() / OrderFulfilled
+    fulfilled --> refunded : operator refund on settled order / RefundRequested then Refunded
+    fulfilled --> [*]
+    expired --> [*]
+    refunded --> [*]
+
+    note right of expired
+        GAP-S CLOSED (v3): placed->expired is now driven by a real consumer.
+        Payment emits PaymentIntentExpired {intentId} on TTL sweep
+        Commerce consumes it (idem by intentId) and frees the amount slot.
+        A released tail is NOT reused until a grace window - late webhooks for an
+        expired intent are rejected by intentId, not by amount alone.
+    end note
+    note right of fulfilled
+        paid->fulfilled is the saga fan-out (credits to Account, asset/course/sub to Entitlement).
+        GAP-Y refund half CLOSED (v3): fulfilled->refunded via the refund saga (seq_refund.mmd).
+        USDT refund reuses the payout rail - WeChat refund is manual.
+        Granted asset right is perpetual - a refund does NOT auto-revoke the entitlement (v2 contract).
+    end note
+    note right of placed
+        Skill unpublish does NOT cancel an in-flight order:
+        SkillUnpublished delists the Product for NEW purchases only - buyers already
+        committed are honored (Commerce delist edge - see event_flow_v2.mmd).
+    end note
+
+    %% -- LEGEND --
+    %% placed    : order created, awaiting payment, holds a unique amount slot
+    %% paid      : PaymentSettled consumed (idempotent by orderNo)
+    %% fulfilled : saga fan-out done (OrderFulfilled emitted)
+    %% expired   : PaymentIntentExpired consumed, slot freed (GAP-S closed v3)
+    %% refunded  : operator refund on a settled order via the refund saga (GAP-Y refund half, v3)
+    %% Arrow direction: forward lifecycle; refunded is the only post-fulfilled terminal branch.

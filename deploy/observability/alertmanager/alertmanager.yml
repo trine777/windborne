@@ -1,0 +1,24 @@
+# ops_and_deploy §3.2: Telegram-only routing (pagerduty/slack 话术作废).
+route:
+  receiver: telegram-ticket
+  group_by: [alertname]
+  routes:
+    - matchers: ['severity="page"']
+      receiver: telegram-page
+      repeat_interval: 30m
+    - matchers: ['severity="ticket"']
+      receiver: telegram-ticket
+      group_wait: 5m
+      repeat_interval: 24h
+
+receivers:
+  - name: telegram-page
+    telegram_configs:
+      - bot_token: __TELEGRAM_BOT_TOKEN__
+        chat_id: __TELEGRAM_PAGE_CHAT_ID__
+        parse_mode: ""
+  - name: telegram-ticket
+    telegram_configs:
+      - bot_token: __TELEGRAM_BOT_TOKEN__
+        chat_id: __TELEGRAM_TICKET_CHAT_ID__
+        parse_mode: ""

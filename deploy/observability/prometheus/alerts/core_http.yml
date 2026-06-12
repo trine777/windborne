@@ -1,0 +1,19 @@
+# observability_spec §4: A1-A6 cross-cutting (source: backend_eng_spec §5.4).
+groups:
+  - name: core_http
+    rules:
+      - alert: http_5xx_rate
+        expr: rate(http_requests_total{status_code=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations: { runbook: runbooks/http_5xx.md }
+      - alert: http_p99_latency
+        expr: histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m])) > 0.5
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/latency.md }
+      - alert: job_silent_death
+        # A6: per-job period expansion; 10x the slowest period (30s jobs).
+        expr: time() - job_last_run_timestamp_seconds > 300
+        labels: { severity: ticket }
+        annotations: { runbook: runbooks/daemons.md }

@@ -1,0 +1,300 @@
+/**
+ * 锻造工作台（UX §3.3 / INTERACTION §2.1-§2.2）：
+ * intent_brief 大输入区 + 计价徽章 + 报价在按钮上 + 历史炉次无限滚动。
+ * 402 ErrInsufficient → 充值 CTA 弹层 + 草稿存 sessionStorage（✅裁决 C）。
+ */
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
+import * as Dialog from "@radix-ui/react-dialog";
+import { createForge, listForgeJobs } from "@/lib/api/endpoints/forge";
+import { getWallet } from "@/lib/api/endpoints/wallet";
+import type { Page, Skill } from "@/lib/api/types";
+import { errorView, validationSubCode } from "@/lib/errors";
+import { toast } from "@/lib/toast";
+import { qk } from "@/lib/query/keys";
+import { onForgeAccepted } from "@/lib/query/invalidation";
+import { useIdempotentMutation } from "@/lib/query/idempotent";
+import { statusChip } from "@/lib/forge/timeline";
+import { shortId, relativeTime } from "@/lib/format";
+import {
+  INTENT_MAX_CHARS,
+  IntentInput,
+  intentBriefSchema,
+  intentLength,
+} from "@/components/forge/IntentInput";
+import { Button } from "@/components/ui/Button";
+import { Chip } from "@/components/ui/Chip";
+import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
+import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
+
+const DRAFT_KEY = "wb_forge_draft";
+
+export default function ForgeWorkbenchPage() {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const [intent, setIntent] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [dialogDismissed, setDialogDismissed] = useState(false);
+  const lastSubmittedRef = useRef<string | null>(null);
+  const draftSavedRef = useRef(false);
+
+  // 草稿恢复（402 充值往返 / failed 重新锻造预填）
+  useEffect(() => {
+    const saved = sessionStorage.getItem(DRAFT_KEY);
+    if (saved) setIntent(saved);
+  }, []);
+
+  const wallet = useQuery({ queryKey: qk.wallet, queryFn: getWallet });
+  const quota = wallet.data?.free_forge_quota ?? 0;
+  const available = wallet.data?.available ?? 0;
+
+  const mutation = useIdempotentMutation(
+    (vars: { intent_brief: string }, key: string) => createForge(vars, key),
+    {
+      onSuccess: (res, vars) => {
+        sessionStorage.removeItem(DRAFT_KEY);
+        // failed 终态「重新锻造」预填用（ForgeJob wire 无 intent_brief 字段）
+        sessionStorage.setItem(`wb_forge_brief_${res.forge_id}`, vars.intent_brief);
+        onForgeAccepted(qc); // §6.2：['forge','jobs'] ['wallet'] ['dashboard']
+        router.push(`/forge/${res.forge_id}`);
+      },
+    },
+  );
+
+  const err = mutation.error ?? null;
+  const sub = err?.code === "ValidationError" ? validationSubCode(err) : null;
+
+  // 402 弹层：打开时存草稿（充值返回后恢复）
+  const insufficientOpen = err?.code === "ErrInsufficient" && !dialogDismissed;
+  useEffect(() => {
+    if (insufficientOpen && !draftSavedRef.current) {
+      draftSavedRef.current = true;
+      sessionStorage.setItem(DRAFT_KEY, intent);
+    }
+    if (!insufficientOpen) draftSavedRef.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [insufficientOpen]);
+
+  // UPLOAD_NOT_SUPPORTED 防御分支 → toast
+  useEffect(() => {
+    if (sub === "UPLOAD_NOT_SUPPORTED") {
+      toast("error", "当前版本暂不支持附件", { dedupeKey: "upload_ns" });
+    }
+  }, [sub]);
+
+  function submit(sameKey = false) {
+    const value = sameKey ? (lastSubmittedRef.current ?? intent) : intent;
+    const parsed = intentBriefSchema.safeParse(value);
+    if (!parsed.success) {
+      setFieldError(parsed.error.issues[0]?.message ?? "请求内容不合法");
+      return;
+    }
+    setFieldError(null);
+    setDialogDismissed(false);
+    if (!sameKey) {
+      // 表单 dirty 后再提交 = 新业务意图 → 换新幂等键（§0.3）
+      if (lastSubmittedRef.current !== null && lastSubmittedRef.current !== value) {
+        mutation.resetIntent();
+      }
+      lastSubmittedRef.current = value;
+    }
+    mutation.mutate({ intent_brief: value });
+  }
+
+  // 提交按钮报价（§2.1）：quota>0 → 免费；否则 500c；余额不足预警
+  const priceLabel = wallet.isLoading ? null : quota > 0 ? "免费" : "500c";
+
+  const jobs = useInfiniteQuery({
+    queryKey: qk.forgeJobs,
+    queryFn: ({ pageParam }) => listForgeJobs(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.cursor ?? undefined,
+  });
+  const jobItems = jobs.data?.pages.flatMap((p) => p.items) ?? [];
+
+  // done 且 /me/skills 缓存命中时兜底展示 skill 名（✅裁决 M3）
+  function skillNameFromCache(skillId?: string): string | null {
+    if (!skillId) return null;
+    const cached = qc.getQueryData<InfiniteData<Page<Skill>>>(qk.skills);
+    const hit = cached?.pages.flatMap((p) => p.items).find((s) => s.id === skillId);
+    return hit?.name ?? null;
+  }
+
+  // 表单级 inline 错误条（§2.2；文案 = lib/errors 单源）
+  const inlineCodes = new Set([
+    "ErrTokenBudgetExceeded",
+    "TooManyActiveSessions",
+    "ForgeQueueSaturated",
+  ]);
+  const inlineError = err && inlineCodes.has(err.code) ? errorView(err) : null;
+
+  return (
+    <div className="ws-fade-up flex flex-col gap-8">
+      <section>
+        <div className="mb-4 flex items-center justify-between">
+          <h1 className="text-2xl">锻造工作台</h1>
+          {wallet.isLoading ? (
+            <Skeleton className="h-6 w-20" />
+          ) : quota > 0 ? (
+            <Chip tone="info" title="首次锻造免费，失败不消耗">
+              首锻免费
+            </Chip>
+          ) : available < 500 ? (
+            <Chip tone="warning">余额不足</Chip>
+          ) : null}
+        </div>
+
+        {inlineError ? (
+          <div
+            className="mb-3 flex items-center justify-between rounded-[var(--ws-radius-md)] border px-3 py-2 text-xs"
+            style={{ borderColor: "var(--ws-warning)", color: "var(--ws-warning)" }}
+          >
+            <span>
+              {inlineError.message}
+              {err?.code === "ErrTokenBudgetExceeded" ? "（本次未扣费）" : null}
+            </span>
+            {err?.code === "ForgeQueueSaturated" ? (
+              <button className="shrink-0 underline" onClick={() => submit(true)}>
+                重试
+              </button>
+            ) : err?.code === "TooManyActiveSessions" ? (
+              <Link href="/me" className="shrink-0 underline">
+                查看进行中的炉次
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+
+        <IntentInput
+          value={intent}
+          onChange={(v) => {
+            setIntent(v);
+            setFieldError(null);
+          }}
+          disabled={mutation.isPending}
+          error={fieldError ?? (sub && sub !== "UPLOAD_NOT_SUPPORTED" ? errorView(err).message : null)}
+        />
+
+        <p className="mt-2 text-xs text-[var(--ws-ink-soft)]">
+          深度锻造通常需要数分钟，提交后可随时回来查看进度
+        </p>
+
+        <div className="mt-4 flex justify-end">
+          {/* L4：超 4000 字禁用提交（与计数器 error 态对位） */}
+          <Button
+            variant="primary"
+            loading={mutation.isPending}
+            disabled={intentLength(intent) > INTENT_MAX_CHARS}
+            onClick={() => submit()}
+          >
+            {priceLabel ? `开始锻造 · ${priceLabel}` : "开始锻造"}
+          </Button>
+        </div>
+      </section>
+
+      {/* 历史炉次（cursor 无限滚动；卡片 = 短码 + 相对时间 + 状态 chip ✅裁决 M3） */}
+      <section>
+        <h2 className="mb-3 text-lg">历史炉次</h2>
+        {jobs.isLoading ? (
+          <ListSkeleton />
+        ) : jobs.isError ? (
+          <div className="flex items-center justify-between rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4 text-sm">
+            <span style={{ color: "var(--ws-error)" }}>
+              {errorView(jobs.error).message}
+            </span>
+            <button className="underline" onClick={() => void jobs.refetch()}>
+              重试
+            </button>
+          </div>
+        ) : jobItems.length === 0 ? (
+          <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-8 text-center text-sm text-[var(--ws-ink-soft)]">
+            炉子还是冷的。第一炉免费——把你的意图写上去
+          </div>
+        ) : (
+          <div className="flex flex-col rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)]">
+            {jobItems.map((job) => {
+              const chip = statusChip(job.status);
+              const skillName =
+                job.status === "done" ? skillNameFromCache(job.skill_id) : null;
+              return (
+                <Link
+                  key={job.id}
+                  href={`/forge/${job.id}`}
+                  className="flex items-center justify-between border-b border-[var(--ws-line)] px-4 py-3 last:border-b-0 hover:bg-[var(--ws-line-soft)]"
+                >
+                  <span className="flex items-center gap-3">
+                    <span className="ws-mono text-sm">{shortId(job.id)}</span>
+                    <Chip color={chip.color} pulse={chip.pulse}>
+                      {chip.label}
+                    </Chip>
+                    {skillName ? (
+                      <span className="text-sm text-[var(--ws-ink-soft)]">
+                        {skillName}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-xs text-[var(--ws-ink-faint)]">
+                    {relativeTime(job.created_at)} →
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+        <InfiniteSentinel
+          hasNextPage={Boolean(jobs.hasNextPage)}
+          isFetchingNextPage={jobs.isFetchingNextPage}
+          fetchNextPage={() => void jobs.fetchNextPage()}
+          loadedCount={jobItems.length}
+        />
+      </section>
+
+      {/* 402 充值 CTA 弹层（§2.2 ✅裁决 C） */}
+      <Dialog.Root
+        open={insufficientOpen}
+        onOpenChange={(open) => {
+          if (!open) setDialogDismissed(true);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-[var(--ws-navy)]/30" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-6 shadow-[var(--ws-shadow-lg)]">
+            <Dialog.Title className="text-base">余额不足</Dialog.Title>
+            {/* L2：弹层文案 = errors.ts #1 正稿（单源） */}
+            <Dialog.Description className="mt-2 text-sm text-[var(--ws-ink-soft)]">
+              {err ? errorView(err).message : ""}（当前可用 ¥
+              {(available / 100).toFixed(2)}）
+            </Dialog.Description>
+            {/* 草稿保全提示（§2.2：工作台草稿存 sessionStorage，充值返回后恢复） */}
+            <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
+              草稿会保留在本页——充值完成回到工作台时自动恢复
+            </p>
+            <div className="mt-5 flex justify-end gap-3">
+              <Dialog.Close asChild>
+                <Button variant="ghost">再想想</Button>
+              </Dialog.Close>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  sessionStorage.setItem(DRAFT_KEY, intent); // 草稿存 sessionStorage，返回恢复
+                  router.push("/me/wallet"); // L5：?intent=keep 死参数已删
+                }}
+              >
+                去充值
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </div>
+  );
+}

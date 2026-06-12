@@ -1,0 +1,83 @@
+%% ⚠️ SUPERSEDED pre-v0.2 历史图（已被 v0.2 修订，2026-06-10 标注）: 本图已并入重绘版 event_flow.mmd，
+%%   且含已 descope 的 SubscriptionExpired（entitlement 仅 kind=asset 永久权益，无到期扫描，delta_v4 §2.3）。
+%%   现行权威: ddd/diagrams/event_flow.mmd + eng_spec/event_wire_spec.md。内容保留为历史留痕，未删改。
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Event Flow v3 (L2 gap-fix · a6 tactical) · medium=mermaid_flowchart
+%% ADDITIVE over v1 event_flow.mmd + v2 trade_flow.mmd. Shows the gap-fix events and their
+%% idempotency keys: PaymentIntentExpired, PayoutRequested/Broadcast/Confirmed/Failed,
+%% AccountRegistered/IdentityLinked, CreditsReleased(cause=ttl_sweep) to Forge, SubscriptionExpired,
+%% SkillUnpublished. Each edge label names the IDEMPOTENCY KEY that makes the consumer replay-safe.
+%% No mid-dot in node/edge labels. No semicolon in labels (classDef line exempt). One arrow style per relation.
+%% ─────────────────────────────────────────────────────────────────────────
+flowchart TB
+    classDef producer fill:#fde2e2,stroke:#c0392b,stroke-width:2px;
+    classDef consumer fill:#e8f0fe,stroke:#3367d6,stroke-width:1px;
+    classDef sweep fill:#fff7e6,stroke:#d68910,stroke-width:1px,stroke-dasharray:6 3;
+    classDef terminal fill:#e8fbe8,stroke:#1e8449,stroke-width:2px;
+
+    %% ════════ Amount loss-cluster (GAP-S + GAP-R) ════════
+    PMEXP["PaymentIntent TTL sweep"]:::sweep
+    EVPIE["PaymentIntentExpired\nkey=intentId"]:::producer
+    ORD["Commerce Order"]:::consumer
+    PMMM["PaymentIntent amount check"]:::sweep
+    EVMM["PaymentAmountMismatched\nkey=intentId"]:::producer
+    QUAR["AmountQuarantine + operator escalate"]:::terminal
+
+    PMEXP --> EVPIE
+    EVPIE -- "consume idem by intentId\nOrder placed to expired, free amount slot" --> ORD
+    PMMM --> EVMM
+    EVMM -- "consume idem by intentId\nno silent credit, quarantine + escalate" --> QUAR
+
+    %% ════════ USDT Payout (GAP-Y) ════════
+    POAGG["Payment Payout"]:::consumer
+    EVPOR["PayoutRequested\nkey=payoutNo"]:::producer
+    EVPOB["PayoutBroadcast\nkey=payoutNo, anchor=txHash"]:::producer
+    EVPOC["PayoutConfirmed\nkey=payoutNo"]:::terminal
+    EVPOF["PayoutFailed\nkey=payoutNo"]:::terminal
+
+    POAGG --> EVPOR
+    EVPOR -- "idem by payoutNo" --> EVPOB
+    EVPOB -- "idem by payoutNo, on-chain anchor txHash" --> EVPOC
+    EVPOB -- "max retries exhausted" --> EVPOF
+    EVPOR -- "insufficient hot wallet OR address frozen" --> EVPOF
+
+    %% ════════ Account / Identity (S1) ════════
+    ACC["Account Identity"]:::consumer
+    EVAR["AccountRegistered\nkey=accountId"]:::producer
+    EVIL["IdentityLinked\nkey=(provider, providerUid)"]:::producer
+    ACC --> EVAR
+    ACC --> EVIL
+    EVIL -- "global unique guard\nconflict yields 409 IdentityConflict" --> ACC
+
+    %% ════════ Forge TTL linkage (GAP-T) ════════
+    WLSWEEP["Wallet reservation TTL sweep"]:::sweep
+    EVCR["CreditsReleased cause=ttl_sweep\nkey=reservationId"]:::producer
+    FJ["Forge ForgeJob"]:::consumer
+    WLSWEEP --> EVCR
+    EVCR -- "consume idem by reservationId\nForgeJob forging to failed, kill dead state" --> FJ
+
+    %% ════════ Subscription expiry (S2) ════════
+    ENTSWEEP["Entitlement expiry scan"]:::sweep
+    EVSE["SubscriptionExpired\nkey=entitlementId"]:::producer
+    ENT["Entitlement"]:::consumer
+    ENTSWEEP --> EVSE
+    EVSE -- "consume idem by entitlementId\nEntitlement active to expired" --> ENT
+
+    %% ════════ Skill unpublish cascade (S2) ════════
+    FGUP["Forge Skill.unpublish"]:::consumer
+    EVSU["SkillUnpublished\nkey=skillId"]:::producer
+    CM2["Commerce delist Product"]:::consumer
+    DS2["Discovery SkillIndex.retire"]:::consumer
+    FGUP --> EVSU
+    EVSU -- "consume idem by skillId\nProduct not purchasable, in-flight orders honored" --> CM2
+    EVSU -- "consume idem by skillId\nSkillIndex retire, drop from recall set" --> DS2
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% Box fill red    = event PRODUCER source aggregate
+    %% Box fill blue   = consumer aggregate / read side
+    %% Box fill orange (dashed) = background SWEEP / scan job that emits a TTL/expiry event
+    %% Box fill green  = TERMINAL / quarantine outcome
+    %% Edge label always names the IDEMPOTENCY KEY (key=...) the consumer dedups on (Omega + replay-safe).
+    %% Arrow direction: producer --> event --> consumer (forward causation). All solid arrows are the same relation kind.
+    %% Cross-ref: PaymentIntentExpired/Mismatched -> state_payment_v3.mmd; Payout* -> state_payout.mmd + seq_payout.mmd;
+    %%            AccountRegistered/IdentityLinked -> seq_login.mmd + seq_account_merge.mmd; CreditsReleased(ttl) -> v1 SAGA 2.

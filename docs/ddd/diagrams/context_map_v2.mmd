@@ -1,0 +1,101 @@
+%% ⚠️ SUPERSEDED pre-v0.2 历史图（已被 v0.2 修订，2026-06-10 标注）: dotted 边事件名为旧形态（order.fulfilled
+%%   {kind=credits_pack|course|subscription|file} 均非 D7 锁定形态），course/subscription 已 descope（仅 kind=asset），
+%%   Product(kind=file) 通用化与 Discovery BC 后置 P2（delta_v4 §2.1/§2.3/§2.4/§3）。
+%%   现行权威: docs/context_map.md + eng_spec/event_wire_spec.md。内容保留为历史留痕，未删改。
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Context Map v2 (L2 DELTA · a3 strategic) · medium=mermaid_flowchart
+%% ADDITIVE over v1 diagrams/context_map.mmd. v1 6 BCs UNCHANGED; this is the
+%% 7-BC picture: + Discovery BC + Forge→Commerce (Skill-as-Product) +
+%% Discovery→Commerce (intent→file purchase) + Discovery→(Memory/WM via ACL).
+%% Video (tutorial+purchase) is OUT OF SCOPE → 3rd-party full service (ADR-007).
+%% Subdomain: core=Account/Wallet/Payment/Forge · supporting=Commerce/Entitlement/Discovery · generic=Gateway
+%% Layer: hexagonal_ports_adapters · Domain layer zero framework deps · external systems behind ACL
+%% ─────────────────────────────────────────────────────────────────────────
+flowchart TB
+    classDef core fill:#fde2e2,stroke:#c0392b,stroke-width:2px;
+    classDef supporting fill:#e8f0fe,stroke:#3367d6,stroke-width:1px;
+    classDef generic fill:#eee,stroke:#888,stroke-width:1px,stroke-dasharray:4 2;
+    classDef external fill:#fff7e6,stroke:#d68910,stroke-width:1px,stroke-dasharray:6 3;
+    classDef delta fill:#e8fbe8,stroke:#1e8449,stroke-width:2px;
+    classDef outscope fill:#f3f3f3,stroke:#aaa,stroke-width:1px,stroke-dasharray:2 4,color:#999;
+
+    GW["Gateway BC\n(generic · JWT edge / routing)\nno aggregates · stateless"]:::generic
+
+    subgraph Account["Account BC (core)"]
+        IDENTITY["Identity subdomain\nAccount + Identity + Credential"]
+        WALLET["Wallet subdomain (core)\ncredits ledger + reservations"]
+    end
+    class Account core
+
+    COMMERCE["Commerce BC (supporting)\nProduct (kind += file) + Order\nfile purchase = sell a Skill asset"]:::supporting
+    PAYMENT["Payment BC (core)\nPaymentIntent + AmountLock\namount-matching + webhook verify"]:::core
+    ENTITLEMENT["Entitlement BC (supporting)\nEntitlement (kind += asset)\n+ app-layer issueDownload (signed URL)"]:::supporting
+    FORGE["Forge BC (core)\nForgeJob + Skill\nSkill.publish() => sellable asset"]:::core
+    DISCOVERY["⊕ Discovery BC (supporting · DELTA)\nSkillIndex + Recommendation\nintent-driven recsys ORCHESTRATION\n(memory recall + WM rerank)"]:::delta
+
+    WECHAT["V免签 / WeChat\n(external upstream)"]:::external
+    BTCPAY["BTCPay USDt / TRON\n(external upstream)"]:::external
+    MEMORY["⊕ Memory System\n(external · vector recall / embed)"]:::external
+    WM["⊕ World-Model\n(external · intent→capability reasoning)"]:::external
+    OBJSTORE["Object Store (MinIO/S3)\nskill artifacts · SHARED with Forge.artifactRef"]:::external
+    VIDEO["✗ Video (tutorial+purchase)\nOUT OF SCOPE → 3rd-party full service\n(host/stream/deliver all external · ADR-007)"]:::outscope
+
+    %% ── Gateway → all domain services incl. Discovery: published_language (REST + JWT) ──
+    GW -- "PL: REST + JWT (X-Account-Id injected)\ndownstream trusts gateway claims" --> Account
+    GW -- "PL: REST + JWT" --> COMMERCE
+    GW -- "PL: REST + JWT" --> PAYMENT
+    GW -- "PL: REST + JWT" --> ENTITLEMENT
+    GW -- "PL: REST + JWT" --> FORGE
+    GW -- "PL: REST + JWT (/v1/discover, /v1/intents)" --> DISCOVERY
+
+    %% ── v1 sync C/S (UNCHANGED) ──
+    FORGE -- "C/S (sync REST): wallet.reserve/commit/release\nForge=customer, Wallet=supplier" --> WALLET
+    COMMERCE -- "C/S (sync REST): CreateIntent(order)\nCommerce=customer, Payment=supplier" --> PAYMENT
+
+    %% ── v1 async PL (UNCHANGED) ──
+    PAYMENT -. "PL (async NATS): payment.settled{order_no}\noutbox + JetStream durable" .-> COMMERCE
+    COMMERCE -. "PL (async NATS): order.fulfilled{kind=credits_pack}\nref_no idempotent" .-> WALLET
+    COMMERCE -. "PL (async NATS): order.fulfilled{kind=course|subscription}" .-> ENTITLEMENT
+
+    %% ════════ DELTA edges ════════
+
+    %% ── DELTA: Forge → Commerce: published_language async (SkillPublished => sellable Product kind=file) ──
+    FORGE -. "⊕ PL (async NATS): SkillPublished{skillId, assetRef, manifest}\nForge publishes a Skill as a sellable file asset" .-> COMMERCE
+
+    %% ── DELTA: Forge → Discovery: published_language async (publish => index) ──
+    FORGE -. "⊕ PL (async NATS): SkillPublished => SkillIndexed\npublish triggers semantic indexing" .-> DISCOVERY
+
+    %% ── DELTA: Commerce → Entitlement: order.fulfilled{kind=file} grants an asset entitlement ──
+    COMMERCE -. "⊕ PL (async NATS): order.fulfilled{kind=file} => AssetGranted\nperpetual download right" .-> ENTITLEMENT
+
+    %% ── DELTA: Discovery → Commerce: customer_supplier (top-N recommendation feeds file purchase) ──
+    DISCOVERY -- "⊕ C/S (sync REST): recommend(intent) -> top-N skill products\nbuyer picks => Commerce file purchase" --> COMMERCE
+
+    %% ── DELTA: Entitlement app layer → Object Store: signed URL delivery (shared store) ──
+    ENTITLEMENT == "⊕ issueDownload(accountId, assetRef): verify active entitlement\n-> sign time-limited URL · AssetAccessIssued" ==> OBJSTORE
+    FORGE == "artifactRef stored here (SAME object store · zero extra)" ==> OBJSTORE
+
+    %% ── v1 ACL to external payment rails (UNCHANGED) ──
+    PAYMENT == "ACL: Provider port adapts V免签 md5-sign + amount-match" ==> WECHAT
+    PAYMENT == "ACL: Provider port adapts BTCPay HMAC-SHA256 raw-bytes" ==> BTCPAY
+
+    %% ── DELTA: Discovery → Memory System / WM: ANTICORRUPTION_LAYER (domain never imports them) ──
+    DISCOVERY == "⊕ ACL: RecallPort adapts memory vector recall\nembed(intent)/recall(top-K candidates) -> CandidateSkill VOs" ==> MEMORY
+    DISCOVERY == "⊕ ACL: RerankPort adapts WM intent→capability reasoning\nrerank(candidates, intent) -> RelevanceScore + reason" ==> WM
+
+    %% ── DELTA: Video out of scope (3rd-party); NO windborne edge consumes/produces it ──
+    VIDEO -. "✗ no windborne BC owns video product/delivery\n(descoped · ARCHITECTURE.md §0)" .-x ENTITLEMENT
+
+    %% ── rationale digest (comments) ──
+    %% DELTA Discovery (supporting): intent-recommendation trading, NOT a browse-marketplace; single-seller, AI-native. confidence 0.78
+    %%   It is mainly ORCHESTRATION (memory recall initial-screen + WM rerank), NOT a from-scratch recsys. See ADR-005.
+    %% DELTA Forge→Commerce PL(async): a Skill becomes a sellable Product(kind=file) via SkillPublished; same Skill = self-use (credits) + sale (file). confidence 0.8. ADR-006.
+    %% DELTA Forge→Discovery PL(async): publish == index; SkillPublished -> SkillIndexed (embedding refreshed). confidence 0.8.
+    %% DELTA Discovery→Commerce C/S(sync): recommend(intent) returns top-N; buyer purchases via existing file-purchase saga. confidence 0.75.
+    %% DELTA Entitlement asset delivery: issueDownload signs a time-limited URL from the SHARED object store (Forge.artifactRef), zero extra storage. confidence 0.8. ADR-006.
+    %% DELTA Discovery→Memory/WM ACL: external systems with foreign models -> ports (RecallPort/RerankPort); Discovery domain depends on ports, never on memory/WM SDKs. confidence 0.85. ADR-005.
+    %% DELTA Video OUT: tutorial+purchase video fully delegated to a 3rd-party service; no video Product/delivery in windborne. confidence 0.9. ADR-007.
+    %% NOT USED (Omega8 explicit omission, carried from v1 + delta):
+    %%   shared_kernel / conformist / separate_ways / partnership rejected as in v1;
+    %%   Discovery does NOT use open_host_service to Memory/WM (it consumes them via ACL, not the reverse);
+    %%   a browse-marketplace / multi-seller catalog mapping is explicitly NOT modeled (scope-locked OUT).

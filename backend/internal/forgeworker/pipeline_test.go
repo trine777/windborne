@@ -1,0 +1,1025 @@
+package forgeworker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/windborne/backend/internal/shared/events"
+	"github.com/windborne/backend/internal/shared/objectstore"
+)
+
+// fakeControl is the in-memory control plane double: it mimics the
+// nailforge billing state machine and records every callback.
+type fakeControl struct {
+	mu sync.Mutex
+
+	state  BillingState
+	phases []PhaseReport
+	bills  []string // action strings in call order
+
+	phaseErr   error
+	billingErr error
+
+	materials    []MaterialHit
+	materialsErr error
+	searches     []string
+
+	acceptCalls int
+	acceptErr   error
+
+	gapReports [][]MaterialGap
+	gapErr     error
+	intakes    []MaterialIntake
+	intakeErr  error
+	ticketSets []string // "id|status|fulfilledBy"
+}
+
+func newFakeControl(kind string) *fakeControl {
+	return &fakeControl{state: BillingState{State: "reserved", ReservationID: "res-1", Kind: kind}}
+}
+
+func (c *fakeControl) SearchMaterials(_ context.Context, query, category string, _ int) ([]MaterialHit, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if category != "" {
+		query = category + ":" + query
+	}
+	c.searches = append(c.searches, query)
+	if c.materialsErr != nil {
+		return nil, c.materialsErr
+	}
+	return c.materials, nil
+}
+
+func (c *fakeControl) ReportMaterialGaps(_ context.Context, _ string, gaps []MaterialGap) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gapErr != nil {
+		return c.gapErr
+	}
+	c.gapReports = append(c.gapReports, gaps)
+	return nil
+}
+
+func (c *fakeControl) UpsertMaterial(_ context.Context, m MaterialIntake) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.intakeErr != nil {
+		return "", c.intakeErr
+	}
+	c.intakes = append(c.intakes, m)
+	return "mat-" + m.ExternalID, nil
+}
+
+func (c *fakeControl) SetMaterialRequestStatus(_ context.Context, id, status, fulfilledBy string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ticketSets = append(c.ticketSets, id+"|"+status+"|"+fulfilledBy)
+	return nil
+}
+
+// Acceptance mirrors the control-plane verdict: accepted iff every
+// required flag was reported ok.
+func (c *fakeControl) Acceptance(_ context.Context, _ string) (AcceptanceResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.acceptCalls++
+	if c.acceptErr != nil {
+		return AcceptanceResult{}, c.acceptErr
+	}
+	got := map[string]bool{}
+	for _, p := range c.phases {
+		if p.State == "ok" && p.Flag != "" {
+			got[p.Flag] = true
+		}
+	}
+	var missing []string
+	for _, want := range []string{FlagMaterialsRetrieved, FlagPlanConfirmed, FlagForged, FlagAudited, FlagEngraved} {
+		if !got[want] {
+			missing = append(missing, want)
+		}
+	}
+	if len(missing) > 0 {
+		return AcceptanceResult{AcceptanceState: "failed", MissingFlags: missing}, nil
+	}
+	return AcceptanceResult{AcceptanceState: "accepted"}, nil
+}
+
+func (c *fakeControl) ReportPhase(_ context.Context, _ string, report PhaseReport) error {
+	if c.phaseErr != nil {
+		return c.phaseErr
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.phases = append(c.phases, report)
+	return nil
+}
+
+func (c *fakeControl) Billing(_ context.Context, _ string, action, _ string) (BillingState, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.bills = append(c.bills, action)
+	if c.billingErr != nil {
+		return BillingState{}, c.billingErr
+	}
+	switch action {
+	case "commit", "commit_free":
+		c.state.State = "committed"
+	case "release", "release_free":
+		c.state.State = "released"
+	}
+	return c.state, nil
+}
+
+func (c *fakeControl) BillingState(_ context.Context, _ string) (BillingState, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state, nil
+}
+
+func (c *fakeControl) nodes() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, p := range c.phases {
+		out = append(out, p.Node+"/"+p.State)
+	}
+	return out
+}
+
+func (c *fakeControl) terminalFail() *PhaseReport {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.phases {
+		if c.phases[i].Terminal && c.phases[i].Phase == "failed" {
+			return &c.phases[i]
+		}
+	}
+	return nil
+}
+
+// recordingLLM captures the system message of every chat request.
+type recordingLLM struct {
+	inner   DeepSeekClient
+	mu      sync.Mutex
+	systems []string
+}
+
+func (r *recordingLLM) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	r.mu.Lock()
+	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+		r.systems = append(r.systems, req.Messages[0].Content)
+	}
+	r.mu.Unlock()
+	return r.inner.ChatCompletion(ctx, req)
+}
+
+type countingLLM struct {
+	inner DeepSeekClient
+	mu    sync.Mutex
+	calls int
+}
+
+func (c *countingLLM) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	c.mu.Lock()
+	c.calls++
+	c.mu.Unlock()
+	return c.inner.ChatCompletion(ctx, req)
+}
+
+// testTier0 is a small fake Tier0 (no full text in unit tests). It
+// deliberately CONTAINS the domain words wind/fire/earth/water -- the real
+// theory text mentions such words too -- so every pipeline test doubles as
+// a regression test that mock domain routing keys on the "phase=<node>"
+// marker of the action suffix, never on bare words in the shared prefix.
+var testTier0 = Tier0{
+	System: "TIER0-FAKE: atomic axioms block; sop manual block. " +
+		"Decoy domain words as in real theory text: wind fire earth water.",
+	Chars: 116, Source: "test",
+}
+
+func newTestPipeline(control ControlPlane, llm DeepSeekClient) (*Pipeline, *objectstore.Memory) {
+	store := objectstore.NewMemory()
+	return &Pipeline{
+		LLM:     llm,
+		Control: control,
+		Store:   store,
+		Metrics: NewMetrics(nil),
+		Logger:  slog.New(slog.DiscardHandler),
+		Tier0:   testTier0,
+		Cfg: PipelineConfig{
+			Model:                "deepseek-mock",
+			AtomMaxTokens:        4096,
+			ForgeTokenBudget:     60000,
+			FreeForgeTokenBudget: 30000,
+			MaxReforge:           2,
+		},
+	}, store
+}
+
+func testJob() events.ForgeJobMessage {
+	return events.ForgeJobMessage{
+		ForgeID: "forge-1", AccountID: "acct-1", IntentBrief: "build a parser skill",
+	}
+}
+
+func TestPipelineSuccessPath(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, store := newTestPipeline(control, &MockDeepSeek{})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("billing actions = %v, want [commit]", got)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	for _, want := range []string{"wind/started", "wind/ok", "reserve/ok", "fire/ok", "earth/ok", "engrave/ok", "water/ok"} {
+		if !strings.Contains(trace, want) {
+			t.Fatalf("trace missing %s: %s", want, trace)
+		}
+	}
+
+	// Engrave reported the skill payload with the deterministic artifact key.
+	var engrave *PhaseReport
+	for i := range control.phases {
+		if control.phases[i].Node == "engrave" {
+			engrave = &control.phases[i]
+		}
+	}
+	if engrave == nil || engrave.SkillPayload == nil {
+		t.Fatalf("engrave payload missing")
+	}
+	if engrave.SkillPayload.ArtifactRef != "skills/forge-1/bundle.json" {
+		t.Fatalf("artifact_ref = %s", engrave.SkillPayload.ArtifactRef)
+	}
+	for _, key := range []string{"skills/forge-1/bundle.json", "skills/forge-1/manifest.json", "skills/forge-1/skill.md", "skills/forge-1/doc.md"} {
+		exists, err := store.Head(context.Background(), key)
+		if err != nil || !exists {
+			t.Fatalf("object %s missing (err=%v)", key, err)
+		}
+	}
+
+	// Water upgraded the bundle.
+	last := control.phases[len(control.phases)-1]
+	if last.Node != "water" || last.SkillPayload == nil || last.SkillPayload.BundleState != "full" {
+		t.Fatalf("water upgrade missing: %+v", last)
+	}
+
+	// Phase seq is strictly increasing.
+	prev := 0
+	for _, p := range control.phases {
+		if p.PhaseSeq <= prev {
+			t.Fatalf("phase_seq not increasing: %+v", control.phases)
+		}
+		prev = p.PhaseSeq
+	}
+}
+
+// TestPipelineSystemPromptsCarryTier0 pins the FORGE_RUNTIME §3.1 contract:
+// every LLM call's system prompt starts with the byte-stable Tier0 block
+// (the DeepSeek prompt-cache prefix), with the per-domain action appended
+// after it.
+func TestPipelineSystemPromptsCarryTier0(t *testing.T) {
+	control := newFakeControl("paid")
+	rec := &recordingLLM{inner: &MockDeepSeek{}}
+	pipe, _ := newTestPipeline(control, rec)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(rec.systems) < 5 { // wind, confirm, fire, earth, water
+		t.Fatalf("expected >=5 LLM calls, got %d", len(rec.systems))
+	}
+	prefix := testTier0.System + "\n\n"
+	for i, sys := range rec.systems {
+		if !strings.HasPrefix(sys, prefix) {
+			t.Fatalf("call %d system does not start with Tier0: %q", i, sys[:min(len(sys), 80)])
+		}
+		if len(sys) <= len(prefix) {
+			t.Fatalf("call %d has no domain action after Tier0", i)
+		}
+	}
+
+	// Nail output contract pins: fire demands the self-contained nail form
+	// (symbol legend etc.), earth audits it. Locate by phase marker so the
+	// pin survives pipeline-order changes.
+	systemFor := func(phase string) string {
+		for _, sys := range rec.systems {
+			if strings.Contains(sys, "phase="+phase) {
+				return sys
+			}
+		}
+		t.Fatalf("no system prompt for phase=%s", phase)
+		return ""
+	}
+	fireSys, earthSys := systemFor("fire"), systemFor("earth")
+	for _, want := range []string{"Symbol & Term Legend", "Intent & Scope", "Acceptance Criteria", "Failure Handling"} {
+		if !strings.Contains(fireSys, want) {
+			t.Fatalf("fire system missing nail contract section %q", want)
+		}
+	}
+	if !strings.Contains(earthSys, "self-contained") || !strings.Contains(earthSys, "legend") {
+		t.Fatalf("earth system missing self-contained audit criterion")
+	}
+}
+
+func TestPipelinePhaseFailureReleasesBilling(t *testing.T) {
+	control := newFakeControl("free")
+	llm := &MockDeepSeek{FailIf: func(req ChatRequest) error {
+		if ContainsPhase(req, "fire") {
+			return errors.New("deepseek down")
+		}
+		return nil
+	}}
+	pipe, _ := newTestPipeline(control, llm)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run must conclude (ack) on phase failure: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "release_free" {
+		t.Fatalf("billing = %v, want [release_free]", got)
+	}
+	fail := control.terminalFail()
+	if fail == nil || fail.Node != "fail_release" || fail.FailReason != "fire_failed" {
+		t.Fatalf("terminal fail report = %+v", fail)
+	}
+}
+
+func TestPipelineL1TokenGate(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{})
+	pipe.Cfg.ForgeTokenBudget = 10 // first LLM call blows the budget
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "release" {
+		t.Fatalf("billing = %v, want [release]", got)
+	}
+	fail := control.terminalFail()
+	if fail == nil || fail.FailReason != "token_budget_exceeded" {
+		t.Fatalf("fail report = %+v", fail)
+	}
+}
+
+func TestPipelineAuditRetryThenPass(t *testing.T) {
+	control := newFakeControl("paid")
+	llm := &countingLLM{inner: &MockDeepSeek{AuditFailFirst: 1}}
+	pipe, _ := newTestPipeline(control, llm)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if strings.Count(trace, "fire/ok") != 2 || strings.Count(trace, "earth/ok") != 2 {
+		t.Fatalf("expected one reforge round, trace = %s", trace)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("billing = %v", got)
+	}
+}
+
+// capturingLLM records full requests for prompt-content assertions.
+type capturingLLM struct {
+	inner DeepSeekClient
+	mu    sync.Mutex
+	reqs  []ChatRequest
+}
+
+func (c *capturingLLM) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	c.mu.Lock()
+	c.reqs = append(c.reqs, req)
+	c.mu.Unlock()
+	return c.inner.ChatCompletion(ctx, req)
+}
+
+// R5: "earth 审查不过带 critique 回炼" -- the audit critique must reach the
+// next fire attempt (in the user turn; the system prefix stays cache-stable)
+// and the earth step summary must record it for ops triage.
+func TestPipelineReforgeFeedsCritiqueToFire(t *testing.T) {
+	control := newFakeControl("paid")
+	llm := &capturingLLM{inner: &MockDeepSeek{AuditFailFirst: 1}}
+	pipe, _ := newTestPipeline(control, llm)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	llm.mu.Lock()
+	var fires []ChatRequest
+	for _, req := range llm.reqs {
+		if ContainsPhase(req, "fire") {
+			fires = append(fires, req)
+		}
+	}
+	llm.mu.Unlock()
+	if len(fires) != 2 {
+		t.Fatalf("fire calls = %d, want 2", len(fires))
+	}
+	if u := fires[0].Messages[1].Content; strings.Contains(u, "audit critique") {
+		t.Fatalf("first fire attempt must carry no critique: %s", u)
+	}
+	if u := fires[1].Messages[1].Content; !strings.Contains(u, "mock critique") {
+		t.Fatalf("reforge fire attempt missing the audit critique: %s", u)
+	}
+
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	found := false
+	for _, p := range control.phases {
+		if p.Node == "earth" && p.State == "ok" && p.Summary != nil {
+			if c, ok := p.Summary["critique"].(string); ok && strings.Contains(c, "mock critique") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("failed earth step summary missing critique excerpt")
+	}
+}
+
+func TestAuditVerdictParsing(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       string
+		pass     bool
+		critique string
+	}{
+		{"plain pass", `{"audit_verdict":{"passed":true}}`, true, ""},
+		{"fail with nested critique", `{"audit_verdict":{"passed":false,"critique":"missing legend"}}`, false, "missing legend"},
+		{"fail with top-level critique", `{"audit_verdict":{"passed":false},"critique":"bare symbols"}`, false, "bare symbols"},
+		{"fenced json", "```json\n{\"audit_verdict\":{\"passed\":false,\"critique\":\"no acceptance section\"}}\n```", false, "no acceptance section"},
+		{"non-json lenient pass", "looks good overall", true, ""},
+		{"non-json explicit fail", "AUDIT_FAIL: broken", false, "AUDIT_FAIL: broken"},
+	}
+	for _, tc := range cases {
+		pass, critique := auditVerdict(tc.in)
+		if pass != tc.pass || critique != tc.critique {
+			t.Fatalf("%s: got (%v,%q), want (%v,%q)", tc.name, pass, critique, tc.pass, tc.critique)
+		}
+	}
+	if v := parsePlanVerdict("```json\n{\"plan_verdict\":{\"confirmed\":true}}\n```"); !v.Confirmed || !v.MaterialsSufficient {
+		t.Fatal("parsePlanVerdict must unwrap fenced JSON and default materials_sufficient=true")
+	}
+}
+
+func TestParsePlanVerdictRouting(t *testing.T) {
+	cases := []struct {
+		name       string
+		in         string
+		confirmed  bool
+		sufficient bool
+		missing    int
+	}{
+		{"full verdict", `{"plan_verdict":{"confirmed":true,"materials_sufficient":true,"missing_materials":[]}}`, true, true, 0},
+		{"insufficient with gaps", `{"plan_verdict":{"confirmed":true,"materials_sufficient":false,"missing_materials":["caliber rules","domain refs"]}}`, true, false, 2},
+		{"legacy shape defaults sufficient", `{"plan_verdict":{"confirmed":false}}`, false, true, 0},
+		{"non-json lenient", "all good", true, true, 0},
+		{"non-json reject token", "PLAN_REJECT: incoherent", false, true, 0},
+		{"non-json insufficient token", "MATERIALS_INSUFFICIENT: no ore", true, false, 0},
+	}
+	for _, tc := range cases {
+		v := parsePlanVerdict(tc.in)
+		if v.Confirmed != tc.confirmed || v.MaterialsSufficient != tc.sufficient || len(v.MissingMaterials) != tc.missing {
+			t.Fatalf("%s: got %+v", tc.name, v)
+		}
+	}
+}
+
+func TestPipelineAuditExhaustedEscalatesToAbort(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{AuditFailFirst: 100})
+	pipe.Cfg.MaxReforge = 1
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if !strings.Contains(trace, "escalate/ok") {
+		t.Fatalf("escalate node missing: %s", trace)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "release" {
+		t.Fatalf("billing = %v", got)
+	}
+	fail := control.terminalFail()
+	if fail == nil || fail.FailReason != "escalate_abort" {
+		t.Fatalf("fail report = %+v", fail)
+	}
+}
+
+func TestPipelineRedeliveryRecovery(t *testing.T) {
+	for _, state := range []string{"committed", "released", "none"} {
+		control := newFakeControl("paid")
+		control.state.State = state
+		llm := &countingLLM{inner: &MockDeepSeek{}}
+		pipe, _ := newTestPipeline(control, llm)
+
+		if err := pipe.Run(context.Background(), testJob()); err != nil {
+			t.Fatalf("state=%s Run: %v", state, err)
+		}
+		if llm.calls != 0 {
+			t.Fatalf("state=%s: redelivery must not call the LLM (calls=%d)", state, llm.calls)
+		}
+		if len(control.bills) != 0 {
+			t.Fatalf("state=%s: redelivery must not re-bill (%v)", state, control.bills)
+		}
+	}
+}
+
+func TestPipelineCommitNotHeldButCommittedIsRecovered(t *testing.T) {
+	control := newFakeControl("paid")
+	control.billingErr = ErrBillingNotHeld
+	// Billing rejects, but billing-state says committed: a previous
+	// delivery's commit landed; the pipeline must conclude without error.
+	control.state.State = "committed"
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{})
+	// Preflight reads committed -> short-circuits; force the reserved path
+	// by flipping state after preflight is not possible here, so emulate:
+	// preflight sees reserved, commit sees not_held + committed truth.
+	control.state.State = "reserved"
+	flipped := false
+	pipe.Control = controlFunc{
+		report: control.ReportPhase,
+		bill: func(ctx context.Context, forgeID, action, key string) (BillingState, error) {
+			flipped = true
+			return BillingState{}, ErrBillingNotHeld
+		},
+		state: func(ctx context.Context, forgeID string) (BillingState, error) {
+			if flipped {
+				return BillingState{State: "committed", Kind: "paid"}, nil
+			}
+			return BillingState{State: "reserved", ReservationID: "res-1", Kind: "paid"}, nil
+		},
+	}
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if !strings.Contains(trace, "engrave/ok") {
+		t.Fatalf("engrave must still be reported after commit recovery: %s", trace)
+	}
+}
+
+// ---- order-loop tests (forge_order_loop_spec.md) ----
+
+func (c *fakeControl) flags() map[string]bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]bool{}
+	for _, p := range c.phases {
+		if p.State == "ok" && p.Flag != "" {
+			out[p.Flag] = true
+		}
+	}
+	return out
+}
+
+func TestPipelineReportsFlagsAndAcceptance(t *testing.T) {
+	control := newFakeControl("paid")
+	control.materials = []MaterialHit{{ID: "m1", Source: "seed", Title: "parser ore", Excerpt: "how to parse"}}
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	flags := control.flags()
+	for _, want := range []string{FlagMaterialsRetrieved, FlagPlanConfirmed, FlagForged, FlagAudited, FlagEngraved, FlagDocumented} {
+		if !flags[want] {
+			t.Fatalf("flag %s not reported (flags=%v)", want, flags)
+		}
+	}
+	trace := strings.Join(control.nodes(), ",")
+	for _, want := range []string{"materials/ok", "confirm/started", "confirm/ok"} {
+		if !strings.Contains(trace, want) {
+			t.Fatalf("trace missing %s: %s", want, trace)
+		}
+	}
+	if control.acceptCalls != 1 {
+		t.Fatalf("acceptance calls = %d, want 1", control.acceptCalls)
+	}
+	if len(control.searches) != 1 || !strings.Contains(control.searches[0], "parser") {
+		t.Fatalf("materials searches = %v", control.searches)
+	}
+}
+
+func TestPipelinePlanRejectedReleasesBeforeFire(t *testing.T) {
+	control := newFakeControl("paid")
+	llm := &countingLLM{inner: &MockDeepSeek{PlanRejectFirst: 100}}
+	pipe, _ := newTestPipeline(control, llm)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "release" {
+		t.Fatalf("billing = %v, want [release]", got)
+	}
+	fail := control.terminalFail()
+	if fail == nil || fail.FailReason != "plan_rejected" {
+		t.Fatalf("terminal fail = %+v", fail)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if strings.Contains(trace, "fire/") {
+		t.Fatalf("fire must not run after plan rejection: %s", trace)
+	}
+	if llm.calls != 2 { // wind + confirm only
+		t.Fatalf("llm calls = %d, want 2", llm.calls)
+	}
+	if flags := control.flags(); flags[FlagPlanConfirmed] {
+		t.Fatalf("plan_confirmed must not be set on rejection")
+	}
+}
+
+func TestPipelineMaterialsErrorRequestsRedelivery(t *testing.T) {
+	control := newFakeControl("paid")
+	control.materialsErr = errors.New("materials yard down")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{})
+
+	if err := pipe.Run(context.Background(), testJob()); err == nil {
+		t.Fatalf("materials retrieval error must request redelivery")
+	}
+	if len(control.bills) != 0 {
+		t.Fatalf("no billing action on redelivery path: %v", control.bills)
+	}
+}
+
+func TestPipelineZeroHitsStillSetsMaterialsFlag(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{}) // no materials seeded
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if flags := control.flags(); !flags[FlagMaterialsRetrieved] {
+		t.Fatalf("zero hits still counts as retrieved (searched the yard)")
+	}
+}
+
+func TestPipelineAcceptanceRunsOnDegradedWater(t *testing.T) {
+	control := newFakeControl("paid")
+	llm := &MockDeepSeek{FailIf: func(req ChatRequest) error {
+		if ContainsPhase(req, "water") {
+			return errors.New("water down")
+		}
+		return nil
+	}}
+	pipe, _ := newTestPipeline(control, llm)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	// Degraded delivery: commit happened, doc flag absent, acceptance ran.
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("billing = %v", got)
+	}
+	if control.acceptCalls != 1 {
+		t.Fatalf("acceptance must run on the degraded path (calls=%d)", control.acceptCalls)
+	}
+	if flags := control.flags(); flags[FlagDocumented] {
+		t.Fatalf("documented must be absent when water failed")
+	}
+}
+
+// ---- transformer-paradigm tests (forge_order_loop_spec §8) ----
+
+// fullRecordingLLM captures every chat request (system + user turns).
+type fullRecordingLLM struct {
+	inner    DeepSeekClient
+	mu       sync.Mutex
+	requests []ChatRequest
+}
+
+func (r *fullRecordingLLM) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	r.mu.Lock()
+	r.requests = append(r.requests, req)
+	r.mu.Unlock()
+	return r.inner.ChatCompletion(ctx, req)
+}
+
+func (r *fullRecordingLLM) requestFor(t *testing.T, phase string) ChatRequest {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, req := range r.requests {
+		if ContainsPhase(req, phase) {
+			return req
+		}
+	}
+	t.Fatalf("no request for phase=%s", phase)
+	return ChatRequest{}
+}
+
+// TestPipelineInsufficientMaterialsRejectsBeforeFire covers the re-ore
+// path (§8.3): the confirm supervisor's materials_sufficient=false routing
+// verdict makes Go release with 0 charged, surface the missing-ore list,
+// and never enter fire.
+func TestPipelineInsufficientMaterialsRejectsBeforeFire(t *testing.T) {
+	control := newFakeControl("paid")
+	llm := &countingLLM{inner: &MockDeepSeek{InsufficientFirst: 100}}
+	pipe, _ := newTestPipeline(control, llm)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "release" {
+		t.Fatalf("billing = %v, want [release]", got)
+	}
+	fail := control.terminalFail()
+	if fail == nil || fail.FailReason != "insufficient_materials" {
+		t.Fatalf("terminal fail = %+v", fail)
+	}
+	if cause, _ := fail.Summary["cause"].(string); !strings.Contains(cause, "mock missing ore") {
+		t.Fatalf("fail cause must carry the missing-ore list: %v", fail.Summary)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if strings.Contains(trace, "fire/") {
+		t.Fatalf("fire must not run on insufficient ore: %s", trace)
+	}
+	if llm.calls != 2 { // wind + confirm only
+		t.Fatalf("llm calls = %d, want 2", llm.calls)
+	}
+	if flags := control.flags(); flags[FlagPlanConfirmed] {
+		t.Fatalf("plan_confirmed must not be set on insufficient ore")
+	}
+	// The confirm ok report carries the structured routing conclusion.
+	found := false
+	control.mu.Lock()
+	for _, p := range control.phases {
+		if p.Node == "confirm" && p.State == "ok" && p.Summary != nil {
+			if suff, ok := p.Summary["materials_sufficient"].(bool); ok && !suff {
+				if _, ok := p.Summary["missing_materials"]; ok {
+					found = true
+				}
+			}
+		}
+	}
+	control.mu.Unlock()
+	if !found {
+		t.Fatal("confirm summary missing materials_sufficient=false + missing_materials")
+	}
+}
+
+// TestPipelineTransformerContractPins pins the manual-anchored prompt
+// contract vocabulary per node (§8.2): wind's required-materials checklist
+// and material_query line, confirm's sufficiency routing, fire's
+// transformer + provenance + audience-layer clauses, earth's provenance /
+// effectiveness / audience-leak audit dimensions.
+func TestPipelineTransformerContractPins(t *testing.T) {
+	control := newFakeControl("paid")
+	rec := &recordingLLM{inner: &MockDeepSeek{}}
+	pipe, _ := newTestPipeline(control, rec)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	systemFor := func(phase string) string {
+		for _, sys := range rec.systems {
+			if strings.Contains(sys, "phase="+phase) {
+				return sys
+			}
+		}
+		t.Fatalf("no system prompt for phase=%s", phase)
+		return ""
+	}
+	pins := map[string][]string{
+		"wind":    {"Required materials checklist", "material_query: ", "declare the assumption explicitly", "delivery form (plan vs finished artifact)"},
+		"confirm": {"materials_sufficient", "missing_materials", "judge only, never produce", "must not author domain knowledge"},
+		"fire":    {"Transformer contract", "ONLY permitted sources of domain knowledge", "[source: material <id>]", "Provenance", "Audience layering", "never exclude what a competent baseline would cover", "never implementation convenience"},
+		"earth":   {"Provenance audit", "fabricated ore", "Effectiveness audit", "Audience layering"},
+	}
+	for phase, wants := range pins {
+		sys := systemFor(phase)
+		for _, want := range wants {
+			if !strings.Contains(sys, want) {
+				t.Fatalf("%s system missing contract pin %q", phase, want)
+			}
+		}
+	}
+}
+
+// TestPipelineMaterialsInjectionCarriesIDs verifies the structured,
+// id-cited injection (§8.3/§8.4): confirm, fire AND earth receive the
+// material blocks (earth needs them for the provenance audit), the blocks
+// carry the capped full content, and the materials report surfaces the
+// retrieved ids for trace-level溯源.
+func TestPipelineMaterialsInjectionCarriesIDs(t *testing.T) {
+	control := newFakeControl("paid")
+	control.materials = []MaterialHit{{
+		ID: "m-42", Source: "seed", Title: "parser ore", Category: "quality_source",
+		Excerpt: "short excerpt", Content: "full ore content for distillation",
+	}}
+	rec := &fullRecordingLLM{inner: &MockDeepSeek{}}
+	pipe, _ := newTestPipeline(control, rec)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, phase := range []string{"confirm", "fire", "earth"} {
+		req := rec.requestFor(t, phase)
+		user := req.Messages[len(req.Messages)-1].Content
+		if !strings.Contains(user, "material id=m-42") || !strings.Contains(user, "category=quality_source") {
+			t.Fatalf("%s user turn missing structured material block: %q", phase, user)
+		}
+		if !strings.Contains(user, "full ore content for distillation") {
+			t.Fatalf("%s user turn must carry the material content, not just the excerpt", phase)
+		}
+	}
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	found := false
+	for _, p := range control.phases {
+		if p.Node == "materials" && p.State == "ok" && p.Summary != nil {
+			ids, ok := p.Summary["material_ids"].([]string)
+			if ok && len(ids) == 1 && ids[0] == "m-42" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("materials report summary missing material_ids")
+	}
+}
+
+func TestMaterialQueryExtraction(t *testing.T) {
+	intent := "build a parser skill"
+	cases := []struct {
+		name, windOut, want string
+	}{
+		{"explicit line", "spec...\nmaterial_query: parsing checklist ore\nmore", "parsing checklist ore"},
+		{"bulleted backticked", "- `material_query: notes distillation`", "notes distillation"},
+		{"missing falls back to intent", "spec without the line", intent},
+		{"empty value falls back", "material_query: ", intent},
+	}
+	for _, tc := range cases {
+		if got := materialQuery(tc.windOut, intent); got != tc.want {
+			t.Fatalf("%s: got %q want %q", tc.name, got, tc.want)
+		}
+	}
+	long := strings.Repeat("x", 300)
+	if got := materialQuery("material_query: "+long, intent); len([]rune(got)) != 200 {
+		t.Fatalf("query must cap at 200 runes, got %d", len([]rune(got)))
+	}
+}
+
+// ---- quality-source supply loop (forge_order_loop_spec §10) ----
+
+// TestPipelineReportsMaterialGapsOnApproval pins §10.2: an approved
+// confirm verdict carrying material_gaps lands a gap report on the
+// control plane, and the forge still completes normally.
+func TestPipelineReportsMaterialGapsOnApproval(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{ReportGaps: true})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(control.gapReports) != 1 || len(control.gapReports[0]) != 1 {
+		t.Fatalf("gap reports = %+v, want one report with one gap", control.gapReports)
+	}
+	gap := control.gapReports[0][0]
+	if gap.Domain != "mockdomain" || gap.Gap == "" {
+		t.Fatalf("gap = %+v", gap)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("approved forge must still commit, bills = %v", got)
+	}
+}
+
+// TestPipelineGapReportFailureDoesNotBlock pins the §10.2 bypass posture:
+// a failing gap report endpoint is WARN-only.
+func TestPipelineGapReportFailureDoesNotBlock(t *testing.T) {
+	control := newFakeControl("paid")
+	control.gapErr = errors.New("control plane down")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{ReportGaps: true})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run must not fail on gap-report errors: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("bills = %v, want [commit]", got)
+	}
+}
+
+// TestPipelineInsufficiencyFoldsMissingIntoGaps pins §10.2: a reject for
+// insufficient materials feeds missing_materials into the same ticket
+// pool even when the verdict carries no material_gaps field.
+func TestPipelineInsufficiencyFoldsMissingIntoGaps(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{InsufficientFirst: 1})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(control.gapReports) != 1 || len(control.gapReports[0]) != 1 {
+		t.Fatalf("gap reports = %+v, want missing_materials folded in", control.gapReports)
+	}
+	if gap := control.gapReports[0][0]; gap.Domain != "general" || !strings.Contains(gap.Gap, "mock missing ore") {
+		t.Fatalf("gap = %+v", gap)
+	}
+	if fail := control.terminalFail(); fail == nil || fail.FailReason != "insufficient_materials" {
+		t.Fatalf("terminal fail = %+v", fail)
+	}
+}
+
+// TestDistillLandsPendingReview pins §10.4: retrieval-fed distillation
+// lands a machine_distilled + pending_review quality source carrying the
+// source material ids, and writes the ticket back fulfilled.
+func TestDistillLandsPendingReview(t *testing.T) {
+	control := newFakeControl("paid")
+	control.materials = []MaterialHit{
+		{ID: "ore-1", Title: "ref a", Category: "domain_reference", Content: "alpha"},
+		{ID: "ore-2", Title: "ref b", Category: "domain_reference", Content: "beta"},
+	}
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{})
+
+	res, err := pipe.Distill(context.Background(), DistillRequest{
+		RequestID: "req-1", Domain: "Presentation", Gap: "positive voice paradigms",
+	})
+	if err != nil {
+		t.Fatalf("Distill: %v", err)
+	}
+	if len(control.searches) != 1 || !strings.HasPrefix(control.searches[0], "domain_reference:") {
+		t.Fatalf("distill retrieval must pre-filter domain_reference, searches = %v", control.searches)
+	}
+	if len(control.intakes) != 1 {
+		t.Fatalf("intakes = %+v", control.intakes)
+	}
+	in := control.intakes[0]
+	if in.Source != "machine_distilled" || in.Origin != "machine_distilled" ||
+		in.ReviewStatus != "pending_review" || in.Category != "quality_source" {
+		t.Fatalf("intake governance fields wrong: %+v", in)
+	}
+	if in.ExternalID != "distilled-presentation-positive-voice-paradigms" {
+		t.Fatalf("external_id = %s", in.ExternalID)
+	}
+	if len(in.DistilledFrom) != 2 || in.DistilledFrom[0] != "ore-1" || in.DistilledFrom[1] != "ore-2" {
+		t.Fatalf("distilled_from = %v", in.DistilledFrom)
+	}
+	if in.OriginRequestID != "req-1" {
+		t.Fatalf("origin_request_id = %s", in.OriginRequestID)
+	}
+	if res.ReviewStatus != "pending_review" || res.MaterialID == "" {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(control.ticketSets) != 1 || control.ticketSets[0] != "req-1|fulfilled|"+res.MaterialID {
+		t.Fatalf("ticket write-back = %v", control.ticketSets)
+	}
+}
+
+// TestDistillRefusesWithoutOre pins the no-thin-air rule: zero retrieved
+// reference ore refuses distillation (self-write route).
+func TestDistillRefusesWithoutOre(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{})
+
+	_, err := pipe.Distill(context.Background(), DistillRequest{Domain: "x", Gap: "y"})
+	if !errors.Is(err, ErrDistillNoOre) {
+		t.Fatalf("err = %v, want ErrDistillNoOre", err)
+	}
+	if len(control.intakes) != 0 {
+		t.Fatalf("nothing must land without ore: %+v", control.intakes)
+	}
+}
+
+// controlFunc adapts closures to the ControlPlane port.
+type controlFunc struct {
+	report func(context.Context, string, PhaseReport) error
+	bill   func(context.Context, string, string, string) (BillingState, error)
+	state  func(context.Context, string) (BillingState, error)
+}
+
+func (c controlFunc) SearchMaterials(context.Context, string, string, int) ([]MaterialHit, error) {
+	return nil, nil
+}
+
+func (c controlFunc) Acceptance(context.Context, string) (AcceptanceResult, error) {
+	return AcceptanceResult{AcceptanceState: "accepted"}, nil
+}
+
+func (c controlFunc) ReportMaterialGaps(context.Context, string, []MaterialGap) error { return nil }
+
+func (c controlFunc) UpsertMaterial(context.Context, MaterialIntake) (string, error) {
+	return "mat-1", nil
+}
+
+func (c controlFunc) SetMaterialRequestStatus(context.Context, string, string, string) error {
+	return nil
+}
+
+func (c controlFunc) ReportPhase(ctx context.Context, forgeID string, report PhaseReport) error {
+	return c.report(ctx, forgeID, report)
+}
+
+func (c controlFunc) Billing(ctx context.Context, forgeID, action, key string) (BillingState, error) {
+	return c.bill(ctx, forgeID, action, key)
+}
+
+func (c controlFunc) BillingState(ctx context.Context, forgeID string) (BillingState, error) {
+	return c.state(ctx, forgeID)
+}

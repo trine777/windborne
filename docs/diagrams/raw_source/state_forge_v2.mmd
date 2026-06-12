@@ -1,0 +1,43 @@
+%% =====================================================================
+%% windborne - State Machine: FORGE JOB v2 (Forge BC, v3 GAP-T closed)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% SUPERSEDES state_forge.mmd (v1): v1 flagged GAP-T (worker crash left the job stuck
+%% in forging forever even though the wallet hold was TTL-swept). This v2 wires the
+%% reconcile edge: Forge consumes CreditsReleased{cause=ttl_sweep} -> forging to failed.
+%% grammar=mermaid stateDiagram-v2 - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any label (a6 ★). NO semicolon in labels (no classDef here).
+%% Mirrors L2 v3 §8 forge TTL linkage + sweep_and_cascade_governance.
+%% =====================================================================
+stateDiagram-v2
+    direction LR
+
+    [*] --> pending : ForgeJob.request(spec) / ForgeRequested
+    pending --> rejected : wallet.reserve fails (available < 1)
+    pending --> forging : reservation attached / CreditsReserved
+    forging --> done : pipeline ok then wallet.commit / ForgeCompleted + SkillForged
+    forging --> failed : any pipeline step error then wallet.release / ForgeFailed
+    forging --> failed : consume CreditsReleased cause=ttl_sweep (idem by reservationId) / ForgeJob.fail(ttl_release)
+    rejected --> [*]
+    done --> [*]
+    failed --> [*]
+
+    note right of forging
+        GAP-T CLOSED (v3): worker crash no longer strands the job.
+        The wallet reservation TTL sweep emits CreditsReleased {cause=ttl_sweep}
+        Forge consumes it (idem by reservationId) and moves forging -> failed (reason=ttl_release).
+        This composes with the terminal-state guard: a slow forge finishing AFTER the sweep
+        has its late wallet.commit REJECTED (ErrResNotHeld), never a double-debit.
+    end note
+    note right of done
+        done is terminal. Skill.publish() is a SEPARATE lifecycle on the Skill child
+        (unpublished -> published -> unpublished). SkillUnpublished cascades to Commerce
+        delist + Discovery SkillIndex.retire (see event_flow_v2.mmd).
+    end note
+
+    %% -- LEGEND --
+    %% pending  : job requested, reserving 1 credit (two-phase wallet)
+    %% rejected : insufficient available credits, never enters forging
+    %% forging  : reservation held, async pipeline running (parse/generate/validate/package)
+    %% done     : pipeline ok, wallet committed (debit 1), SkillForged
+    %% failed   : pipeline error OR ttl_release reconcile (GAP-T closed v3), wallet released, not charged
+    %% Arrow direction: forward lifecycle; two distinct triggers reach failed (step-error and ttl_release).

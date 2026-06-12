@@ -1,0 +1,94 @@
+%% =====================================================================
+%% windborne - Sequence: FORGE (reserve -> pipeline -> commit | release)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid sequenceDiagram · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Focus: insufficient-balance reject, pipeline-failure release, worker-crash
+%%        reservation-TTL sweep release (Omega4 cancel-pair backstop).
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant FJ as Forge (ForgeJob)
+    participant WL as Account (Wallet)
+    participant WK as Forge Worker (async)
+    participant LLM as LLM (parse/generate)
+    participant SBX as Sandbox (validate)
+    participant OBJ as Object Store (package)
+    participant BUS as NATS JetStream (outbox)
+
+    Note over User,BUS: HAPPY = blue - REJECT / FAILURE / TIMEOUT = red (review focus)
+
+    rect rgb(232,240,254)
+    Note over User,WL: Intake + reserve 1 credit (two-phase wallet)
+    User->>GW: POST /v1/forge {spec}
+    GW->>FJ: forge(spec) (X-Account-Id)
+    FJ->>FJ: ForgeJob.request(spec) [INV status=pending]
+    FJ-->>BUS: ForgeRequested {jobId, accountId, spec}
+    FJ->>WL: REST sync wallet.reserve(1, ref=jobId)
+    end
+
+    rect rgb(253,226,226)
+    Note over WL,User: REJECT R0 - insufficient available credits
+    WL-->>FJ: 409 reject (available < 1)
+    FJ->>FJ: ForgeJob -> rejected [INV never enters forging]
+    FJ-->>User: 402 insufficient credits (guide recharge)
+    end
+
+    rect rgb(232,240,254)
+    Note over WL,User: Reserved -> enqueue async job
+    WL->>WL: Wallet.reserve() [INV reserved <= balance]
+    WL-->>BUS: CreditsReserved {accountId, reservationId, refNo=jobId}
+    WL-->>FJ: 200 reservationId (expiresAt = now + 10m)
+    FJ->>FJ: ForgeJob.attachReservation() -> forging
+    FJ-->>WK: enqueue job (NATS work-queue)
+    FJ-->>User: 202 {jobId} (poll / SSE)
+    end
+
+    rect rgb(232,240,254)
+    Note over WK,OBJ: Pipeline (idempotent per step - forge_steps log)
+    WK->>LLM: parse intent ==ACL==> LLM
+    WK->>LLM: generate artifact ==ACL==> LLM
+    WK->>SBX: validate (lint / dry-run) ==ACL==> Sandbox
+    WK->>OBJ: package + store artifact ==ACL==> Object Store
+    end
+
+    rect rgb(232,240,254)
+    Note over WK,User: SUCCESS -> commit (debit 1)
+    WK->>WL: REST sync wallet.commit(reservationId)
+    WL->>WL: Wallet.commit() [INV balance-=1, reserved-=1]
+    WL-->>BUS: CreditsCommitted {accountId, reservationId}
+    WK->>FJ: ForgeJob.complete(skillId) -> done
+    FJ-->>BUS: ForgeCompleted {jobId, skillId}
+    FJ-->>BUS: SkillForged {skillId, manifest}
+    FJ-->>User: job=done (skill ready)
+    end
+
+    rect rgb(253,226,226)
+    Note over WK,User: FAILURE R1 - any pipeline step fails -> release (Omega4 cancel-pair)
+    WK->>WK: step error (LLM / sandbox / store)
+    WK->>WL: REST sync wallet.release(reservationId)
+    WL->>WL: Wallet.release() [INV reserved-=1, balance unchanged]
+    WL-->>BUS: CreditsReleased {accountId, reservationId}
+    WK->>FJ: ForgeJob.fail(reason, failedStep) -> failed
+    FJ-->>BUS: ForgeFailed {jobId, reason, failedStep}
+    FJ-->>User: job=failed (NOT charged)
+    end
+
+    rect rgb(253,226,226)
+    Note over WK,WL: FAILURE R2 - WORKER CRASH (no commit, no release sent)
+    WK--xWK: worker dies mid-pipeline (process killed / OOM)
+    Note over WL: reservation stays in held state, balance frozen
+    WL->>WL: scheduler: Reservation.expired() (now > expiresAt)
+    WL->>WL: Wallet.release(reservationId) [TTL sweep backstop]
+    WL-->>BUS: CreditsReleased {accountId, reservationId, cause=ttl_sweep}
+    Note over FJ: GAP-T: job left in forging - who marks it failed? reconcile sweep<->ForgeJob
+    end
+
+    rect rgb(253,226,226)
+    Note over WK,WL: FAILURE R3 - commit/release REST call fails (Wallet down / net)
+    WK->>WL: wallet.commit/release -> timeout / 5xx
+    Note over WK: GAP-U: retry policy + at-least-once commit idempotency (double-debit?) unspecified
+    Note over WL: reservation eventually TTL-released -> safe-by-default, but commit may be lost (under-charge)
+    end

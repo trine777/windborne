@@ -1,0 +1,294 @@
+/**
+ * api_spec DTO 手写镜像（FRONTEND_TECH_DESIGN §7；codegen 后替换）。
+ * 字段一律 snake_case 透传，不做 camel 转换。
+ */
+
+// ---------------------------------------------------------------------------
+// 错误码闭集（api_spec §0.1 / §8；INTERACTION_SPEC §0.2 闭集全覆盖）
+// ---------------------------------------------------------------------------
+
+export type ApiErrorCode =
+  | "ValidationError"
+  | "AuthFailed"
+  | "NonceExpired"
+  | "NonceReplay"
+  | "ErrInsufficient"
+  | "AssetNotEntitled"
+  | "SkillNotOwned"
+  | "AccountSuspended"
+  | "ErrNotFound"
+  | "IdentityConflict"
+  | "ForgeSessionClosed" // clarify 族，v0.2 范围闸外
+  | "ClarifyTurnStale" // clarify 族，v0.2 范围闸外
+  | "Gone" // clarify 族，v0.2 范围闸外
+  | "AssetGone"
+  | "ErrTokenBudgetExceeded"
+  | "ErrAmountMismatch" // webhook 侧码，前端不触达（仅为闭集完整）
+  | "TooManyActiveSessions"
+  | "ForgeQueueSaturated"
+  | "ProviderUnavailable"
+  | "ObjectStoreUnavailable"
+  | "ErrAmountSlotExhausted"
+  | "ProductDelisted"
+  | "SkillNotForged" // publish 守卫，v0.2 范围闸外
+  | "DownloadPending" // 202：唯一以 code 形态出现的非错响应
+  | "RecommendationUnavailable"; // P2 不部署
+
+/** ValidationError 400 子码（api_spec §0.1） */
+export type ValidationSubCode =
+  | "INTENT_REQUIRED"
+  | "INTENT_TOO_LONG"
+  | "UPLOAD_NOT_SUPPORTED";
+
+/** 客户端本地合成码（非 wire 闭集）：网络层错 / gateway 限流 429 无业务 code / 500 兜底 */
+export type ClientErrorCode = "NetworkError" | "RateLimited" | "InternalError";
+
+/** 统一错误响应形（api_spec §0） */
+export interface ApiErrorBody {
+  error: { code: string; message: string; detail?: unknown };
+}
+
+// ---------------------------------------------------------------------------
+// 分页（api_spec §0.2 ✅O3）：cursor 是不透明令牌，客户端不得解析
+// ---------------------------------------------------------------------------
+
+export interface Page<T> {
+  items: T[];
+  cursor?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Auth（api_spec §1.1）
+// ---------------------------------------------------------------------------
+
+export interface AuthTokens {
+  jwt: string;
+  refresh: string;
+  account_id?: string;
+}
+
+export interface WalletChallenge {
+  nonce: string;
+  expires_at: string;
+}
+
+export interface Profile {
+  account_id: string;
+  status: string;
+  identities: Array<{ provider: string; provider_uid: string; linked_at: string }>;
+}
+
+// ---------------------------------------------------------------------------
+// Forge（api_spec §5；FORGE_DOMAIN_RESOLUTION R1/R7 闭集）
+// ---------------------------------------------------------------------------
+
+export type ForgeStatus =
+  | "pending"
+  | "queued"
+  | "forging"
+  | "done"
+  | "failed"
+  | "rejected";
+
+/** enum6（api_spec §5.2）；时间轴只消费前四个进行态 */
+export type ForgePhase =
+  | "clarifying"
+  | "forging"
+  | "auditing"
+  | "documenting"
+  | "done"
+  | "failed";
+
+/** fail_reason 闭集（FORGE_DOMAIN_RESOLUTION R7；前端对未知值走兜底行，INTERACTION §2.4） */
+export type ForgeFailReason =
+  | "ttl_release"
+  | "pipeline_error"
+  | "audit_failed"
+  | "token_budget_exceeded"
+  | "accept_timeout"
+  | "enqueue_lost"
+  | "escalate_abort"
+  | "artifact_upload_failed"
+  | (string & {});
+
+/** steps[] 项 wire 形未在 api_spec 定稿（§5.2 forge_steps），按 codegen 收口前的宽松形透传 */
+export interface ForgeStep {
+  node?: string;
+  phase?: string;
+  state?: string;
+  at?: string;
+  [k: string]: unknown;
+}
+
+export interface ForgeJob {
+  id: string;
+  status: ForgeStatus;
+  phase?: ForgePhase;
+  steps: ForgeStep[];
+  skill_id?: string;
+  fail_reason?: ForgeFailReason;
+  /** 预计等待（分钟级展示；wire 形以 codegen 为准） */
+  estimated_wait?: number;
+  /** 受理时刻（JobView wire 实有；已进行计时/步骤耗时基准 ✅R2-4） */
+  created_at?: string;
+  /** v0.2 忽略不渲染（范围闸：wind one-shot，INTERACTION 头注） */
+  pending_clarify?: unknown;
+}
+
+/** POST /v1/forge → 202 */
+export interface ForgeAccepted {
+  forge_id: string;
+  status: "queued";
+}
+
+/** POST /v1/forge/:id/abandon → 200 */
+export interface AbandonResult {
+  status: "rejected" | "failed";
+}
+
+/** GET /me/forge-jobs items（无意图摘要字段 ✅裁决 M3；brief_excerpt 为 P1 开口） */
+export interface ForgeJobListItem {
+  id: string;
+  status: ForgeStatus;
+  created_at: string;
+  skill_id?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Commerce / Payment（api_spec §2；pay_info 统一形 ✅裁决 B1）
+// ---------------------------------------------------------------------------
+
+export type Provider = "wechat_vmq" | "usdt_btcpay";
+export type ProductKind = "credits_pack" | "nail_pack";
+export type Currency = "CNY" | "USDT";
+export type OrderStatus = "placed" | "paid" | "fulfilled" | "expired";
+
+/**
+ * pay_info 统一形（✅裁决 B1）：`pay_amount` = 用户应付精确额（CNY 轨 = V免签 reallyPrice；
+ * USDT 轨 = base+δ，6dp）——应付额单源；`order.amount` = 商品标价（不含尾差）。
+ */
+export interface PayInfo {
+  pay_amount: string;
+  qr?: string;
+  checkout_link?: string;
+  is_auto?: 0 | 1;
+  expires_at: string;
+}
+
+export interface OrderSnapshot {
+  kind: ProductKind;
+  [k: string]: unknown;
+}
+
+export interface Order {
+  order_no: string;
+  status: OrderStatus;
+  /** Money = decimal string（api_spec §0）；标价，不含尾差 */
+  amount: string;
+  currency: Currency;
+  snapshot?: OrderSnapshot;
+  /** status=placed 时透传（✅裁决 B1：硬刷新可恢复 QR/checkout_link） */
+  pay_info?: PayInfo;
+}
+
+/** GET /me/orders items */
+export interface OrderListItem {
+  order_no: string;
+  kind: ProductKind;
+  status: OrderStatus;
+  amount: string;
+  at: string;
+}
+
+export interface Product {
+  id: string;
+  kind: ProductKind;
+  price: string;
+  currency: Currency;
+  asset_ref?: string;
+  grant_spec: unknown;
+  purchasable: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Wallet（api_spec §1.2/§7.1；credits = integer）
+// ---------------------------------------------------------------------------
+
+export interface Wallet {
+  balance: number;
+  reserved: number;
+  available: number;
+  free_forge_quota: number;
+}
+
+export interface LedgerEntry {
+  delta: number;
+  reason: string;
+  ref_no: string;
+  at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Skill / Library（api_spec §5/§7.1）
+// ---------------------------------------------------------------------------
+
+export type DocStatus = "pending" | "complete";
+
+/** GET /me/skills items（list_price wire 补齐但 v0.2 不渲染 ✅裁决 C；doc_status 为开口#1 可选） */
+export interface Skill {
+  id: string;
+  name: string;
+  version: string;
+  publish_state: string;
+  list_price?: unknown;
+  doc_status?: DocStatus;
+  created_at: string;
+}
+
+export interface SkillManifest {
+  name?: string;
+  version?: string;
+  [k: string]: unknown;
+}
+
+/** GET /me/skills/:id（✅裁决 M4：技能名/版本单源 = manifest jsonb） */
+export interface SkillDetail {
+  id: string;
+  account_id?: string;
+  name?: string;
+  version?: string;
+  manifest: SkillManifest;
+  artifact_ref?: string;
+  publish_state: string;
+  doc_status?: DocStatus;
+  bundle_state?: string;
+  forge_job_id?: string;
+  created_at?: string;
+}
+
+/** GET /me/library items（v0.2 无技能名——source_skill_name 已删；doc_status 为开口#1 可选） */
+export interface LibraryItem {
+  asset_ref: string;
+  granted_at: string;
+  doc_status?: DocStatus;
+}
+
+// ---------------------------------------------------------------------------
+// 下载（api_spec §4/§7.2）
+// ---------------------------------------------------------------------------
+
+export interface SignedUrl {
+  signed_url: string;
+  expires_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard（api_spec §7.1；degraded wire 形为开口#4——数据键缺失 = 分区灰显）
+// ---------------------------------------------------------------------------
+
+export interface Dashboard {
+  wallet?: { balance: number; available: number };
+  recent_jobs?: ForgeJobListItem[];
+  recent_orders?: OrderListItem[];
+  library_count?: number;
+}

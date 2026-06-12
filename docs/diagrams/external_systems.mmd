@@ -1,0 +1,131 @@
+%% =====================================================================
+%% windborne - EXTERNAL SYSTEMS (per-system protocol + ACL port + failure)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge
+%% diagram_type=sequence_uml - grammar=mermaid sequenceDiagram - audience=engineer
+%% PURPOSE: one block per external system, showing the real protocol, the
+%%   signature / verification rule, the Domain-layer ACL port name, and the
+%%   failure handling. Domain packages import NO external SDK (adapters in infra).
+%% Covers: V免签 (monitor + callback + literal success + amount-as-key),
+%%   BTCPay (invoice + HMAC webhook), TRON (sign + broadcast + poll),
+%%   Memory (recall), World-Model (rerank), Object Store (put + sign),
+%%   WeChat OAuth (login).
+%% NO U+00B7 mid-dot in any rendered label (a6 ★). NO semicolon in labels.
+%% NO arrow glyph inside any label. Solid (->>) = sync call, dashed (-->>) = reply / async.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    participant PAY as Payment
+    participant ACC as Account
+    participant DSC as Discovery
+    participant FRG as Forge
+    participant ENT as Entitlement
+    participant ACL as ACL Adapter (infra, holds SDK)
+    participant VMQ as V免签 monitor App + server
+    participant BTC as BTCPay server
+    participant TRON as TRON network
+    participant MEM as Memory System
+    participant WM as World-Model
+    participant OBJ as Object Store MinIO S3
+    participant WX as WeChat OAuth
+
+    Note over PAY,WX: Each external hop crosses a Domain ACL port. Domain imports no SDK - only the infra adapter does.
+
+    rect rgb(232,240,254)
+    Note over PAY,VMQ: V免签 WeChat collect - port Provider - amount-as-key - return literal success
+    PAY->>PAY: AmountAllocator assigns unique tail (base + unused 0.01..0.99) into amount_locks
+    PAY->>ACL: Provider.CreateIntent(order)
+    ACL->>VMQ: createOrder {payId, type=wechat, price (decimal), param, notifyUrl, returnUrl, sign}
+    VMQ-->>ACL: QR for that exact amount
+    Note over VMQ: a human monitor App watches the payee notification bar (availability single point - watchdog heartbeat)
+    VMQ-->>PAY: notify GET {payId, param, type, price, reallyPrice, sign}
+    PAY->>PAY: verify md5(payId + param + type + price + reallyPrice + key) == sign
+    alt sign OK and amount exact-match
+        PAY->>PAY: PaymentIntent.settle() then emit PaymentSettled via outbox
+        PAY-->>VMQ: return literal success (UTF-8, not HTTP 200)
+    else sign mismatch
+        PAY-->>VMQ: do NOT return success (server re-notifies) then log + alert
+    end
+    Note over PAY,VMQ: V免签 has NO refund API - a USDT refund reuses Payout, a WeChat refund is a manual desk task
+    end
+
+    rect rgb(232,251,232)
+    Note over PAY,TRON: BTCPay USDt collect - port Provider - HMAC over raw bytes
+    PAY->>ACL: Provider.CreateIntent(order)
+    ACL->>BTC: POST /api/v1/stores/{storeId}/invoices {amount, currency, metadata.orderId}
+    BTC-->>ACL: invoice {invoiceId, checkout link}
+    BTC-->>PAY: webhook header BTCPAY-SIG = sha256 HMAC_SHA256(rawBody, webhookSecret)
+    PAY->>PAY: recompute HMAC on RAW bytes then constant-time compare
+    alt InvoiceSettled and HMAC OK
+        PAY->>PAY: find order by metadata.orderId then settle then emit PaymentSettled via outbox
+    else HMAC mismatch
+        PAY-->>BTC: 400 (ignore InvoiceCreated - act only on InvoiceSettled)
+    end
+    end
+
+    rect rgb(232,240,254)
+    Note over PAY,TRON: TRON USDT payout - port PayoutProvider - sign + broadcast + poll confirmations
+    PAY->>PAY: preflight hot-wallet balance + address risk (else Fail insufficient_hot_wallet OR Freeze address_flagged)
+    PAY->>ACL: PayoutProvider.Sign(toAddress, amount, payoutNo)
+    ACL->>TRON: submit signed TRC20 transfer
+    TRON-->>ACL: txHash (pending)
+    ACL-->>PAY: txHash then emit PayoutBroadcast via outbox
+    loop poll worker (scheduled, bounded rebroadcast)
+        PAY->>ACL: PayoutProvider.GetConfirmations(txHash)
+        ACL->>TRON: query tx status
+        TRON-->>ACL: confirmations n
+    end
+    alt confirmations reach threshold
+        PAY->>PAY: Payout.confirm() [INV debit hot wallet exactly once HERE] then emit PayoutConfirmed
+    else dropped past max rebroadcast
+        PAY->>PAY: Payout.fail(broadcast_failed) [INV no debit]
+    end
+    end
+
+    rect rgb(232,251,232)
+    Note over DSC,WM: Discovery recommend - RecallPort (Memory) then RerankPort (World-Model) - fail closed
+    DSC->>ACL: RecallPort.embed + recall(intent)
+    ACL->>MEM: vector recall (initial screen, scalable)
+    MEM-->>ACL: CandidateSkill set
+    ACL-->>DSC: candidates (adapter has retry + circuit-breaker + per-intent cache)
+    DSC->>ACL: RerankPort.rerank(intent, candidates)
+    ACL->>WM: intent to capability reasoning (precise, bounded set)
+    WM-->>ACL: ranked + reason per item
+    ACL-->>DSC: Recommendation {item, reason}
+    alt Recall OR Rerank error
+        DSC->>DSC: fail-closed then return RecommendationUnavailable (NOT a reasonless ranking)
+        Note over DSC: IntentSubmitted still recorded - DirectLinkPurchase still works
+    end
+    end
+
+    rect rgb(232,240,254)
+    Note over FRG,OBJ: Object Store - write via ArtifactStorePort (Forge) - read via ObjectStorePort (Entitlement)
+    FRG->>ACL: ArtifactStorePort.PutObject(artifact)
+    ACL->>OBJ: PUT object then return artifact_ref
+    OBJ-->>FRG: artifact_ref (stored in forge_db.skills, big body stays in object store)
+    ENT->>ACL: ObjectStorePort.SignGetURL(assetRef)
+    ACL->>OBJ: presign GET
+    OBJ-->>ENT: signed URL then emit AssetAccessIssued
+    Note over ENT,OBJ: distinct ports - Forge WRITES, Entitlement READS. download race returns 202 if grant in flight else 403
+    end
+
+    rect rgb(232,251,232)
+    Note over ACC,WX: WeChat OAuth login - port WeChatProvider - web authorize then exchange code
+    ACC->>ACL: WeChatProvider.Exchange(code)
+    ACL->>WX: web authorize (snsapi_userinfo) then exchange code
+    WX-->>ACL: openid (+ unionId)
+    ACL-->>ACC: WeChatIdentity {openid, unionId}
+    ACC->>ACC: Account.linkIdentity(wechat) [INV unique(provider, providerUid), 409 IdentityConflict if owned by another]
+    Note over ACC: identity (openid) is decoupled from collect (V免签) - distinct concerns
+    end
+
+    Note over PAY,WX: Failure summary - V免签 sign-fail no-success re-notify - BTCPay HMAC-fail 400 - TRON broadcast_failed/frozen no-debit - Memory/WM error fail-closed - object-store read race 202-vs-403 - WeChat conflict 409
+%% =====================================================================
+%% LEGEND
+%%   solid arrow (->>)  sync call / SDK call inside the infra adapter
+%%   dashed arrow (-->>) reply OR external callback (webhook / notify)
+%%   ACL Adapter = infrastructure adapter that holds the external SDK - the
+%%     domain package depends only on the named port and imports no SDK.
+%%   ACL ports: Provider (V免签 + BTCPay) - PayoutProvider (TRON) -
+%%     RecallPort (Memory) - RerankPort (World-Model) -
+%%     ArtifactStorePort + ObjectStorePort (Object Store) - WeChatProvider (WeChat OAuth)
+%% =====================================================================

@@ -1,0 +1,111 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - Domain Event Flow (a6 tactical) - medium=mermaid_sequence
+%% v0.2 CORRECTED 2026-06-10; wire 规格见 eng_spec/event_wire_spec.md; 历史 v1 版本见 git
+%% Two critical sagas. Events are past-tense, immutable, carry EventMetadata
+%% (event_id / occurred_at / causation_id / correlation_id / version).
+%% event_type = PascalCase; payload fields = snake_case; NATS subject =
+%% "<owner_svc>.evt.<snake_case(EventType)>" (wire spec D1/D6).
+%% Transport: message_bus_async (NATS JetStream) + outbox_pattern.
+%% Cross-aggregate consistency = eventually_consistent_via_events.
+%% ─────────────────────────────────────────────────────────────────────────
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant CM as Commerce (Order)
+    participant PM as Payment (PaymentIntent)
+    participant EXT as Provider (V免签/BTCPay)
+    participant BUS as NATS JetStream (outbox)
+    participant WL as Account (Wallet)
+    participant ENT as Entitlement
+    participant FJ as Forge (ForgeJob)
+
+    %% ════════════ SAGA 1 - RECHARGE (credits 入账 / asset grant) ════════════
+    rect rgb(232,240,254)
+    Note over User,ENT: SAGA 1 - Recharge / Fulfilment (eventually consistent via events)
+    User->>GW: POST /v1/orders {product_id}
+    GW->>CM: createOrder (X-Account-Id)
+    CM->>CM: Order.place() [INV amount=snapshot]
+    CM-->>BUS: OrderPlaced {order_no, account_id, product_id, kind, amount, currency}
+    %% customer_supplier sync
+    CM->>PM: CreateIntent(order)
+    PM->>PM: PaymentIntent.create() + AmountLock [INV unique tail]
+    PM-->>BUS: PaymentIntentCreated {intent_id, order_no, provider, expected_amount, expires_at}
+    PM-->>CM: PayInfo {qr/redirect, provider_ref}
+    CM-->>User: render QR / redirect
+    User->>EXT: pay (external)
+    EXT-->>PM: webhook (notify / InvoiceSettled)
+    PM->>PM: verify sig (md5 / HMAC raw-bytes) + amount-match
+    PM->>PM: PaymentIntent.settle() [INV settle-once]
+    %% published_language async
+    PM-->>BUS: PaymentSettled {order_no, paid_amount}
+    BUS-->>CM: PaymentSettled (durable commerce-payment_settled, at-least-once)
+    CM->>CM: Order.markPaid() [INV paid-once idempotent]
+    CM->>CM: Order.fulfill() maps products.kind: credits_pack->credits, nail_pack->file (F-06/F-11)
+    %% D7 锁定: 不含 credits 字段
+    CM-->>BUS: OrderFulfilled {account_id, kind: credits|file, ref=order_no, amount_rmb?, asset_ref?}
+    alt kind = credits
+        BUS-->>WL: OrderFulfilled (durable account-order_fulfilled)
+        %% d = PRICING §1 折扣档 (consumer-side computation)
+        WL->>WL: credits = floor(amount_rmb*100/d)
+        WL->>WL: Wallet.credit(credits, ref_no=ref) [INV (account_id, ref_no) idempotent]
+        WL-->>BUS: WalletCredited {account_id, amount, ref_no}
+    else kind = file
+        BUS-->>ENT: OrderFulfilled (durable entitlement-order_fulfilled)
+        ENT->>ENT: Entitlement.grant(kind=asset, ref=asset_ref) [INV idempotent per (account_id, kind, ref)]
+        ENT-->>BUS: AssetGranted {entitlement_id, account_id, asset_ref}
+    end
+    end
+
+    %% ════════════ SAGA 2 - FORGE (锻造扣费 reserve/commit/release - 标准锻造=500 fen-credits) ════════════
+    rect rgb(253,226,226)
+    Note over User,FJ: SAGA 2 - Forge (reserve -> pipeline -> commit | release)
+    User->>GW: POST /v1/forge {intent_brief, materials_ref?}
+    GW->>FJ: forge(intent_brief) (X-Account-Id)
+    FJ->>FJ: ForgeJob.request(intent_brief) [INV status=pending]
+    %% customer_supplier sync; free_forge_quota>0 走 reserve-free (api_spec §2)
+    FJ->>WL: wallet.reserve(500, ref=forge_id)
+    alt balance insufficient
+        WL-->>FJ: reject (available < 500)
+        FJ->>FJ: ForgeJob -> rejected [INV never enters forging]
+        FJ-->>User: 402 ErrInsufficient (guide recharge)
+    else reserved
+        WL->>WL: Wallet.reserve() [INV reserved<=balance]
+        WL-->>BUS: CreditsReserved {account_id, reservation_id, amount, ref_no=forge_id}
+        WL-->>FJ: reservation_id
+        FJ->>FJ: ForgeJob.attachReservation() -> queued (tx1: status=queued + outbox + enqueue)
+        %% D8: spec_hash 废弃 (FORGE_DOMAIN_RESOLUTION R6)
+        FJ-->>BUS: ForgeRequested {forge_id, account_id, brief_hash}
+        %% R1 9-node 闭集 (+reserve/void/escalate/fail_release); first phase callback flips queued->forging
+        FJ->>FJ: pipeline: wind -> fire -> earth -> engrave -> water
+        alt pipeline success
+            %% sync
+            FJ->>WL: wallet.commit(reservation_id)
+            WL->>WL: Wallet.commit() [INV balance-=500, reserved-=500]
+            WL-->>BUS: CreditsCommitted {account_id, reservation_id}
+            FJ->>FJ: ForgeJob.complete(skill_id) -> done
+            FJ-->>BUS: ForgeCompleted {forge_id, account_id, skill_id}
+            %% D9 扩 doc_status/bundle_state
+            FJ-->>BUS: SkillForged {skill_id, account_id, forge_job_id, manifest, artifact_ref, doc_status, bundle_state}
+            FJ-->>User: job=done (skill ready)
+            opt bundle_state=nail_only (water backfill continues async)
+                alt backfill succeeded
+                    %% E26 (D9 新登记)
+                    FJ-->>BUS: DeliverableUpgraded {skill_id, account_id, artifact_ref, doc_status, bundle_state}
+                else backfill retries exhausted
+                    %% E27 (D9 新登记, operator 告警)
+                    FJ-->>BUS: BackfillExhausted {skill_id, account_id, artifact_ref, attempts}
+                end
+            end
+        else pipeline failure / timeout
+            %% sync (Omega4 cancel-pair)
+            FJ->>WL: wallet.release(reservation_id)
+            WL->>WL: Wallet.release() [INV reserved-=500, balance unchanged]
+            WL-->>BUS: CreditsReleased {account_id, reservation_id, cause=forge_fail}
+            FJ->>FJ: ForgeJob.fail(fail_reason) -> failed
+            FJ-->>BUS: ForgeFailed {forge_id, account_id, fail_reason, failed_step?}
+            FJ-->>User: job=failed (not charged)
+        end
+    end
+    Note over WL,FJ: reservation TTL sweep auto-releases stale holds (Pi5 cascade, <24h): CreditsReleased {cause=ttl_sweep} -> durable forge-credits_released -> ForgeJob forging->failed(ttl_release)
+    end

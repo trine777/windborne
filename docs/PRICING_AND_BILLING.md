@@ -1,0 +1,181 @@
+# Windborne 计费与计算逻辑 (原子级 · v1 · 已锁)
+
+> 业务**计算逻辑**:金额怎么算、credits 怎么换、折扣/汇率/扣费/交付的每一步分支。
+> 业务模式见 [BUSINESS_LOGIC.md](BUSINESS_LOGIC.md);状态机/接口见 [ddd/](ddd/) / [eng_spec/](eng_spec/)。
+
+---
+
+## 0. 已锁定参数
+
+| 参数 | 值 | 说明 |
+|---|---|---|
+| 锻造单价 | **¥5/次** | base;首锻免费 |
+| DeepSeek 单次执行成本 | **¥0.5/次** | **保守假设**·毛利核算基线;真实成本以 `forge_steps.detail` 累计为准(见 §8 #8 注) |
+| **首锻免费** | 每账号 1 次 | 成功才消耗,失败复原 |
+| **充值折扣**(按单次充值额 N) | `N<600` 原价 · `600≤N<1000` **8折** · `N≥1000` **6.5折** | 边界含下限(恰好 600=8折,恰好 1000=6.5折) |
+| **USDT 汇率** | **固定 1 USDT = 6 元** | 常量配置,无预言机;接受汇率漂移风险 |
+| ¥5000 文件包 / 课程 | **不退款** | 退款走邮件人工,不入系统 |
+| 课程 | **第三方平台** | 不在本系统(entitlement 无 course 型) |
+| credit 内部单位 | **fen(¥0.01)** | 避免精度损失;展示按元;1 次锻造 = 500 fen-credit = ¥5 |
+
+## 1. credit 计费模型(公式)
+
+- **credit 定义**:1 credit = ¥0.01(内部以 fen 记账,展示折算成元)。
+- **充值换算**:充 ¥N → 折扣档 `d`(1.0 / 0.8 / 0.65)→ `credits = floor(N×100 / d)` fen-credit。
+  - 即"打折=同样钱拿更多 credit"。
+- **锻造扣费**:一次标准锻造扣 **500 fen-credit(¥5)**;首锻扣 **0**。
+- **锻造成本**:当前 DeepSeek 单次执行成本按 **¥0.5/次** 计入毛利核算。
+- **等效每次单价 / 充值能锻次数**:
+
+| 充值额 N | 折扣 d | 到账 credit(fen) | 等效单价 | 可锻次数 | USDT 应付(N/6) |
+|---|---|---|---|---|---|
+| ¥100 | 1.0 | 10,000 | ¥5.00 | 20 | 16.666667 |
+| **¥600** | **0.8** | 75,000 | **¥4.00** | **150** | 100.000000 |
+| **¥1000** | **0.65** | 153,846 | **¥3.25** | **307** | 166.666667 |
+| (¥5000 文件包) | — | — | 一次性 | — | 833.333333 |
+
+## 2. 充值 → credits(原子流程)
+
+```mermaid
+flowchart TD
+  A["用户发起充值 amount_rmb=N"] --> B{"选支付轨"}
+  B -->|"微信 V免签"| W1["createOrder 传业务原价 N · V免签服务端自动±0.01错位 · 登记 expected=reallyPrice 并展示给用户"]
+  B -->|"USDT BTCPay"| U1["base_usdt = round(N/6, 6dp)"]
+  U1 --> U2["从 amount_locks 取唯一尾数 δ (未占用)"]
+  U2 --> U3["应收 expected = base_usdt + δ · 写 amount_lock(account,invoice,ttl)"]
+  W1 --> P["PaymentIntent 待支付"]
+  U3 --> P
+  P --> C{"到账?"}
+  C -->|"微信 notify 验签通过 且 reallyPrice=expected"| OK["支付确认 settled"]
+  C -->|"USDT BTCPay InvoiceSettled(speedPolicy 确认达标) 且 paidAmount=expected"| OK
+  C -->|"TTL 超时"| EXP["expired → 取消单 · 释放 δ"]
+  C -->|"金额不符 多付/少付"| QQ["mismatch quarantine → 邮件人工 · 不自动退补"]
+  OK --> D{"折扣档 by N"}
+  D -->|"N < 600"| d0["d = 1.0"]
+  D -->|"600 ≤ N < 1000"| d1["d = 0.8"]
+  D -->|"N ≥ 1000"| d2["d = 0.65"]
+  d0 --> E["credits = floor(N×100 / d) fen-credit"]
+  d1 --> E
+  d2 --> E
+  E --> F["credit_ledger +credits · ref_no=支付单号 · UNIQUE(account_id,ref_no) 幂等"]
+  F --> G["释放 amount_lock δ"]
+  G --> END["完成 · 余额可用"]
+```
+
+> ✅已裁决(P1/X10,指针 [payment_integration_spec](eng_spec/payment_integration_spec.md) §0.1/§1):微信轨**商户不预分配尾数**——createOrder 传业务原价 N,并发同价 ±0.01 错位由 V免签服务端 tmp_price 表自动完成,响应 `reallyPrice` 即**用户实付金额(可能≠N)**,登记为 `expected_amount`;settle 条件 = `reallyPrice == expected_amount`(decimal 比对),旧「金额=N」表述作废。**折扣档与 credits 换算仍按业务额 N 取档**(±0.01 错位不影响档位)。USDT 轨尾数 δ 仍由我方分配(§4)。
+
+## 3. 锻造扣费(原子流程 · 首免 + 预留/提交/释放)
+
+```mermaid
+flowchart TD
+  A["提交锻造 job_id"] --> T{"单次 token 预算闸 (DeepSeek)"}
+  T -->|"预估超单次上限"| REJ["拒绝 · 提示降规模/换模型 (成本闸,防 R1 失控)"]
+  T -->|"OK"| Q{"free_forge_quota > 0 ?"}
+  Q -->|"是 (首锻免费)"| FR["reserve_free(job_id) 预留免费额度"]
+  Q -->|"否"| RS["wallet.reserve 500 fen-credit · ref_no=job_id"]
+  RS --> RB{"可用余额 ≥ 500 ?"}
+  RB -->|"否"| INS["ErrInsufficient → 提示充值"]
+  RB -->|"是 (已预留)"| RUN["执行 DeepSeek 锻造流水线"]
+  FR --> RUN
+  RUN --> COST["记录真实 token 成本 (供毛利核算 #8)"]
+  COST --> S{"锻造成功?"}
+  S -->|"成功 · 免费路径"| CF["commit_free → free_forge_quota -= 1"]
+  S -->|"成功 · 付费路径"| CC["wallet.commit 扣 500 · 写 ledger ref_no=job_id"]
+  S -->|"失败/异常"| RL["release · 不扣 · 免费额度/credits 复原"]
+  CF --> DONE["落 forge_db.skills · owner=account_id"]
+  CC --> DONE
+  RL --> ENDF["失败 · 不计费"]
+  DONE --> ENDS["交付 · 完成"]
+```
+
+## 4. ¥→USDT 报价 + 对账(原子流程)
+
+```mermaid
+flowchart TD
+  A["需 USDT 收款 · price_rmb"] --> B["base = round(price_rmb / 6, 6dp)"]
+  B --> C["取唯一尾数 δ ∈ 0.000001..0.000999 (amount_locks 未占用 · released 槽 24h 宽限内不复用)"]
+  C --> D["expected = base + δ · 锁 amount_lock(currency=USDT, ttl)"]
+  D --> E["BTCPay 开票 currency=USD · amount=expected · expirationMinutes=30 → 展示 checkoutLink(独占 T 地址 + expected USDT)"]
+  E --> F["双路等待: webhook(BTCPay-Sig 原始字节验签) + provider_poll_reconciler 30s 轮询 GET invoice"]
+  F --> G{"invoice 状态 · 按 invoiceId 反查 intent · 双路汇聚同一幂等点"}
+  G -->|"InvoiceSettled(speedPolicy 确认达标) 且 回查 paidAmount == expected"| H["settled · 释放 δ"]
+  G -->|"underpay / overpay / 过期后到账 PaidLate"| I["quarantine(kind) → 邮件人工 · 不自动退"]
+  G -->|"TTL 30min 过期无足额入账"| J["expired → 取消单 · 释放 δ(进 24h 宽限)"]
+```
+
+> ✅已裁决(X8/X9,指针 [payment_integration_spec](eng_spec/payment_integration_spec.md) §2/§5):旧「poll TronGrid 监听入账」叙事**废弃**——payment 不直连 TronGrid 监听入账(payout 轨除外);USDT 入账统一走 BTCPay invoice **webhook + 30s poller 双路汇聚**;确认数判定信 BTCPay speedPolicy(Settled 即达标),payment 不自查链;webhook payload 不含金额,实付一律回查 invoice `paidAmount`。
+> **为什么要尾数 δ**:固定汇率下同价订单 USDT 金额相同(如两笔 ¥600 都是 100.000000),无法用金额对账。给每单加唯一微尾数 → "金额即键"成立。✅语义更新(P1/P2):在线匹配键已改为 **invoiceId 精确反查**(provider_ref),金额降级为 settle 前校验 + 人工对账/迟到支付的取证键——故 δ 仍由我方分配,且 released 槽 24h 宽限期内不复用(payment_integration_spec §4.1)。
+> **δ 池耗尽**(同 base 并发过多):暂拒该 base 新单或扩尾数位,记 log,不静默(spec: `ErrAmountSlotExhausted` → 503 busy)。
+
+## 5. ¥5000 文件包购买 + 交付(原子流程)
+
+```mermaid
+flowchart TD
+  A["点 购买 nail 文件包 ¥5000"] --> B["创建订单 order_no · 金额=5000 · 商品=nail_pack"]
+  B --> C{"支付轨"}
+  C -->|"微信"| W["收款 ¥5000"]
+  C -->|"USDT"| U["expected = round(5000/6,6dp)+δ = 833.333333 + δ"]
+  W --> P["待结算"]
+  U --> P
+  P --> S{"settled?"}
+  S -->|"成功"| G["授予 entitlement kind=asset · ref=nail_pack · account_id"]
+  S -->|"TTL 超时"| X["expired → 取消单"]
+  S -->|"金额不符"| Q["quarantine → 邮件人工"]
+  G --> PK["打包: 认知原子论 md 文档集(数份 .md) · 排除 theory_formal/ 与 warehouse/ (私有护城河+私有生产资产)"]
+  PK --> DL["签名 URL 下载 (校验 asset 权益 · TTL)"]
+  DL --> END["买家载入自己 agent · 永久可重下 · 无退款(走邮件)"]
+```
+
+> **IP 边界硬规则**:包内 = **认知原子论 md 文档集**(数份 .md;成套=一包多份 md);`warehouse/` nail 文件(私有生产资产)与 `theory_formal/` **均绝不入包**(来源 NailForge/CLAUDE.md)。✅站主澄清 2026-06-11: 包内容物=认知原子论 md 文档集
+
+## 6. 退款 / 金额不符 = 系统外(原子流程)
+
+```mermaid
+flowchart TD
+  A["退款诉求 (锻造已成 / ¥5000 / 课程)"] --> B["系统无退款流程"]
+  B --> C["页面+邮件提示: 联系 退款邮箱 人工酌情处理"]
+  D["USDT 多付/少付"] --> E["mismatch quarantine"]
+  E --> F["不自动退 · 不自动补 · 邮件人工核对"]
+  G["锻造失败"] --> H["release 预留 → 本就不扣 (非退款)"]
+```
+
+> 注:"锻造失败不扣"是 release(预留未提交),**不是退款**;真退款(已成功的消费/买断)一律邮件人工,不入系统。
+
+## 7. 边界 / 异常清单(已决)
+
+| 场景 | 处置 |
+|---|---|
+| 充值额恰好 600 / 1000 | 含下限 → 8折 / 6.5折 |
+| credits 除不尽(¥1000/0.65) | 内部 fen 记账 → floor,损失 < ¥0.01,忽略 |
+| 首锻失败 | release_free → 免费额度**不消耗**(下次仍免费) |
+| 首锻 token 超闸 | 仍受单次 token 上限约束(防免费滥用) |
+| 同价 USDT 并发 | δ 尾数区分;δ 池耗尽 → 暂拒/扩位 + log |
+| 固定 1:6 与市价漂移 | 平台承担价差(套利风险);漂移显著时再议(运维监控项) |
+| USDT 多付/少付 | quarantine + 邮件人工(无自动退补) |
+| ¥5000 买家不满意 | 邮件人工酌情,系统不退 |
+
+## 8. 完备度复盘(对照上轮审计)
+
+| 缺口 | 状态 |
+|---|---|
+| #1 credit 模型 | ✅ 定:1c=¥0.01(fen),锻造=500c,首锻 0 |
+| #2 充值折扣 | ✅ 定:600→0.8 / 1000→0.65,credits=floor(N×100/d) |
+| #3 锻造变价 + token 闸 | ✅ flat ¥5 + **单次 token 上限**(不按模型变价,用闸控 R1 成本) |
+| #4 ¥→USDT 报价 | ✅ 定:固定 1:6 + δ 尾数 |
+| #5 金额匹配/对账 | ✅ expected=base+δ 精确匹配;确认判定信 BTCPay speedPolicy、在线匹配键=invoiceId 反查(✅已裁决,见 §4 注) |
+| #6 退款 | ✅ 定:**系统外**(邮件);mismatch→quarantine |
+| #7 递延收入 | 🟡 预收 credits=负债,消费才确认收入(核算注;**credit 是否过期 待定**) |
+| #8 毛利核算 | ✅ ¥0.5/次为**保守假设**;真实成本以 `forge_steps.detail.tokens` 累计为准(cache 命中/未命中分列计 cost_usd,✅已裁决 [payment_integration_spec §3.3](eng_spec/payment_integration_spec.md))——deepseek-v4-flash 价卡下典型单锻成本预期**显著低于 ¥0.5**,实测后校正(锻造流程仍记录真实成本,见 §3) |
+| #9 payout 手续费 | ⏸ P1 待定(TRON 能量 gross/net) |
+| #10 税务 | ⏸ 系统外(手工记账) |
+| #11 有效期 | ✅ 课程移出系统;asset 永久可重下 |
+| #12 首锻免费 | ✅ 定 |
+
+**剩余开口(非阻塞)**:credit 过期策略(#7 尾)、payout 手续费(#9·P1)、税务(系统外)、固定汇率漂移监控。
+
+## 9. 范畴变化(需回写 ARCHITECTURE §0 / eng-spec)
+
+- **课程移出系统**(第三方平台)→ entitlement BC **只剩 `asset` 型**,去掉 course/subscription。
+- **退款移出系统** → 去掉 Refund 聚合/端点;mismatch → quarantine + 邮件。
+- **FX 固定 1:6** → 无汇率服务,常量配置。
+- **首发系统精简为**:`gateway / account+wallet(充值折扣+首免) / nailforge(DeepSeek+token闸) / commerce+payment(充值+¥5000 · USDT固定1:6+δ · 微信 · mismatch→quarantine · 无退款) / entitlement(仅 asset)`;Discovery 后置 P2、课程外置、退款外置、payout P1。

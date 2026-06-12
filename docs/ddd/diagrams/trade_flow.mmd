@@ -1,0 +1,111 @@
+%% ⚠️ SUPERSEDED pre-v0.2 历史图（已被 v0.2 修订，2026-06-10 标注）: OrderFulfilled 为旧形态（非 D7 锁定形态
+%%   {account_id, kind: credits|file, ref(=order_no), amount_rmb?, asset_ref?}），Product(kind=file) 通用文件商品
+%%   与 Discovery 推荐链路已 descope（v0.2 商品闭集={credits_pack, nail_pack}，Discovery 后置 P2，delta_v4 §2.1/§2.4）。
+%%   现行权威: ddd/diagrams/event_flow.mmd + eng_spec/event_wire_spec.md（§5.2 E8）。内容保留为历史留痕，未删改。
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Trade Flow (L2 DELTA · a6 tactical) · medium=mermaid_sequence
+%% ADDITIVE saga: intent -> recommendation -> file purchase -> asset grant -> download.
+%% Events are past-tense, immutable, carry EventMetadata
+%% (event_id / occurred_at / causation_id / correlation_id / version).
+%% Transport: message_bus_async (NATS JetStream) + outbox_pattern (same as v1).
+%% Memory System + World-Model are EXTERNAL -> reached ONLY via Discovery ACL ports
+%% (RecallPort / RerankPort); Discovery domain never imports their SDKs.
+%% Entry points: (A) intent recommendation [primary] ; (B) direct-link purchase [bypass].
+%% ─────────────────────────────────────────────────────────────────────────
+sequenceDiagram
+    autonumber
+    actor Buyer
+    participant GW as Gateway
+    participant FG as Forge (Skill)
+    participant DS as Discovery (SkillIndex / Recommendation)
+    participant ACLR as [ACL] RecallPort
+    participant MEM as Memory System (external)
+    participant ACLW as [ACL] RerankPort
+    participant WM as World-Model (external)
+    participant CM as Commerce (Order · kind=file)
+    participant PM as Payment (PaymentIntent)
+    participant BUS as NATS JetStream (outbox)
+    participant ENT as Entitlement (Asset)
+    participant OS as Object Store (MinIO/S3 · shared)
+
+    %% ════════════ PHASE 0 · PUBLISH => INDEX (Forge -> Discovery + Commerce) ════════════
+    rect rgb(232,251,232)
+    Note over FG,DS: PHASE 0 · Publish a Skill as a sellable asset (Forge side)
+    FG->>FG: Skill.publish(price) [INV: only DONE skill; artifactRef present]
+    FG-->>BUS: SkillPublished {skillId, assetRef, manifest, price}
+    BUS-->>CM: SkillPublished
+    CM->>CM: Product.fromSkill() [INV kind=file, assetRef=skill artifact]
+    BUS-->>DS: SkillPublished
+    DS->>ACLR: indexPort.embed(manifest/spec)  %% ACL out: Discovery -> Memory
+    ACLR->>MEM: upsert embedding(skillId, vector)
+    MEM-->>ACLR: ok
+    ACLR-->>DS: embeddingRef
+    DS->>DS: SkillIndex.index(skillId, embeddingRef) [INV one entry per published skill]
+    DS-->>BUS: SkillIndexed {skillId, embeddingRef}
+    end
+
+    %% ════════════ PHASE 1 · INTENT => RECOMMENDATION (Discovery orchestration) ════════════
+    rect rgb(232,240,254)
+    Note over Buyer,WM: PHASE 1 · Intent recommendation (PRIMARY entry) · recall + WM rerank ORCHESTRATION
+    Buyer->>GW: POST /v1/intents {needText | structured}
+    GW->>DS: submitIntent(intent) (X-Account-Id)
+    DS->>DS: BuyerIntent.submit() [INV intent non-empty, immutable once submitted]
+    DS-->>BUS: IntentSubmitted {intentId, accountId}
+    Note over DS: recommend(intent) = memory recall (initial screen) THEN WM rerank (precision + reason)
+    DS->>ACLR: recallPort.recall(embed(intent), topK)  %% ACL out: external memory vector recall
+    ACLR->>MEM: vectorSearch(intent_vec, K)
+    MEM-->>ACLR: [candidate skillIds + raw scores]
+    ACLR-->>DS: [CandidateSkill VOs]  %% translated into domain VOs, foreign model quarantined
+    DS->>ACLW: rerankPort.rerank(candidates, intent)  %% ACL out: WM intent->capability reasoning
+    ACLW->>WM: reason(intent, candidates) -> capability fit + rationale
+    WM-->>ACLW: [ {skillId, fitScore, reason} ]
+    ACLW-->>DS: [RelevanceScore VOs + reasons]
+    DS->>DS: Recommendation.assemble(topN, scores, reasons) [INV ordered by RelevanceScore desc, N<=limit]
+    DS-->>BUS: RecommendationsGenerated {intentId, [skillId, score, reason]}
+    DS-->>Buyer: top-N skill products (with reason-why)
+    end
+
+    %% ════════════ PHASE 2 · FILE PURCHASE SAGA (reuses v1 recharge/fulfilment shape) ════════════
+    rect rgb(253,244,232)
+    Note over Buyer,OS: PHASE 2 · File purchase (kind=file) · OrderPlaced -> PaymentSettled -> OrderFulfilled -> AssetGranted
+    alt entry B · DirectLinkPurchase (known skill · bypass recommendation)
+        Buyer->>GW: GET /v1/products/{skillProductId} (商品页 / 分享链)
+        GW->>CM: load Product(kind=file)
+    else entry A · from recommendation
+        Buyer->>GW: pick recommended skill -> buy
+    end
+    Buyer->>GW: POST /v1/orders {productId(file), provider}
+    GW->>CM: createOrder (X-Account-Id)
+    CM->>CM: Order.place() [INV kind=file, amount=snapshot, assetRef frozen]
+    CM-->>BUS: OrderPlaced {orderNo, accountId, productId, kind=file, assetRef}
+    CM->>PM: CreateIntent(order)  %% customer_supplier sync (UNCHANGED v1 path)
+    PM->>PM: PaymentIntent.create() + AmountLock
+    PM-->>BUS: PaymentIntentCreated {intentId, orderNo, expectedAmount}
+    PM-->>Buyer: render QR / redirect
+    Buyer->>PM: pay (external rail) -> webhook -> verify sig + amount-match
+    PM->>PM: PaymentIntent.settle() [INV settle-once]
+    PM-->>BUS: PaymentSettled {orderNo, paidAmount}
+    BUS-->>CM: PaymentSettled
+    CM->>CM: Order.markPaid() [INV paid-once idempotent]
+    CM-->>BUS: OrderFulfilled {accountId, kind=file, assetRef}
+    BUS-->>ENT: OrderFulfilled{kind=file}
+    ENT->>ENT: Entitlement.grant(kind=asset, ref=assetRef) [INV idempotent per (accountId, assetRef); asset = perpetual]
+    ENT-->>BUS: AssetGranted {accountId, assetRef}
+    end
+
+    %% ════════════ PHASE 3 · DOWNLOAD (lazy · on demand) ════════════
+    rect rgb(245,232,251)
+    Note over Buyer,OS: PHASE 3 · Download (Entitlement app layer · signed URL · shared object store)
+    Buyer->>GW: GET /v1/assets/{assetRef}/download
+    GW->>ENT: issueDownload(accountId, assetRef)
+    ENT->>ENT: verify active Asset entitlement [INV must own perpetual asset right]
+    alt not entitled
+        ENT-->>Buyer: 403 (no active asset entitlement)
+    else entitled
+        ENT->>OS: signGetURL(assetRef, ttl=10m)  %% SAME store as Forge.artifactRef · zero extra
+        OS-->>ENT: time-limited URL
+        ENT-->>BUS: AssetAccessIssued {accountId, assetRef, expiresAt}
+        ENT-->>Buyer: 302 -> signed URL (download)
+    end
+    end
+    Note over ENT: AssetAccessIssued is an access audit fact (not a re-grant); entitlement stays perpetual.

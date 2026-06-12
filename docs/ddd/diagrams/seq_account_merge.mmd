@@ -1,0 +1,43 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Account Merge / linkIdentity Sequence (L2 gap-fix v3 · a6 tactical) · medium=mermaid_sequence
+%% S1 GAP · one account may bind multiple identities (password + wallet + WeChat).
+%% linkIdentity attaches a new provider identity to the signed-in account.
+%% Conflict path: the target identity is already owned by another account -> 409 IdentityConflict (no silent merge).
+%% Events past-tense + EventMetadata. No mid-dot in labels. No semicolon in labels. One arrow convention.
+%% ─────────────────────────────────────────────────────────────────────────
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant ACC as Account Identity
+    participant NS as NonceStore (domain port)
+    participant BUS as NATS JetStream (outbox)
+
+    rect rgb(232,240,254)
+    Note over User,ACC: User is already signed in (JWT) and wants to link a second identity (wallet)
+    User->>GW: GET /v1/auth/wallet/nonce {address}
+    GW->>ACC: issueChallenge(address)
+    ACC->>NS: NonceStore.issue(address) [INV single-use, short TTL]
+    NS-->>ACC: nonce
+    ACC-->>User: nonce
+    User->>GW: POST /v1/account/identities {address, nonce, signature} (Authorization JWT)
+    GW->>ACC: linkIdentity(currentAccountId, walletIdentity)
+    ACC->>NS: NonceStore.consumeOnce(address, nonce) [INV anti-replay, same as login]
+    end
+
+    rect rgb(255,247,230)
+    Note over ACC,BUS: Conflict guard before attach
+    ACC->>ACC: lookup owner of (provider=wallet, providerUid=address)
+    alt identity already owned by ANOTHER account
+        ACC-->>User: 409 IdentityConflict {ownedByOtherAccount} [INV no silent merge or steal]
+    else identity already linked to THIS account
+        ACC-->>User: 200 already linked (idempotent no-op)
+    else identity free
+        ACC->>ACC: Account.linkIdentity(walletIdentity) [INV unique(provider, providerUid) global]
+        ACC-->>BUS: IdentityLinked {accountId, provider=wallet, providerUid}
+        ACC-->>User: 201 linked
+    end
+    end
+
+    Note over ACC: No automatic account-to-account merge in scope (single-user). linkIdentity ADDS an identity to one account.
+    Note over ACC: A taken identity yields 409 IdentityConflict, never a cross-account merge.

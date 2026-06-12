@@ -1,0 +1,105 @@
+%% =====================================================================
+%% windborne - C4 Container Diagram (static interaction topology)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid flowchart · audience=architect · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 failure_guard ★ NailForge known break)
+%% Edge interaction types: REST sync | NATS async event | ACL port
+%% Legend embedded below as comment; canonical legend in legend.md
+%% =====================================================================
+flowchart TB
+    classDef svc fill:#e8f0fe,stroke:#3367d6,stroke-width:1.5px,color:#0b1d51;
+    classDef core fill:#fde2e2,stroke:#c0392b,stroke-width:2px,color:#3d0a0a;
+    classDef edge_node fill:#eee,stroke:#888,stroke-width:1px,color:#222;
+    classDef store fill:#eafbea,stroke:#1e8449,stroke-width:1px,color:#0c2b16;
+    classDef bus fill:#fff3d6,stroke:#b9770e,stroke-width:1.5px,color:#3d2a05;
+    classDef ext fill:#fff7e6,stroke:#d68910,stroke-width:1px,stroke-dasharray:6 3,color:#3d2a05;
+
+    WEB["Web - Next.js SPA<br/>browser client"]:::edge_node
+    GW["Gateway BC<br/>JWT verify - route - rate-limit<br/>stateless"]:::edge_node
+
+    subgraph PLATFORM["windborne platform (7 Go services - per-service Postgres)"]
+        direction TB
+        ACC["Account BC (core)<br/>Identity + Wallet<br/>reserve / commit / release"]:::core
+        CMM["Commerce BC<br/>Product + Order<br/>fulfilment orchestration"]:::svc
+        PAY["Payment BC (core)<br/>Provider adapters<br/>amount-lock + webhook verify"]:::core
+        ENT["Entitlement BC<br/>course / subscription / asset<br/>issueDownload signed URL"]:::svc
+        FRG["Forge BC (core)<br/>ForgeJob pipeline worker<br/>parse-generate-validate-package"]:::core
+        DSC["Discovery BC<br/>SkillIndex + Recommendation<br/>recall + WM rerank orchestration"]:::svc
+    end
+
+    BUS{{"NATS JetStream<br/>event bus - outbox - durable<br/>at-least-once + idempotent"}}:::bus
+
+    DBA[("acct_db")]:::store
+    DBC[("comm_db")]:::store
+    DBP[("pay_db")]:::store
+    DBE[("ent_db")]:::store
+    DBF[("forge_db")]:::store
+    DBD[("disc_db")]:::store
+
+    WECHAT["V免签 - WeChat<br/>md5 sign - return success"]:::ext
+    BTCPAY["BTCPay USDt - TRON<br/>BTCPAY-SIG HMAC raw bytes"]:::ext
+    MEM["Memory System<br/>RecallPort - vector recall"]:::ext
+    WM["World-Model<br/>RerankPort - intent reasoning"]:::ext
+    OBJ["Object Store MinIO<br/>ObjectStorePort - signed URL"]:::ext
+
+    %% ---- WEB -> GW : REST sync (single entry) ----
+    WEB -- "REST sync : HTTPS + bearer JWT" --> GW
+
+    %% ---- GW -> services : REST sync (X-Account-Id injected) ----
+    GW -- "REST sync" --> ACC
+    GW -- "REST sync" --> CMM
+    GW -- "REST sync" --> PAY
+    GW -- "REST sync" --> ENT
+    GW -- "REST sync" --> FRG
+    GW -- "REST sync : /v1/intents /v1/discover" --> DSC
+
+    %% ---- sync inter-service REST (customer_supplier) ----
+    %% D1 fix (v2 review): removed fictitious edge ENT -- load skill product (price) --> CMM.
+    %% L2 has NO such edge; Entitlement never synchronously calls Commerce. See fidelity_check.md.
+    FRG -- "REST sync : wallet reserve/commit/release" --> ACC
+    CMM -- "REST sync : CreateIntent(order)" --> PAY
+    DSC -- "REST sync : recommend -> top-N -> file purchase" --> CMM
+
+    %% ---- each service owns one Postgres db ----
+    ACC --- DBA
+    CMM --- DBC
+    PAY --- DBP
+    ENT --- DBE
+    FRG --- DBF
+    DSC --- DBD
+
+    %% ---- NATS async events : producers publish ----
+    PAY -. "NATS async event : payment.settled" .-> BUS
+    CMM -. "NATS async event : order.placed / order.fulfilled" .-> BUS
+    ACC -. "NATS async event : wallet.credited / credits.*" .-> BUS
+    ENT -. "NATS async event : asset.granted / *.granted" .-> BUS
+    FRG -. "NATS async event : skill.published / forge.*" .-> BUS
+    DSC -. "NATS async event : skill.indexed / intent.submitted" .-> BUS
+
+    %% ---- NATS async events : consumers subscribe (durable) ----
+    BUS -. "NATS async event : payment.settled" .-> CMM
+    BUS -. "NATS async event : order.fulfilled{credits_pack}" .-> ACC
+    BUS -. "NATS async event : order.fulfilled{course|sub|file}" .-> ENT
+    BUS -. "NATS async event : skill.published" .-> CMM
+    BUS -. "NATS async event : skill.published" .-> DSC
+
+    %% ---- ACL ports to external systems ----
+    PAY == "ACL port : Provider md5 + amount-match" ==> WECHAT
+    PAY == "ACL port : Provider HMAC raw-bytes" ==> BTCPAY
+    DSC == "ACL port : RecallPort embed/recall" ==> MEM
+    DSC == "ACL port : RerankPort rerank+reason" ==> WM
+    %% D6 fix (v2 review): Forge and Entitlement touch object store via DISTINCT ports.
+    %% Entitlement READS via ObjectStorePort.SignGetURL (signed GET); Forge WRITES artifacts
+    %% in its own package step via ArtifactStorePort.PutObject. They are not the same port.
+    ENT == "ACL port : ObjectStorePort.SignGetURL (read - signed GET)" ==> OBJ
+    FRG == "ACL port : ArtifactStorePort.PutObject (write - package artifact)" ==> OBJ
+
+    %% =====================================================================
+    %% LEGEND (also see legend.md)
+    %%   edge "REST sync"        = solid arrow  --> synchronous request/response
+    %%   edge "NATS async event" = dotted arrow -.-> durable pub/sub over JetStream
+    %%   edge "ACL port"         = thick arrow  ==> anticorruption adapter to external
+    %%   edge "---" (plain line)  = service owns this Postgres database
+    %%   node red (core) = core subdomain · blue = supporting · grey = edge/stateless
+    %%   node cylinder = datastore · hexagon = message bus · dashed = external system
+    %% =====================================================================

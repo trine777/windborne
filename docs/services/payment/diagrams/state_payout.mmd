@@ -1,0 +1,71 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - payment L3 - Payout State Machine (P1) - medium=mermaid stateDiagram
+%% audience=engineer - caller_family=other (payment service L3) - forged by technical_diagram_forge.S0.1
+%% SOURCE: docs/services/payment/tech_design.md S1.3 + S5.3 + S7.1 (literal P1 truth).
+%% Adopted and verified from ddd/diagrams/state_payout.mmd (already gap-fixed v3 and consistent with v0.2).
+%% requested -> signing -> broadcast -> confirmed | failed | frozen. PayoutProvider is an ACL port (TRON sign + broadcast).
+%% Invariants: payout-no idempotent, debit only at confirmed (debit-once), frozen is NOT a dead-end.
+%% poll worker owns confirmation polling + bounded rebroadcast - TTL with no confirmation escalates to frozen.
+%% LINT: no U+00B7 mid-dot in labels - no semicolon in labels - balanced parentheses - one arrow style - punctuated labels quoted.
+%% ─────────────────────────────────────────────────────────────────────────
+stateDiagram-v2
+    direction LR
+
+    [*] --> requested : "Payout.request(payoutNo, toAddress, amount)"
+
+    requested --> frozen : "address risk-flagged OR amount over policy cap"
+    requested --> failed : "hot-wallet balance insufficient"
+    requested --> signing : "preflight OK (balance enough AND address clean)"
+
+    signing --> broadcast : "PayoutProvider signs and submits TRON tx"
+    signing --> failed : "signing error OR provider rejects"
+
+    broadcast --> confirmed : "on-chain confirmations reach threshold"
+    broadcast --> failed : "tx dropped after max rebroadcast retries"
+    broadcast --> frozen : "no confirmation within poll TTL (poll worker escalates to operator)"
+
+    confirmed --> [*]
+    failed --> [*]
+    frozen --> failed : "operator resolves - cancel or write-off"
+
+    note right of requested
+        idempotent by payoutNo
+        re-request same payoutNo is a no-op returning prior state
+        no hot-wallet movement in requested
+    end note
+
+    note right of broadcast
+        emits PayoutBroadcast {payoutNo, txHash}
+        a payout poll worker (scheduler) owns confirmation polling and rebroadcast with backoff
+        txHash is the on-chain idempotency anchor - worker restart never re-broadcasts a second tx
+        no confirmation within poll TTL escalates to frozen (operator review), never a silent hang
+    end note
+
+    note right of confirmed
+        terminal HAPPY - the ONLY debit point
+        Payout.confirm() + INSERT hot_wallet_ledger(delta<0) + outbox in same tx
+        hot_wallet_ledger UNIQUE(ref_no) is the debit-once floor
+        emits PayoutConfirmed {payoutNo, txHash, confirmations}
+    end note
+
+    note right of failed
+        terminal - balance never debited
+        emits PayoutFailed {payoutNo, reason}
+        reason in {insufficient_hot_wallet, signing_error, broadcast_failed}
+    end note
+
+    note right of frozen
+        operator-pending (NOT a dead-end) - balance never debited while frozen
+        emits PayoutFrozen {payoutNo, reason in (address_flagged, no_confirm_ttl)}
+        operator resolves - cancel or write-off goes to failed, OR re-issue to a clean address as a NEW payoutNo
+    end note
+
+    %% ── LEGEND ──────────────────────────────────────────────────────────
+    %% requested  : payout intent recorded, idempotent by payoutNo, not yet signed, no debit
+    %% signing    : PayoutProvider (ACL) is signing the TRON TRC20 transfer
+    %% broadcast  : signed tx submitted to chain, awaiting confirmations, rebroadcast on drop (bounded + backoff)
+    %% confirmed  : enough on-chain confirmations, hot-wallet debited exactly once, PayoutConfirmed (HAPPY terminal)
+    %% failed     : insufficient hot-wallet OR signing OR broadcast failure, PayoutFailed (terminal, no debit)
+    %% frozen     : address flagged or over-cap OR no-confirm-TTL - operator resolves -> failed (cancel) or re-issue as NEW payoutNo (NOT a dead-end)
+    %% poll worker: a scheduler owns broadcast->confirmed polling + rebroadcast - TTL escalates a stuck broadcast to frozen
+    %% Arrow direction: forward lifecycle - the only operator edge is frozen --> failed (resolution to terminal). Re-issue is a NEW aggregate, not a back-edge.

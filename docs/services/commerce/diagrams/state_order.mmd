@@ -1,0 +1,56 @@
+%% =====================================================================
+%% windborne - commerce - L3 State Machine: ORDER (paid-once)
+%% medium=mermaid (stateDiagram-v2) - audience=engineer - grammar=mermaid v10/v11
+%% Brief: Order aggregate lifecycle for v0.2. paid-once invariant + terminal guard.
+%%   placed -> paid -> fulfilled (success) OR placed -> expired (failure).
+%%   No refund and no cancel in v0.2 (refunds out_of_system - tech_design.md 0.3).
+%% Source: tech_design.md 1.2 (Order state machine) + 3.2 (status CHECK) + 6.3.
+%% Forged with technical_diagram_forge.S0.1 - caller_family=commerce.
+%% a6 hard rules: NO U+00B7 mid-dot, NO semicolon in labels, arrows uniform,
+%%   labels with punctuation quoted, balanced brackets.
+%% =====================================================================
+stateDiagram-v2
+    direction LR
+
+    [*] --> placed : "Order.place() emits OrderPlaced (freeze ProductSnapshot)"
+    placed --> paid : "consume PaymentSettled - markPaid() idempotent by order_no"
+    placed --> expired : "consume PaymentIntentExpired - expire() idempotent by intent_id"
+    paid --> fulfilled : "fulfill() emits OrderFulfilled (kind credits or file)"
+    fulfilled --> [*]
+    expired --> [*]
+
+    note right of placed
+        placed = order created, snapshot frozen, awaiting payment.
+        Guard: only placed can move to paid or expired.
+        Place-time compensation: if CreateIntent fails (slot exhausted),
+        no half order is left - compensate to expired or TTL sweep.
+    end note
+
+    note right of paid
+        paid-once (INV order_paid_once): placed to paid happens exactly once.
+        Re-delivered PaymentSettled (NATS at-least-once) is a no-op that
+        returns the existing paid fact - it never re-marks and never re-fulfills.
+    end note
+
+    note right of fulfilled
+        fulfilled is the saga fan-out to two exits:
+          kind credits -> Account Wallet.Credit (WalletCredited)
+          kind file    -> Entitlement grant asset (AssetGranted)
+        Terminal guard: paid, fulfilled, expired are terminal. Any later
+        PaymentSettled or PaymentIntentExpired is an idempotent no-op
+        (no state reversal) - INV no_silent_fulfill still holds.
+    end note
+
+    note right of expired
+        expired (terminal failure) frees the amount slot.
+        Commerce only sets the status - payment releases the amount_lock.
+        v0.2 has NO refund and NO cancel state (refunds out_of_system).
+    end note
+
+    %% -- LEGEND --
+    %% State arrow with colon label = transition with its trigger or event.
+    %% Forward lifecycle only. Two terminals: fulfilled (success), expired (failure).
+    %% placed    : created, snapshot frozen, holds a unique amount slot, awaiting pay
+    %% paid      : PaymentSettled consumed once (idempotent by order_no)
+    %% fulfilled : OrderFulfilled emitted, saga fan-out to credits or file exit
+    %% expired   : PaymentIntentExpired consumed, amount slot freed

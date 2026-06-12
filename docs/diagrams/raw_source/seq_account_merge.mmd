@@ -1,0 +1,56 @@
+%% =====================================================================
+%% windborne - Sequence: LINK IDENTITY / ACCOUNT MERGE (409 conflict, v3)
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% grammar=mermaid sequenceDiagram - audience=engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any rendered label (a6 ★). NO semicolon in labels.
+%% Solid (->>) = REST sync, dashed (-->>) = NATS async event.
+%% Focus: linkIdentity attaches a 2nd provider to a signed-in account;
+%% conflict (target identity owned by ANOTHER account) -> 409 IdentityConflict.
+%% NO automatic account-to-account merge (single-user scope, L1).
+%% Domain semantics mirror L2 v3 seq_account_merge.mmd.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant ACC as Account (Identity)
+    participant NS as [port] NonceStore
+    participant BUS as NATS JetStream (outbox)
+
+    Note over User,BUS: HAPPY = blue - 409 CONFLICT = red - single-user, no silent cross-account merge
+
+    rect rgb(232,240,254)
+    Note over User,ACC: Signed-in user (JWT) links a 2nd identity (wallet) - nonce same as login
+    User->>GW: GET /v1/auth/wallet/nonce {address}
+    GW->>ACC: issueChallenge(address)
+    ACC->>NS: NonceStore.issue(address) [INV single-use, short TTL]
+    NS-->>ACC: nonce
+    ACC-->>User: nonce
+    User->>GW: POST /v1/account/identities {address, nonce, signature} (Authorization JWT)
+    GW->>ACC: linkIdentity(currentAccountId, walletIdentity) (X-Account-Id)
+    ACC->>NS: NonceStore.consumeOnce(address, nonce) [INV anti-replay, same as login]
+    NS-->>ACC: ok (nonce burned)
+    end
+
+    rect rgb(232,240,254)
+    Note over ACC,BUS: Conflict guard then attach (idem)
+    ACC->>ACC: lookup owner of (provider=wallet, providerUid=address)
+    ACC->>ACC: Account.linkIdentity(walletIdentity) [INV unique(provider, providerUid) global]
+    ACC-->>BUS: IdentityLinked {accountId, provider=wallet, providerUid}
+    ACC-->>User: 201 linked
+    end
+
+    rect rgb(253,226,226)
+    Note over ACC,User: CONFLICT C0 - target identity already owned by ANOTHER account
+    ACC->>ACC: lookup owner -> ownedByOtherAccount
+    ACC-->>User: 409 IdentityConflict {ownedByOtherAccount} [INV no silent merge or steal]
+    end
+
+    rect rgb(253,226,226)
+    Note over ACC,User: IDEMPOTENT C1 - identity already linked to THIS account
+    ACC->>ACC: lookup owner -> already this account
+    ACC-->>User: 200 already linked (idempotent no-op, no second IdentityLinked)
+    end
+
+    Note over ACC: No automatic account-to-account merge in scope (single-user, L1). linkIdentity ADDS one identity to one account.
+    Note over ACC: A taken identity yields 409 IdentityConflict, never a cross-account merge. Mirrors L2 v3 seq_account_merge.mmd.

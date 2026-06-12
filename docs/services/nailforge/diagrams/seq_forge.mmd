@@ -1,0 +1,108 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne - nailforge - Forge Request Sequence (L3 service-local) - medium=mermaid_sequence
+%% Forged with technical_diagram_forge.S0.1 (a1->a9) - caller_family=backend_eng_spec_forge
+%% diagram_type=sequence_uml - audience=engineer - abstraction=component_l3
+%% SOURCE: tech_design.md §0.4 / §2.1 / §2.2 / §5.1-5.4 / §6 / §7.1. Complements db_interaction_forge.mmd
+%%   (which surfaces the DB/outbox dimension) by showing the CODE-LOGIC call chain through the ACL ports.
+%% CHAIN: POST /v1/forge -> wallet.reserve (REST sync OUTSIDE local tx) -> DeepSeek pipeline (ACL) ->
+%%   skill persisted to forge_db -> wallet.commit. Plus owner retrieve GET /internal/skills/:id/artifact-url.
+%% INVARIANTS: reserve_commit_release, token_cost_gate, first_forge_free, ErrResNotHeld, outbox,
+%%   ttl_link_kills_dead_forging, owner_retrieve_vs_buyer_download_independent.
+%% ★ TBD (product, §9, NOT fabricated): spec shape (§9-1), pipeline depth (§9-2), success criterion (§9-3).
+%% a6 failure-guard scan: NO U+00B7 mid-dot in any label. NO semicolon in labels. NO arrow glyph inside
+%%   labels. Solid (->>) equals REST sync / SQL / ACL call. Dashed (-->>) equals async event / relay / reply.
+%% ─────────────────────────────────────────────────────────────────────────
+sequenceDiagram
+    autonumber
+    actor User
+    participant FJ as Forge API (ForgeJob)
+    participant DBF as forge_db
+    participant WL as Account Wallet (REST)
+    participant WK as Forge Worker (async)
+    participant LLM as [ACL] LLMForgePort DeepSeek
+    participant OBJ as [ACL] ObjectStorePort
+    participant RLY as Outbox Relay
+    participant BUS as NATS JetStream
+
+    Note over User,BUS: HAPPY path blue. token gate + reserve outside local tx, pipeline on worker, commit on success.
+
+    rect rgb(232,240,254)
+    Note over User,DBF: Intake plus token cost gate (gate runs BEFORE reserve)
+    User->>FJ: POST /v1/forge {spec} (spec shape TBD §9-1)
+    FJ->>FJ: estimate DeepSeek token then check single-call gate [INV token_cost_gate, threshold TBD §9-4]
+    alt estimate over single-call limit
+        FJ->>DBF: BEGIN then UPDATE forge_jobs status equals rejected then INSERT outbox ForgeFailed then COMMIT
+        FJ-->>User: 4xx rejected (reduce scope or change model, reserve never sent)
+    else gate OK
+        FJ->>DBF: BEGIN
+        FJ->>DBF: INSERT forge_jobs (status equals pending, spec)
+        FJ->>DBF: INSERT outbox (ForgeRequested)
+        FJ->>DBF: COMMIT
+        FJ-->>User: 202 ForgeJob {id, status equals pending}
+    end
+    end
+
+    rect rgb(232,240,254)
+    Note over FJ,WL: Reserve via REST sync, OUTSIDE the forge_db tx (cross_aggregate, one aggregate one tx)
+    alt free_forge_quota greater than 0 (first forge free)
+        FJ->>WL: REST sync wallet.reserve_free(account_id, ref_no equals forge_id)
+    else paid path
+        FJ->>WL: REST sync wallet.reserve(account_id, amount equals 500, ref_no equals forge_id)
+    end
+    alt available less than 500 (insufficient)
+        WL-->>FJ: 409 ErrInsufficient
+        FJ->>DBF: UPDATE forge_jobs status equals rejected [INV never enters forging]
+        FJ-->>User: 402 insufficient credits (guide recharge)
+    else reserved (held, idempotent by account_id plus ref_no)
+        WL-->>FJ: 200 reservation_id
+        FJ->>DBF: UPDATE forge_jobs status equals forging, reservation_id [attachReservation]
+        FJ-->>WK: enqueue job (NATS work-queue)
+    end
+    end
+
+    rect rgb(232,240,254)
+    Note over WK,OBJ: DeepSeek pipeline via ACL (domain zero SDK). depth 9-atoms vs lightweight TBD §9-2
+    WK->>LLM: ACL ParseIntent(spec)
+    WK->>DBF: INSERT forge_steps (step equals parse, state equals ok, detail token cost)
+    WK->>LLM: ACL GenerateArtifact
+    WK->>DBF: INSERT forge_steps (step equals generate, state equals ok, detail token cost)
+    WK->>LLM: ACL Validate
+    WK->>DBF: INSERT forge_steps (step equals validate, state equals ok, detail token cost)
+    WK->>OBJ: ACL PutObject(artifact bytes)
+    OBJ-->>WK: artifact_ref
+    WK->>DBF: INSERT forge_steps (step equals package, state equals ok)
+    Note over WK,DBF: forge_steps.detail holds real DeepSeek cost {prompt, completion, model, cost_usd} for margin (PRICING §8)
+    end
+
+    rect rgb(232,240,254)
+    Note over WK,BUS: Success criterion gate (TBD §9-3) then commit then persist skill in forge_db tx
+    WK->>WL: REST sync wallet.commit(reservation_id)
+    Note over WL: terminal guard, if state equals released then ErrResNotHeld (never debit). committed is idempotent no-op
+    WL-->>WK: 200 committed (balance debited 500, or free quota minus 1)
+    WK->>DBF: BEGIN
+    WK->>DBF: UPDATE forge_jobs status equals done, skill_id
+    WK->>DBF: INSERT skills (account_id equals owner, forge_job_id, manifest, artifact_ref)
+    WK->>DBF: INSERT outbox (ForgeCompleted plus SkillForged)
+    WK->>DBF: COMMIT
+    RLY-->>DBF: poll outbox WHERE sent_at is null then publish then mark sent_at
+    RLY-->>BUS: publish ForgeCompleted plus SkillForged
+    end
+
+    rect rgb(253,226,226)
+    Note over WK,User: FAILURE, any step error then release (NOT charged)
+    WK->>DBF: INSERT forge_steps (step equals generate, state equals error, detail log)
+    WK->>WL: REST sync wallet.release(reservation_id)
+    Note over WL: terminal guard, if state equals committed then ErrResNotHeld. released is idempotent no-op
+    WK->>DBF: UPDATE forge_jobs status equals failed, fail_reason equals pipeline_error
+    FJ-->>User: GET /v1/forge/:id returns failed (NOT charged)
+    end
+
+    rect rgb(232,251,232)
+    Note over User,OBJ: owner retrieve, independent of publish or purchase (owner_retrieve_vs_buyer_download_independent)
+    User->>FJ: GET /me/skills/:id/download via gateway then GET /internal/skills/:id/artifact-url
+    FJ->>DBF: SELECT skills WHERE id and account_id equals X-Account-Id [INV ownership, never reads entitlements]
+    FJ->>OBJ: ACL SignGetURL(artifact_ref, ttl equals 10m)
+    OBJ-->>FJ: signed_url
+    FJ-->>User: 200 {signed_url, expires_at}
+    Note over FJ: owner path reads skills.account_id only. buyer download is a separate path in entitlement service.
+    end

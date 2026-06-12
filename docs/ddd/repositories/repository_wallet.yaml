@@ -1,0 +1,59 @@
+# a6 domain_event_spec.repository_contract · medium=openapi_yaml (interface spec)
+# Aggregate: Wallet (Account BC · Wallet core subdomain)
+# interface_location: Domain layer (NOT Infrastructure)  ★ dykyi/hexagonal
+# implementation_location: Infrastructure layer (GORM/Postgres account_db)
+# repository_style: collection_oriented (DDD canonical; persistence-oriented acceptable fallback)
+#
+# ⚠️ v1 历史快照（已被 v0.2 修订，2026-06-10 标注）:
+#   缺 free_forge_quota 字段与 ReserveFree/CommitFree/ReleaseFree 三聚合方法建模、缺 INV-W6 不变量注记、
+#   Reservation 无 kind ∈ {paid, free}（见 ddd/design_doc_delta_v4.md §1；注: free 三方法是聚合方法而非仓储端口，
+#   缺的是不变量注记与聚合语义）。
+#   端口签名与查询方法一律以 L3 services/account-wallet/tech_design.md + eng_spec/migration_plan.md 为准
+#   （delta_v4 §5 裁决: repositories/*.yaml 定性为历史快照，不再逐个回写维护）。
+openapi: 3.0.3
+info:
+  title: WalletRepository (Domain port)
+  version: "1.0.0"
+  x-bounded-context: account
+  x-aggregate-root: Wallet
+  x-interface-location: "domain layer (port)"
+  x-implementation-location: "infrastructure layer (adapter · GORM)"
+  x-repository-style: collection_oriented
+  x-consistency: one_aggregate_per_transaction
+  x-envelope:
+    produced_at: "2026-06-09T00:00:00Z"
+    expires_at: "2027-06-09T00:00:00Z"
+    source_kind: design_synthesis
+    confidence: 0.8
+x-domain-interface:
+  name: WalletRepository
+  methods:
+    - signature: "FindByAccountId(ctx, AccountId) (*Wallet, error)"
+      maps_to: "findById(id) -> Aggregate?"
+      notes: "Wallet identity is AccountId (1:1). Returns ErrNotFound if absent."
+    - signature: "Save(ctx, *Wallet) error"
+      maps_to: "save(aggregate) -> void"
+      notes: "Persists root + child Reservations + appended CreditLedgerEntries in one tx; releases uncommitted events to outbox after commit."
+    - signature: "NextReservationId() ReservationId"
+      maps_to: "nextIdentity() -> Id"
+      notes: "uuid_v7 (time-ordered)."
+  invariants_enforced_by_aggregate_not_repo:
+    - "balance >= 0"
+    - "reserved <= balance"
+    - "refNo idempotency (dedup at Save via unique(account_id, ref_no))"
+paths:
+  /domain/wallet/{accountId}:
+    get:
+      operationId: findById
+      summary: WalletRepository.FindByAccountId
+      parameters:
+        - { name: accountId, in: path, required: true, schema: { type: string, format: uuid_v7 } }
+      responses:
+        "200": { description: Wallet aggregate hydrated }
+        "404": { description: ErrNotFound }
+    put:
+      operationId: save
+      summary: WalletRepository.Save (root + children, single tx + outbox)
+      responses:
+        "204": { description: saved; uncommitted events released to outbox }
+        "409": { description: optimistic-lock conflict / invariant violation → rollback }

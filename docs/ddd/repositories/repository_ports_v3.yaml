@@ -1,0 +1,69 @@
+# a6 domain_event_spec.repository_contract · L2 gap-fix v3 · medium=openapi_yaml
+# New Domain-layer PORTS introduced by v3 (interfaces in domain; adapters in infra; domain imports NO SDK).
+# Collects: NonceStore (anti-replay), WeChatProvider (OAuth ACL), RefundRepository (refund saga).
+# ADDITIVE. PayoutProvider lives in repository_payout.yaml. ObjectStorePort lives in repository_asset.yaml (v2).
+#
+# ⚠️ v3 历史快照（已被 v0.2 修订，2026-06-10 标注 · repositories/*.yaml 整层定性见 delta_v4 §5）:
+#   repositories 层整体缺 free_forge_quota / free 三方法建模（见 ddd/design_doc_delta_v4.md §1）。
+#   本文件内: RefundRepository 已随 v0.2 退款 descope 封存（退款=系统外邮件人工，delta_v4 §2.2）；
+#   WeChatProvider 随微信 OAuth 登录后置 P1（SECURITY_DESIGN S8）；NonceStore 仍有效。
+#   端口签名与查询方法一律以 L3 services/*/tech_design.md + eng_spec/migration_plan.md 为准（delta_v4 §5）。
+openapi: 3.0.3
+info:
+  title: v3 gap-fix Domain Ports (NonceStore / WeChatProvider / RefundRepository)
+  version: "1.0.0"
+  x-layering: hexagonal_ports_adapters
+  x-envelope: { produced_at: "2026-06-09T00:00:00Z", source_kind: design_synthesis, confidence: 0.80 }
+
+x-domain-ports:
+
+  NonceStore:                 # Account/Identity · anti-replay for wallet signature login + link (ADR-011)
+    interface_location: account/domain
+    adapter_location: account/infra (RedisNonceAdapter or DbNonceAdapter)
+    purpose: "single-use, short-TTL challenge issuance + one-time consumption (defeats signature replay)"
+    signatures:
+      - "Issue(ctx, address ChainAddress) (Nonce, error)              # mint single-use nonce, short TTL"
+      - "ConsumeOnce(ctx, address ChainAddress, nonce Nonce) error    # burn on first use; ErrNonceReplayed if used/expired"
+    invariants:
+      - "a nonce is accepted at most once (burned on first ConsumeOnce)"
+      - "an expired nonce is rejected (ErrNonceReplayed) — no signature is verified against it"
+    note: "Domain depends on this port; the Redis/db detail is an infra adapter. Used by both login and linkIdentity."
+
+  WeChatProvider:             # Account/Identity · ACL to WeChat OAuth (external) (ADR-011)
+    interface_location: account/domain
+    adapter_location: account/infra (WeChatOAuthAdapter)
+    direction: Inside_to_outside_via_port
+    purpose: "exchange an OAuth code for a WeChat identity; quarantine the foreign model into an Identity VO"
+    signatures:
+      - "Exchange(ctx, code string) (WeChatIdentity, error)           # code -> {openid, unionId}"
+    acl_translation: "WeChat {openid, unionId} -> Identity{provider=wechat, providerUid=openid, unionId}; WeChat errors -> domain AuthProviderError"
+    note: "The WeChat SDK is imported ONLY by account/infra; account/domain never imports it."
+
+  RefundRepository:           # Payment · refund saga (ADR-012/seq_refund); USDT reuses Payout, WeChat manual
+    interface_location: payment/domain
+    adapter_location: payment/infra (GormRefundRepository)
+    aggregate_root: RefundRequest
+    state_machine: "requested -> (usdt: via Payout | wechat: manual) -> settled(Refunded) | failed(RefundFailed)"
+    idempotency: "unique refund_no"
+    signatures:
+      - "FindByRefundNo(ctx, RefundNo) (*RefundRequest, error)"
+      - "Save(ctx, *RefundRequest) error                              # outbox release of RefundRequested/Refunded/RefundFailed"
+      - "NextRefundId() RefundId"
+    invariants:
+      - "idempotent by refund_no (dedup at Save via unique(refund_no))"
+      - "refund settle-once; order must be settled or quarantined before a refund opens"
+      - "usdt refund == a Payout (payoutNo = refundNo); wechat refund is human-in-the-loop"
+    note: "USDT refunds delegate to the Payout aggregate (repository_payout.yaml). V免签 has no refund API -> manual desk."
+
+paths:
+  /domain/payment/refunds/{refundNo}:
+    get:
+      operationId: findByRefundNo
+      responses:
+        "200": { description: RefundRequest hydrated }
+        "404": { description: ErrNotFound }
+    put:
+      operationId: save
+      responses:
+        "204": { description: saved; refund events released to outbox }
+        "409": { description: unique(refund_no) idempotent re-request -> prior state }

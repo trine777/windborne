@@ -1,0 +1,28 @@
+%% =====================================================================
+%% windborne - State Machine: PAYMENT INTENT (Payment BC)
+%% technical_diagram_forge.S0.1 · caller_family=ddd_design_forge
+%% grammar=mermaid stateDiagram-v2 · audience=engineer · medium=mermaid
+%% NO U+00B7 mid-dot anywhere (a6 ★).
+%% Review: settle-once invariant + amount-lock lifecycle coverage.
+%% =====================================================================
+stateDiagram-v2
+    [*] --> created : PaymentIntent.create() + AmountLock.hold / PaymentIntentCreated
+    created --> processing : provider InvoiceProcessing (BTCPay only - Vmianqian has no pre-state)
+    processing --> settled : verify sig + amount-match -> settle-once / PaymentSettled
+    created --> settled : webhook (Vmianqian notify direct settle)
+    created --> expired : AmountLock TTL -> release tail / PaymentIntentExpired
+    processing --> expired : confirmation timeout (GAP - does processing expire?)
+    settled --> [*]
+    expired --> [*]
+
+    note right of settled
+        settled is terminal + idempotent:
+        duplicate webhook re-acks, no re-settle.
+        GAP-R: amount-mismatch (sig ok, wrong paid)
+        has NO state here - quarantine state missing.
+    end note
+    note left of created
+        GAP: no explicit "verify_failed" transient -
+        a bad-signature webhook leaves intent in
+        created (correct) but with no audit state.
+    end note

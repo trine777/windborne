@@ -1,0 +1,51 @@
+%% =====================================================================
+%% windborne - L3 Flow: RECHARGE -> CREDITS (discount tiers + idempotent credit)
+%% technical_diagram_forge.S0.1-E0-A0-L1 - caller_family=ddd_design_forge
+%% grammar=mermaid flowchart - diagram_type=data_flow rendered as flowchart TD
+%% audience=engineer - abstraction_level=component_l3 - medium=mermaid (markdown_embed)
+%% SOURCE: tech_design.md §6.1 (mermaid 1) + §4.2 ALN-3 + §3.5 (uq_ledger_acct_ref)
+%%         + docs/eng_spec/event_wire_spec.md §1/§5.2 (E8 OrderFulfilled, D7 locked payload)
+%%         reuse-of: docs/diagrams/db_interaction_recharge.mmd (credit_ledger UNIQUE slice)
+%% INTRO: After payment settles, OrderFulfilled carries amount_rmb N. The discount tier d
+%%        is picked by N (1.0 full / 0.8 / 0.65) and credits = floor(N x 100 / d) in fen.
+%%        Wallet.Credit is idempotent by UNIQUE(account_id, ref_no): a redelivered event is
+%%        a no-op returning the prior WalletCredited fact. Discount math N->d->credits runs
+%%        HERE on the account consume side (ruled 2026-06-10 F-06/F-11, ALN-3 resolved) -
+%%        commerce sends amount_rmb only, the OrderFulfilled payload has NO credits field.
+%% LINT(a6): NO U+00B7 mid-dot - NO semicolon in labels - parens balanced -
+%%           punctuated labels quoted - ONE arrow convention (-->) - legend below.
+%% =====================================================================
+flowchart TD
+    A["OrderFulfilled kind=credits amount_rmb=N ref=order_no (at-least-once via NATS)"] --> D{"discount tier by N"}
+
+    D -->|"N less than 600"| d0["d = 1.0 full price"]
+    D -->|"600 to under 1000"| d1["d = 0.8 twenty percent off"]
+    D -->|"N at least 1000"| d2["d = 0.65 thirty five percent off"]
+
+    d0 --> E["credits = floor(N x 100 / d) in fen (floor loss under 1 fen ignored)"]
+    d1 --> E
+    d2 --> E
+
+    E --> F{"credit_ledger already has (account_id, ref_no) ?"}
+    F -->|"yes redelivered"| NOP["no-op return prior WalletCredited fact [INV-W3 idempotent]"]
+    F -->|"no first time"| TX["BEGIN single_aggregate(Wallet) serializable"]
+
+    TX --> G["INSERT credit_ledger delta=+credits reason=recharge ref_no=order_no [UNIQUE(account_id, ref_no)]"]
+    G --> RACE{"UNIQUE violation on concurrent insert ?"}
+    RACE -->|"yes race lost"| ROLL["ROLLBACK then treat as no-op return prior fact [INV-W3 not an error]"]
+    RACE -->|"no"| H["UPDATE wallets balance += credits [INV-W1 balance>=0]"]
+    H --> OB["INSERT outbox WalletCredited same tx (dual-write solved)"]
+    OB --> CM["COMMIT then relay publishes WalletCredited"]
+
+    NOP --> END["done balance available"]
+    ROLL --> END
+    CM --> END
+
+    %% LEGEND
+    %%   N            = single recharge amount in RMB yuan
+    %%   d            = discount divisor 1.0 / 0.8 / 0.65 (smaller d = more credits)
+    %%   credits      = floor(N x 100 / d) fen-credit (1 credit = 0.01 yuan)
+    %%   diamond      = decision (tier select / dedup lookup / race outcome)
+    %%   rectangle    = action or terminal
+    %%   INV-W1       = balance >= 0
+    %%   INV-W3       = credit_ledger UNIQUE(account_id, ref_no) dedup floor (no-op not error)

@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nail 锻造系统介绍</title>
+<style>
+  /* ===== CSS Variables ===== */
+  :root {
+    --bg: #EEF0F5;
+    --navy: #2A2C54;
+    --accent: #527E96;
+    --text: #23222C;
+    --white: #FFFFFF;
+    --light-accent: #E8EEF2;
+    --font-title: "Songti SC", "STSong", "Noto Serif SC", "Georgia", "Times New Roman", serif;
+    --font-body: -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+    --font-mono: "SF Mono", "Fira Code", "Cascadia Code", "Consolas", monospace;
+    --slide-w: 1024px;
+    --slide-h: 640px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #D8DCE5;
+    font-family: var(--font-body);
+    color: var(--text);
+    overflow: hidden;
+    width: 100vw;
+    height: 100vh;
+    user-select: none;
+  }
+
+  /* ===== Slide Container ===== */
+  #deck {
+    position: relative;
+    width: var(--slide-w);
+    height: var(--slide-h);
+    margin: 0 auto;
+    top: 50%;
+    transform: translateY(-50%);
+    background: var(--bg);
+    overflow: hidden;
+    box-shadow: 0 8px 32px rgba(42,44,84,0.15);
+    border-radius: 4px;
+  }
+
+  section.slide {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%;
+    height: 100%;
+    padding: 64px 72px 56px 88px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.35s ease;
+    pointer-events: none;
+    background: var(--bg);
+  }
+
+  section.slide.active {
+    opacity: 1;
+    pointer-events: auto;
+    z-index: 2;
+  }
+
+  /* ===== Left vertical anchor line ===== */
+  section.slide::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 56px;
+    width: 2px;
+    height: 100%;
+    background: linear-gradient(to bottom, var(--navy) 0%, var(--accent) 80%, transparent 100%);
+    opacity: 0.15;
+  }
+
+  /* ===== Top navy thin line ===== */
+  section.slide::after {
+    content: '';
+    position: absolute;
+    top: 28px;
+    left: 72px;
+    right: 72px;
+    height: 1px;
+    background: var(--navy);
+    opacity: 0.12;
+  }
+
+  /* ===== Typography ===== */
+  h1 {
+    font-family: var(--font-title);
+    font-size: 2.75rem;
+    font-weight: 700;
+    color: var(--navy);
+    line-height: 1.25;
+    letter-spacing: 0.02em;
+    margin-bottom: 0.5rem;
+  }
+
+  h2 {
+    font-family: var(--font-title);
+    font-size: 2rem;
+    font-weight: 600;
+    color: var(--navy);
+    line-height: 1.3;
+    margin-bottom: 1.25rem;
+    letter-spacing: 0.015em;
+  }
+
+  .subtitle {
+    font-size: 1.15rem;
+    color: var(--accent);
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    margin-bottom: 0.75rem;
+    font-family: var(--font-body);
+  }
+
+  .body-text {
+    font-size: 1.05rem;
+    line-height: 1.65;
+    color: var(--text);
+    max-width: 80%;
+  }
+
+  .accent-text {
+    color: var(--accent);
+    font-weight: 500;
+  }
+
+  .navy-text { color: var(--navy); font-weight: 600; }
+
+  /* ===== Layout helpers ===== */
+  .claim {
+    font-family: var(--font-title);
+    font-size: 2.5rem;
+    line-height: 1.3;
+    color: var(--navy);
+    font-weight: 600;
+    max-width: 85%;
+  }
+
+  .claim-accent {
+    color: var(--accent);
+  }
+
+  .big-number {
+    font-family: var(--font-mono);
+    font-size: 3.5rem;
+    font-weight: 600;
+    color: var(--navy);
+    line-height: 1;
+  }
+
+  .meta-row {
+    display: flex;
+    gap: 3rem;
+    margin-top: 1.5rem;
+  }
+
+  .meta-item {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .meta-label {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--accent);
+    margin-bottom: 0.2rem;
+    font-family: var(--font-body);
+  }
+
+  .meta-value {
+    font-size: 0.95rem;
+    color: var(--text);
+    font-family: var(--font-body);
+  }
+
+  /* ===== Bullet/List styling ===== */
+  ul.body-list {
+    list-style: none;
+    padding: 0;
+    max-width: 80%;
+  }
+
+  ul.body-list li {
+    font-size: 1.05rem;
+    line-height: 1.65;
+    padding-left: 1.25rem;
+    position: relative;
+    margin-bottom: 0.4rem;
+  }
+
+  ul.body-list li::before {
+    content: '—';
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+  }
+
+  /* ===== Flow diagram (Step 5 style) ===== */
+  .flow-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 1.5rem;
+    flex-wrap: wrap;
+  }
+
+  .flow-step {
+    background: var(--white);
+    border: 1px solid #D8DCE5;
+    border-radius: 6px;
+    padding: 0.6rem 1rem;
+    font-size: 0.85rem;
+    color: var(--navy);
+    font-weight: 500;
+    text-align: center;
+    min-width: 80px;
+    font-family: var(--font-mono);
+  }
+
+  .flow-arrow {
+    color: var(--accent);
+    font-size: 1.2rem;
+    font-weight: 300;
+  }
+
+  /* ===== Table / Grid ===== */
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2rem;
+    margin-top: 1rem;
+    max-width: 90%;
+  }
+
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1rem;
+    margin-top: 1.5rem;
+    max-width: 85%;
+  }
+
+  .metric-card {
+    background: var(--white);
+    padding: 1rem;
+    border-radius: 6px;
+    border: 1px solid #D8DCE5;
+    text-align: center;
+  }
+
+  .metric-value {
+    font-family: var(--font-mono);
+    font-size: 1.5rem;
+    color: var(--navy);
+    font-weight: 600;
+  }
+
+  .metric-label {
+    font-size: 0.75rem;
+    color: var(--accent);
+    margin-top: 0.25rem;
+    letter-spacing: 0.04em;
+  }
+
+  /* ===== Slide Number ===== */
+  #slide-counter {
+    position: absolute;
+    bottom: 24px;
+    right: 40px;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: #A0A6B8;
+    letter-spacing: 0.08em;
+    z-index: 10;
+  }
+
+  /* ===== Speaker Notes ===== */
+  aside.notes {
+    display: none;
+  }
+
+  #notes-panel {
+    display: none;
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 720px;
+    max-height: 180px;
+    background: rgba(35,34,44,0.92);
+    color: #EEF0F5;
+    padding: 16px 24px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    line-height: 1.55;
+    font-family: var(--font-body);
+    z-index: 100;
+    overflow-y: auto;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+    backdrop-filter: blur(8px);
+  }
+
+  #notes-panel.visible {
+    display: block;
+  }
+
+  #notes-toggle-hint {
+    position: fixed;
+    bottom: 24px;
+    left: 24px;
+    font-family: var(--font-mono);
+    font-size: 0.65rem;
+    color: #A0A6B8;
+    z-index: 10;
+    letter-spacing: 0.06em;
+  }
+
+  /* ===== Print ===== */
+  @media print {
+    body {
+      background: white;
+      overflow: visible;
+    }
+    #deck {
+      box-shadow: none;
+      border-radius: 0;
+      transform: none;
+      top: 0;
+      margin: 0;
+      width: 100%;
+      height: auto;
+    }
+    section.slide {
+      position: relative;
+      opacity: 1;
+      pointer-events: none;
+      page-break-after: always;
+      height: 100vh;
+      padding: 48px 56px 40px 72px;
+    }
+    section.slide.active { z-index: 1; }
+    #slide-counter, #notes-panel, #notes-toggle-hint { display: none !important; }
+    aside.notes {
+      display: block;
+      margin-top: 1rem;
+      padding: 0.75rem 1rem;
+      border-top: 1px solid #D8DCE5;
+      font-size: 0.75rem;
+      color: #666;
+      font-family: var(--font-body);
+    }
+  }
+
+  /* ===== Slide-specific tweaks ===== */
+
+  /* Slide 1 - Title */
+  .slide-title-block {
+    margin-bottom: auto;
+    margin-top: 2rem;
+  }
+
+  .slide-footer-meta {
+    margin-top: auto;
+    padding-top: 1rem;
+    border-top: 1px solid #D8DCE5;
+    display: flex;
+    gap: 2rem;
+    font-size: 0.8rem;
+    color: #7A7E96;
+  }
+
+  /* Slide 9 - Payment */
+  .payment-cols {
+    display: flex;
+    gap: 2rem;
+    margin-top: 1.5rem;
+  }
+
+  .payment-card {
+    background: var(--white);
+    border: 1px solid #D8DCE5;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem;
+    flex: 1;
+    max-width: 42%;
+  }
+
+  .payment-card h3 {
+    font-family: var(--font-title);
+    font-size: 1.1rem;
+    color: var(--navy);
+    margin-bottom: 0.5rem;
+  }
+
+  .payment-card p {
+    font-size: 0.9rem;
+    color: var(--text);
+    line-height: 1.55;
+  }
+
+  .payment-badge {
+    display: inline-block;
+    background: var(--light-accent);
+    color: var(--accent);
+    font-size: 0.65rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 3px;
+    margin-top: 0.4rem;
+    letter-spacing: 0.04em;
+    font-family: var(--font-mono);
+  }
+
+  /* CTA Slide */
+  .cta-box {
+    background: var(--white);
+    border: 1px solid #D8DCE5;
+    border-radius: 8px;
+    padding: 1.5rem 2rem;
+    margin-top: 1.5rem;
+    max-width: 75%;
+  }
+
+  .cta-box p {
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  /* Responsive scaling for smaller viewports */
+  @media (max-width: 1060px) {
+    #deck {
+      width: 96vw;
+      height: calc(96vw * 0.625);
+      min-height: 400px;
+    }
+    section.slide { padding: 5% 6% 4% 7%; }
+    h1 { font-size: 2.2rem; }
+    h2 { font-size: 1.6rem; }
+    .claim { font-size: 2rem; }
+    .body-text, ul.body-list li { font-size: 0.95rem; }
+  }
+
+  @media (max-width: 640px) {
+    section.slide { padding: 4% 5% 3% 6%; }
+    h1 { font-size: 1.6rem; }
+    h2 { font-size: 1.2rem; }
+    .claim { font-size: 1.4rem; }
+    .body-text, ul.body-list li { font-size: 0.8rem; }
+    .two-col { grid-template-columns: 1fr; gap: 1rem; }
+    .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+    .payment-cols { flex-direction: column; }
+    .payment-card { max-width: 100%; }
+    .cta-box { max-width: 100%; }
+    #notes-panel { width: 92%; max-height: 140px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="deck">
+
+  <!-- ===== SLIDE 1: Title ===== -->
+  <section class="slide active" data-slide="1">
+    <div class="slide-title-block">
+      <div class="subtitle">Windborne × Nail 锻造系统</div>
+      <h1>用自然语言生成<br>可运行的 AI 技能</h1>
+      <p class="body-text" style="margin-top:1rem; max-width:70%;">
+        描述你的需求。系统自动锻造、测试、发布。<br>
+        零代码，零调试，零运维。
+      </p>
+    </div>
+    <div class="slide-footer-meta">
+      <span>潜在客户专场 · 2026</span>
+      <span>Windborne 独立站基座</span>
+    </div>
+  </section>
+
+  <!-- ===== SLIDE 2: Context / Problem ===== -->
+  <section class="slide" data-slide="2">
+    <div class="subtitle">现状</div>
+    <h2>AI 技能开发被卡在<br>代码调试和部署之间</h2>
+    <div class="two-col">
+      <div>
+        <p class="body-text" style="max-width:100%;">
+          今天，从想法到可用的 AI 工具，你需要：
+        </p>
+        <ul class="body-list" style="max-width:100%;">
+          <li>写 prompt → 调 prompt → 再调 prompt</li>
+          <li>拼装 API、数据库、文件系统</li>
+          <li>处理失败重试、token 限流、状态管理</li>
+          <li>自己搭环境、自己部署、自己监控</li>
+        </ul>
+      </div>
+      <div style="display:flex; flex-direction:column; justify-content:center;">
+        <div class="big-number">~3-7天</div>
+        <p style="font-size:0.85rem; color:var(--accent); margin-top:0.25rem;">
+          从想法到可用技能的平均周期
+        </p>
+        <div class="big-number" style="margin-top:1rem; font-size:2.5rem;">70%</div>
+        <p style="font-size:0.85rem; color:var(--accent); margin-top:0.25rem;">
+          时间花在调试和部署，而非设计
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== SLIDE 3: Solution ===== -->
+  <section class="slide" data-slide="3">
+    <div class="subtitle">方案</div>
+    <p class="claim" style="max-width:90%;">
+      Nail 锻造系统：<br>
+      <span class="claim-accent">描述即技能</span>
+    </p>
+    <p class="body-text" style="margin-top:1.25rem; max-width:75%;">
+      你用自然语言描述想要的能力。锻造引擎自动生成代码、测试、文档，<br>
+      三臂质检后直接发布为可调用的 AI Agent 技能。
+    </p>
+    <div style="margin-top:2rem; display:flex; gap:1.5rem; align-items:center;">
+      <div style="background:var(--white); border:1px solid #D8DCE5; border-radius:6px; padding:0.6rem 1rem;">
+        <span style="font-family:var(--font-mono); font-size:0.8rem; color:var(--accent);">输入</span>
+        <p style="font-size:0.9rem; margin-top:0.2rem;">"提取网页正文并生成摘要"</p>
+      </div>
+      <span style="color:var(--accent); font-size:1.5rem;">→</span>
+      <div style="background:var(--navy); border-radius:6px; padding:0.6rem 1rem;">
+        <span style="font-family:var(--font-mono); font-size:0.8rem; color:var(--light-accent);">输出</span>
+        <p style="font-size:0.9rem; color:var(--white); margin-top:0.2rem;">可调用的生产级技能</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== SLIDE 4: How It Works ===== -->
+  <section class="slide" data-slide="4">
+    <div class="subtitle">锻造流程</div>
+    <h2>三步：描述 → 锻造 → 发布</h2>
+    <div class="flow-row">
+      <div class="flow-step">你提交需求</div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-step">Nailforge<br>控制层</div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-step">NATS<br>JetStream</div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-step">Forge Worker<br>(DeepSeek)</div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-step">质检<br>三臂盲审</div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-step">发布<br>到仓库</div>
+    </div>
+    <ul class="body-list" style="margin-top:1.5rem; max-width:80%;">
+      <li>双阶段锁定：<span class="accent-text">reserve</span> 冻结 credits → <span class="accent-text">commit</span> 落盘成功 → <span class="accent-text">release</span> 退还失败</li>
+      <li>失败自动退款，零风险试错</li>
+      <li>全程异步 — 提交后关浏览器，技能完成时通知你</li>
+    </ul>
+  </section>
+
+  <!-- ===== SLIDE 5: Pricing / Products ===== -->
+  <section class="slide" data-slide="5">
+    <div class="subtitle">商品体系</div>
+    <h2>按需付费，首免免费</h2>
+    <div class="two-col" style="margin-top:0.75rem;">
+      <div>
+        <div class="metric-card" style="text-align:left; padding:1.25rem;">
+          <div class="metric-value" style="font-size:1.8rem;">Credits</div>
+          <p style="font-size:0.85rem; margin-top:0.5rem; line-height:1.5;">
+            自助锻造，每次消耗 credits。<br>
+            <span class="accent-text">首次锻造免费</span> — 零成本试用。
+          </p>
+        </div>
+      </div>
+      <div>
+        <div class="metric-card" style="text-align:left; padding:1.25rem;">
+          <div class="metric-value" style="font-size:1.8rem;">Asset 包</div>
+          <p style="font-size:0.85rem; margin-top:0.5rem; line-height:1.5;">
+            ¥5,000 nail 文件包<br>
+            签名 URL 下载，即买即用。
+          </p>
+        </div>
+      </div>
+    </div>
+    <p class="body-text" style="margin-top:1rem; font-size:0.9rem; max-width:80%;">
+      新增产品只扩展 entitlement kind，不动主干代码。
+    </p>
+  </section>
+
+  <!-- ===== SLIDE 6: Nail Types ===== -->
+  <section class="slide" data-slide="6">
+    <div class="subtitle">技能类型</div>
+    <h2>从简单对话到多维测评</h2>
+    <div class="metrics-grid" style="max-width:90%;">
+      <div class="metric-card">
+        <div class="metric-label" style="font-size:0.8rem; color:var(--navy);">对话 Agent</div>
+        <p style="font-size:0.75rem; margin-top:0.3rem; color:var(--text);">自然语言交互，多轮对话</p>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label" style="font-size:0.8rem; color:var(--navy);">数据处理</div>
+        <p style="font-size:0.75rem; margin-top:0.3rem; color:var(--text);">抓取、转换、生成报告</p>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label" style="font-size:0.8rem; color:var(--navy);">代码生成</div>
+        <p style="font-size:0.75rem; margin-top:0.3rem; color:var(--text);">根据规格生成可运行代码</p>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label" style="font-size:0.8rem; color:var(--navy);">多维测评</div>
+        <p style="font-size:0.75rem; margin-top:0.3rem; color:var(--text);">四维评分，盲审对照</p>
+      </div>
+    </div>
+    <p class="body-text" style="margin-top:1rem; font-size:0.9rem; max-width:80%;">
+      所有类型共享同一锻造管线。新增类型 = 修改 prompt 模板，不动基础设施。
+    </p>
+  </section>
+
+  <!-- ===== SLIDE 7: Workbench ===== -->
+  <section class="slide" data-slide="7">
+    <div class="subtitle">基座</div>
+    <h2>Windborne: 独立站一站通</h2>
+    <ul class="body-list" style="max-width:80%;">
+      <li><span class="accent-text">账户系统</span> — 注册、登录、权限管理</li>
+      <li><span class="accent-text">钱包</span> — credits 余额、交易流水</li>
+      <li><span class="accent-text">订单中心</span> — 锻造工单、资产下载记录</li>
+      <li><span class="accent-text">权益中台</span> — 统一管理所有类型商品的权利</li>
+    </ul>
+    <p class="body-text" style="margin-top:1rem; max-width:80%;">
+      首发承担：agent 技能生产 SaaS、credits 充值、¥5,000 nail 文件包。<br>
+      一次接入，长期复用。
+    </p>
+  </section>
+
+  <!-- ===== SLIDE 8: Quality ===== -->
+  <section class="slide" data-slide="8">
+    <div class="subtitle">质量保障</div>
+    <h2>三臂盲审 + 四维评分</h2>
+    <div class="metrics-grid" style="max-width:90%;">
+      <div class="metric-card">
+        <div class="metric-value">3</div>
+        <div class="metric-label">独立 Agent 各自生成</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">1</div>
+        <div class="metric-label">独立 Judge 盲审</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">4</div>
+        <div class="metric-label">评分维度</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">0.0236</div>
+        <div class="metric-label">美元 / 次锻造</div>
+      </div>
+    </div>
+    <ul class="body-list" style="margin-top:1rem; max-width:75%;">
+      <li>completeness / correctness / usability / documentation 四维打分</li>
+      <li>三臂隔离、prompt 冻结、五维裁判架构</li>
+      <li>每次锻造 = 5 次 LLM 调用，292,451 tokens</li>
+    </ul>
+  </section>
+
+  <!-- ===== SLIDE 9: Payment ===== -->
+  <section class="slide" data-slide="9">
+    <div class="subtitle">支付</div>
+    <h2>零平台抽成，两通道自由选</h2>
+    <div class="payment-cols">
+      <div class="payment-card">
+        <h3>微信支付</h3>
+        <p>V 免签监控型，直进个人收款码。<br>
+        资金实时到账，无需企业资质。</p>
+        <div class="payment-badge">个人收款 · 即时到账</div>
+      </div>
+      <div class="payment-card">
+        <h3>USDT 非托管</h3>
+        <p>BTCPay Server，直进链上钱包。<br>
+        零平台托管，资金自主掌控。</p>
+        <div class="payment-badge">非托管 · 链上到账</div>
+      </div>
+    </div>
+    <p class="body-text" style="margin-top:1rem; font-size:0.85rem; max-width:75%;">
+      支付层可插拔 — 未来扩展支付宝、stripe 不改主干。
+    </p>
+  </section>
+
+  <!-- ===== SLIDE 10: Tech ===== -->
+  <section class="slide" data-slide="10">
+    <div class="subtitle">技术架构</div>
+    <h2>六微服务 · Go + NATS + DeepSeek</h2>
+    <div style="display:flex; gap:1.5rem; margin-top:0.75rem; flex-wrap:wrap;">
+      <div style="background:var(--white); border:1px solid #D8DCE5; border-radius:6px; padding:0.5rem 0.75rem; font-family:var(--font-mono); font-size:0.8rem;">gateway</div>
+      <div style="background:var(--white); border:1px solid #D8DCE5; border-radius:6px; padding:0.5rem 0.75rem; font-family:var(--font-mono); font-size:0.8rem;">account</div>
+      <div style="background:var(--white); border:1px solid #D8DCE5; border-radius:6px; padding:0.5rem 0.75rem; font-family:var(--font-mono); font-size:0.8rem;">commerce</div>
+      <div style="background:var(--white); border:1px solid #D8DCE5; border-radius:6px; padding:0.5rem 0.75rem; font-family:var(--font-mono); font-size:0.8rem;">payment</div>
+      <div style="background:var(--white); border:1px solid #D8DCE5; border-radius:6px; padding:0.5rem 0.75rem; font-family:var(--font-mono); font-size:0.8rem;">entitlement</div>
+      <div style="background:var(--navy); border-radius:6px; padding:0.5rem 0.75rem; font-family:var(--font-mono); font-size:0.8rem; color:var(--white);">nailforge-control</div>
+      <div style="background:var(--accent); border-radius:6px; padding:0.5rem 0.75rem; font-family:var(--font-mono); font-size:0.8rem; color:var(--white);">forge-worker</div>
+    </div>
+    <ul class="body-list" style="margin-top:1.25rem; max-width:85%;">
+      <li>Go 1.25 + Postgres (pgx) + NATS JetStream 消息队列</li>
+      <li>MinIO 对象存储 + Prometheus 监控</li>
+      <li>Docker Compose 部署 — edge/internal 双网 + Caddy + Grafana</li>
+    </ul>
+  </section>
+
+  <!-- ===== SLIDE 11: Case Study ===== -->
+  <section class="slide" data-slide="11">
+    <div class="subtitle">案例</div>
+    <h2>Earth 技能：一次过审</h2>
+    <div class="two-col" style="margin-top:0.5rem;">
+      <div>
+        <ul class="body-list" style="max-width:100%;">
+          <li>技能：ppt_agent_v5_substance</li>
+          <li>版本：Q3 2026-06-11</li>
+          <li>结果：<span class="accent-text">一次性过审</span></li>
+          <li>质检标准：最新版五维裁判</li>
+        </ul>
+      </div>
+      <div style="background:var(--white); border:1px solid #D8DCE5; border-radius:8px; padding:1rem;">
+        <div class="big-number" style="font-size:2rem;">$0.0236</div>
+        <p style="font-size:0.8rem; color:var(--text);">全流程成本</p>
+        <div class="big-number" style="font-size:2rem; margin-top:0.75rem;">292,451</div>
+        <p style="font-size:0.8rem; color:var(--text);">总 tokens 消耗</p>
+      </div>
+    </div>
+    <p class="body-text" style="margin-top:1rem; font-size:0.9rem; max-width:75%;">
+      从提交到过审，全自动流程。不等待、不返工。
+    </p>
+  </section>
+
+  <!-- ===== SLIDE 12: CTA ===== -->
+  <section class="slide" data-slide="12">
+    <div class="subtitle">开始使用</div>
+    <h2>今天锻造你的第一个技能</h2>
+    <div class="cta-box">
+      <p style="font-size:1rem;">
+        <span class="accent-text">首单免费</span> — 零成本体验完整锻造流程。
+      </p>
+      <p style="font-size:0.9rem; margin-top:0.5rem;">
+        只需描述你的需求。剩下的交给 Nail。
+      </p>
+    </div>
+    <div style="margin-top:1.5rem; display:flex; gap:0.5rem; flex-wrap:wrap;">
+      <div style="background:var(--navy); color:var(--white); padding:0.5rem 1.25rem; border-radius:4px; font-size:0.85rem;">
+        → 提交第一个需求
+      </div>
+      <div style="border:1px solid var(--navy); color:var(--navy); padding:0.5rem 1.25rem; border-radius:4px; font-size:0.85rem;">
+        查看 API 文档
+      </div>
+    </div>
+    <p style="margin-top:2rem; font-size:0.75rem; color:#A0A6B8;">
+      Windborne 独立站基座 · 账户 / 钱包 / 订单 / 权益中台
+    </p>
+  </section>
+
+  <!-- ===== Slide Counter ===== -->
+  <div id="slide-counter">1 / 12</div>
+
+</div>
+
+<!-- ===== Notes Panel ===== -->
+<div id="notes-panel">
+  <p id="notes-content">按 N 键切换演讲者备注</p>
+</div>
+<div id="notes-toggle-hint">N 切换备注 · ← → 翻页</div>
+
+<!-- ===== Speaker Notes (hidden) ===== -->
+<aside class="notes" data-notes-for="1">
+  <p>~30s</p>
+  <p>[开场] 各位下午好。我们今天聊的事情很简单：怎么让「我有一个想法」变成「这是一个能用的 AI 工具」，中间只隔一次描述。</p>
+  <p>[展开] 想想你上次想做一个自动化工具——抓数据、写报告、回消息——结果花了一整天调 prompt，又花两天搭基础设施。这个流程不该这么重。</p>
+  <p>[桥接] 那为什么现在 AI 技能开发还这么重？我们看看问题出在哪。</p>
+</aside>
+
+<aside class="notes" data-notes-for="2">
+  <p>~45s</p>
+  <p>[开场] 今天，一个开发者从想法到可用的 AI 工具平均需要 3 到 7 天。其中超过 70% 的时间花在调试和部署上。</p>
+  <p>[展开] 举个例子：你想做一个「自动监控竞品价格变动并每日推送摘要」的技能。写 prompt 也许一小时，但要让它在出错时重试、处理 JSON 格式变化、管理每日运行状态——这些才是真正吃掉时间的地方。而且每次部署环境都重新折腾一遍。</p>
+  <p>[桥接] 如果我们能把「描述」和「交付」之间的调试时间压缩到零呢？这就是 Nail 做的事情。</p>
+</aside>
+
+<aside class="notes" data-notes-for="3">
+  <p>~40s</p>
+  <p>[开场] Nail 锻造系统的核心命题：描述即技能。你用自然语言写需求，系统自动生成可运行的 AI Agent 技能。</p>
+  <p>[展开] 不是生成 prompt 片段——是生成完整的技能：含错误处理、状态管理、日志、测试用例。比如你写「提取任意网页正文并用 Markdown 输出摘要」，系统输出的是一个可以部署调用的独立技能。</p>
+  <p>[桥接] 它具体怎么做到的？我们看流程。</p>
+</aside>
+
+<aside class="notes" data-notes-for="4">
+  <p>~50s</p>
+  <p>[开场] 从你提交需求到技能发布，中间经过三道工序。</p>
+  <p>[展开] 第一，你在前端写需求，网关发给 nailforge-control 层。控制层把任务写进 NATS JetStream 消息队列，保证不丢消息。Forge Worker 从队列消费，调用 DeepSeek 生成三份候选技能。[pause] 然后进入质检环节——三个独立 Agent 各自生成，互不知道彼此存在。一个独立的 Judge Agent 盲审打分。通过的 commit 落盘发布，失败的 release 退还 credits。</p>
+  <p>[桥接] 提交之后你可以关掉浏览器——系统会用双阶段锁定保证你的 credits 安全。接下来我们看看费用。</p>
+</aside>
+
+<aside class="notes" data-notes-for="5">
+  <p>~40s</p>
+  <p>[开场] 我们提供两种商品：Credits 和 Asset 包。Credits 适合 DIY 用户，每次锻造消耗 credits。Asset 包适合需要一次性获得完整 nail 文件的用户。</p>
+  <p>[展开] 每一个新用户的首单锻造免费。我们希望你零成本体验完整流程——提交、锻造、质检、交付。觉得值了再付费。[pause] 商品体系的设计原则：新增产品只扩展 entitlement kind，不动主干代码。这意味着我们可以快速上架新商品类型而不影响已有系统。</p>
+  <p>[桥接] 那么具体能锻造哪些类型的技能？</p>
+</aside>
+
+<aside class="notes" data-notes-for="6">
+  <p>~40s</p>
+  <p>[开场] 当前支持四种技能类型：对话 Agent、数据处理、代码生成、多维测评。它们的共性是：你描述，系统生成。</p>
+  <p>[展开] 对话 Agent 做多轮交互，数据处理做抓取和转换，代码生成按规格产出可执行代码，多维测评用四维评分做盲审对照。[pause] 所有类型走同一管线，新增类型只需要修改 prompt 模板。基础设施不动。</p>
+  <p>[桥接] 所有这些技能都运行在 Windborne 基座上。</p>
+</aside>
+
+<aside class="notes" data-notes-for="7">
+  <p>~45s</p>
+  <p>[开场] Windborne 是独立站基座——账户、钱包、订单、权益中台四项服务一次接入，长期复用。</p>
+  <p>[展开] 首发我们承担四个场景：Agent 技能生产 SaaS、credits 充值、¥5,000 nail 文件包。也就是说，你不只是买锻造功能，你拿到的是整个独立站运行所需的中台能力。以后加新功能，账户系统不用重写，支付路由不用重接。</p>
+  <p>[桥接] 质量怎么保证？这是客户最关心的问题。</p>
+</aside>
+
+<aside class="notes" data-notes-for="8">
+  <p>~50s</p>
+  <p>[开场] 质量保障是我们投资最深的地方。三臂对照测试：三个独立 Agent 各自生成，互不知情。一个独立 Judge 盲审打分。</p>
+  <p>[展开] 四维评分：completeness（功能完整度）、correctness（正确性）、usability（可用性）、documentation（文档质量）。三臂隔离、prompt 冻结、五维裁判——架构上确保 Judge 不会因为知道是谁生成的而产生偏差。[pause] 单次锻造的成本是$0.0236——5次 LLM 调用，292,451 tokens。最新的 ppt_agent_v5_substance 版本一次过审，没有返工。</p>
+  <p>[桥接] 支付系统同样追求零摩擦。</p>
+</aside>
+
+<aside class="notes" data-notes-for="9">
+  <p>~40s</p>
+  <p>[开场] 支付两条通道：微信支付 V 免签和 USDT 非托管。零平台抽成——每一分钱都到你的钱包。</p>
+  <p>[展开] 微信支付走个人收款码，免企业资质。USDT 走 BTCPay Server，非托管——资金直接进你的链上钱包，平台碰不到。支付层可插拔，未来加支付宝、Stripe 不改主干。</p>
+  <p>[桥接] 这套系统的底层用了什么技术？</p>
+</aside>
+
+<aside class="notes" data-notes-for="10">
+  <p>~50s</p>
+  <p>[开场] 后端六个微服务：gateway 做统一入口，account 管用户，commerce 处理商品逻辑，payment 做支付路由，entitlement 管权益，nailforge-control + forge-worker 做锻造核心。</p>
+  <p>[展开] 技术栈：Go 1.25 + Postgres（pgx driver）+ NATS JetStream 做消息队列 + MinIO 做对象存储 + Prometheus 做监控。部署走 Docker Compose，edge 和 internal 双网隔离，Caddy 做反向代理，Grafana 做可视化。[pause] 架构设计追求简单、可观测、易调试。</p>
+  <p>[桥接] 这套系统已经跑通了真实案例。</p>
+</aside>
+
+<aside class="notes" data-notes-for="11">
+  <p>~40s</p>
+  <p>[开场] Earth 技能——ppt_agent_v5_substance——是我们自己的最新测试案例。版本号 Q3 2026-06-11，一次性过审。</p>
+  <p>[展开] 全流程成本 $0.0236，消耗 292,451 tokens。从提交到过审零人工介入。没有等待 QA 排期，没有返工沟通成本。需要的只是提交时的一段描述。</p>
+  <p>[桥接] 如果你的第一个技能也能这样一次过审呢？</p>
+</aside>
+
+<aside class="notes" data-notes-for="12">
+  <p>~35s</p>
+  <p>[开场] 今天就注册，提交你的第一个技能需求。首单免费。</p>
+  <p>[展开] 描述你的需求，剩下的交给 Nail。三臂质检保证质量，双阶段锁定保证资金安全。如果你想先看 API 文档，我们也准备好了。</p>
+  <p>[结尾] 从描述到可运行的技能。今天开始。谢谢。</p>
+</aside>
+
+<script>
+(function() {
+  'use strict';
+
+  // ===== State =====
+  const slides = document.querySelectorAll('section.slide');
+  const counter = document.getElementById('slide-counter');
+  const notesPanel = document.getElementById('notes-panel');
+  const notesContent = document.getElementById('notes-content');
+  const notesToggleHint = document.getElementById('notes-toggle-hint');
+  const total = slides.length;
+  let current = 0;
+  let notesVisible = false;
+
+  // Pre-load all aside notes into a map
+  const notesMap = {};
+  document.querySelectorAll('aside.notes').forEach(function(el) {
+    var forSlide = el.getAttribute('data-notes-for');
+    if (forSlide) notesMap[forSlide] = el.innerHTML;
+  });
+
+  // ===== Go to slide =====
+  function goTo(n) {
+    if (n < 0) n = 0;
+    if (n >= total) n = total - 1;
+    if (n === current) return;
+    slides[current].classList.remove('active');
+    slides[n].classList.add('active');
+    current = n;
+    counter.textContent = (current + 1) + ' / ' + total;
+    updateNotes();
+  }
+
+  function updateNotes() {
+    var key = String(current + 1);
+    if (notesMap[key]) {
+      notesContent.innerHTML = notesMap[key];
+    } else {
+      notesContent.textContent = '此页没有演讲者备注';
+    }
+  }
+
+  function toggleNotes() {
+    notesVisible = !notesVisible;
+    notesPanel.classList.toggle('visible', notesVisible);
+  }
+
+  // ===== Keyboard =====
+  document.addEventListener('keydown', function(e) {
+    // Ignore when typing in inputs/textarea (none on page, but safe)
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+      case ' ':
+        e.preventDefault();
+        goTo(current + 1);
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        e.preventDefault();
+        goTo(current - 1);
+        break;
+      case 'n':
+      case 'N':
+        e.preventDefault();
+        toggleNotes();
+        break;
+      case 'Home':
+        e.preventDefault();
+        goTo(0);
+        break;
+      case 'End':
+        e.preventDefault();
+        goTo(total - 1);
+        break;
+    }
+  });
+
+  // ===== Touch swipe support =====
+  var touchStartX = 0;
+  var deck = document.getElementById('deck');
+  deck.addEventListener('touchstart', function(e) {
+    touchStartX = e.changedTouches[0].screenX;
+  }, { passive: true });
+  deck.addEventListener('touchend', function(e) {
+    var diff = touchStartX - e.changedTouches[0].screenX;
+    if (Math.abs(diff) > 40) {
+      if (diff > 0) goTo(current + 1);
+      else goTo(current - 1);
+    }
+  }, { passive: true });
+
+  // ===== Init =====
+  counter.textContent = '1 / ' + total;
+  updateNotes();
+
+  // Print helper: show all slides
+  window.addEventListener('beforeprint', function() {
+    slides.forEach(function(s) {
+      s.style.opacity = '1';
+      s.style.position = 'relative';
+    });
+  });
+  window.addEventListener('afterprint', function() {
+    slides.forEach(function(s, i) {
+      s.style.opacity = '';
+      s.style.position = '';
+    });
+    slides[current].classList.add('active');
+  });
+
+})();
+</script>
+
+</body>
+</html>

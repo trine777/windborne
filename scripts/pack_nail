@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""nail_pack offline preparation chain (ops_and_deploy §7.2, O11).
+
+Usage: scripts/pack_nail --src build/nail_pack/<name>-<version> \
+                         --name <name> --version <version> [--no-upload]
+
+Steps: IP exit scan -> manifest.json -> deterministic tar.gz -> sha256
+       -> optional `mc cp` upload -> print asset_ref.
+Exit codes: 2 = IP boundary hit (theory_formal/ or warehouse/ path found).
+"""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+from datetime import datetime, timezone
+
+FORBIDDEN = ("theory_formal", "warehouse")
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--version", required=True)
+    ap.add_argument("--no-upload", action="store_true")
+    args = ap.parse_args()
+
+    if not os.path.isdir(args.src):
+        print(f"src not found: {args.src}", file=sys.stderr)
+        return 1
+
+    # 1. IP exit scan: any path segment hitting either prefix rejects the
+    # whole pack (hard IP boundary).
+    files, violations = [], []
+    for root, dirs, names in os.walk(args.src):
+        for entry in dirs + names:
+            if any(entry.startswith(p) for p in FORBIDDEN):
+                violations.append(os.path.join(root, entry))
+        for name in names:
+            full = os.path.join(root, name)
+            files.append(os.path.relpath(full, args.src))
+    if violations:
+        print("IP boundary violation, refusing to pack:", file=sys.stderr)
+        for v in violations:
+            print(f"  {v}", file=sys.stderr)
+        return 2
+
+    files.sort()
+
+    # 2. manifest.json
+    manifest = {
+        "name": args.name,
+        "version": args.version,
+        "files": [
+            {"path": p, "sha256": sha256_file(os.path.join(args.src, p))}
+            for p in files
+        ],
+        "ip_assertion": {
+            "theory_formal_excluded": True,
+            "warehouse_excluded": True,
+        },
+        "packed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+
+    # 3. deterministic tar.gz: sorted entries, zeroed mtime, owner/group=0.
+    os.makedirs("dist", exist_ok=True)
+    out_name = f"{args.name}-{args.version}.tar.gz"
+    out_path = os.path.join("dist", out_name)
+
+    def norm(ti: tarfile.TarInfo) -> tarfile.TarInfo:
+        ti.mtime = 0
+        ti.uid = ti.gid = 0
+        ti.uname = ti.gname = ""
+        return ti
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        mi = norm(tarfile.TarInfo("manifest.json"))
+        mi.size = len(manifest_bytes)
+        tar.addfile(mi, io.BytesIO(manifest_bytes))
+        for rel in files:
+            tar.add(os.path.join(args.src, rel), arcname=rel,
+                    recursive=False, filter=norm)
+    with open(out_path, "wb") as f:
+        # mtime=0 keeps the gzip header deterministic too.
+        with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as gz:
+            gz.write(buf.getvalue())
+
+    digest = sha256_file(out_path)
+    with open(out_path + ".sha256", "w") as f:
+        f.write(f"{digest}  {out_name}\n")
+
+    asset_ref = f"nail_packs/{out_name}"
+    if not args.no_upload:
+        # `wb` = mc alias for the local minio, bucket `artifacts` (§7.2.5).
+        subprocess.run(["mc", "cp", out_path, f"wb/artifacts/{asset_ref}"],
+                       check=True)
+
+    print(f"asset_ref={asset_ref}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

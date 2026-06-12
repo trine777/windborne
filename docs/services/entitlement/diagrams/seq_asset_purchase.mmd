@@ -1,0 +1,100 @@
+%% =====================================================================
+%% windborne - entitlement L3 - Asset Purchase Full Chain (5000 nail_pack -> grant -> delivery)
+%% medium = mermaid (sequenceDiagram) - audience = engineer - grammar = mermaid v10/v11
+%% Brief: 5000 nail_pack purchase end-to-end - OrderFulfilled(kind=file) -> AssetGranted ->
+%%   (lazy, at buyer download) verify asset entitlement -> ObjectStorePort signed URL.
+%%   Includes the §5.4 packaging IP-boundary assertion (cognitive-atomism md doc set in pack, theory_formal/ and warehouse/ excluded).
+%%   ✅站主澄清 2026-06-11: 包内容物=认知原子论 md 文档集 (warehouse/ nail 文件不入包)
+%% Source: entitlement/tech_design.md §6.2 (5000 purchase full-chain flowchart) + §4.3 (saga position) + §5.1/§5.2/§5.4
+%%   + INV-1/INV-3/INV-4/INV-5/INV-6 - cross-cut: docs/diagrams/raw_source/seq_trade_v2.mmd (file purchase saga + download).
+%% v0.2 scope: asset-only. NO course / subscription. Refund out of system (email, manual).
+%% Double-star segments mark entitlement own responsibility: grant + signed-URL delivery.
+%% a6 failure_guard honored: NO U+00B7 mid-dot in any label - NO semicolon in labels -
+%%   balanced parens - punctuated labels double-quoted - arrows unified (->> sync REST, -->> NATS async).
+%% Color is never sole semantic carrier (Omega10): each rect also carries a HAPPY / BOUNDARY / RACE text label.
+%% =====================================================================
+sequenceDiagram
+    autonumber
+    actor Buyer
+    participant GW as Gateway
+    participant CM as Commerce (Order kind=file)
+    participant PM as Payment
+    participant BUS as NATS JetStream (outbox)
+    participant ENT as Entitlement (Asset)
+    participant NF as NailForge (package step, owner side)
+    participant OBJ as Object Store (shared blob)
+
+    Note over Buyer,OBJ: HAPPY = blue - IP BOUNDARY = orange - DOWNLOAD RACE = red. Double-star = entitlement own responsibility (grant plus signed-URL delivery).
+
+    rect rgb(232,240,254)
+    Note over Buyer,BUS: Purchase saga - 5000 nail_pack (kind=file). Two entries (DirectLinkPurchase or Discovery reco) collapse to one OrderFulfilled.
+    Buyer->>GW: POST /v1/orders {productId(nail_pack), provider}
+    GW->>CM: createOrder (X-Account-Id)
+    CM->>CM: Order.place() [INV kind=file, asset_ref frozen in snapshot]
+    CM-->>BUS: OrderPlaced {orderNo, kind=file, asset_ref}
+    CM->>PM: CreateIntent(order) - wechat 5000 OR usdt 833.333333 plus delta
+    Note over PM: see seq_recharge_v2 for verify / amount / timeout / quarantine paths (amount mismatch goes to email, NOT this service)
+    PM-->>BUS: PaymentSettled {orderNo, paidAmount}
+    BUS-->>CM: PaymentSettled
+    CM->>CM: Order.markPaid() [INV paid-once idempotent]
+    CM-->>BUS: OrderFulfilled {accountId, kind=file, asset_ref}
+    end
+
+    rect rgb(232,240,254)
+    Note over BUS,ENT: ** Grant (async, INV-3 rejects synchronous grant-at-fulfill). Only kind=file consumed, other kinds ignored. **
+    BUS-->>ENT: OrderFulfilled {kind=file}
+    ENT->>ENT: Entitlement.grant(kind=asset, asset_ref) [INV-4 idempotent per (accountId, asset_ref), INV-1 perpetual validity NULL]
+    ENT->>ENT: save aggregate plus INSERT outbox [INV-5 same tx]
+    ENT-->>BUS: AssetGranted {entitlementId, accountId, asset_ref} (first grant only, replay = no-op)
+    end
+
+    rect rgb(253,244,232)
+    Note over NF,OBJ: IP packaging boundary (INV-6). Packaging happens on NailForge side (package step) - entitlement does NOT pack or write bytes.
+    NF->>NF: package nail_pack = cognitive-atomism md doc set - theory_formal/ and warehouse/ EXCLUDED (private moat plus private production asset)
+    NF->>OBJ: write blob at artifact_ref (== asset_ref, shared blob, zero extra storage)
+    Note over NF,OBJ: entitlement.asset_ref == forge.artifact_ref. owner retrieval (NailForge, by skills ownership) and buyer download (entitlement, by entitlement) sign the SAME blob - distinct authz paths (INV-2 never merge).
+    end
+
+    rect rgb(232,240,254)
+    Note over Buyer,OBJ: ** Lazy delivery (active entitlement -> signed URL). Buyer clicks download, possibly long after purchase. **
+    Buyer->>GW: GET /v1/assets/{asset_ref}/download
+    GW->>ENT: issueDownload(accountId, asset_ref)
+    ENT->>ENT: read-side check -> active kind=asset entitlement for (accountId, asset_ref) [INV-2 entitlements table only, never skills]
+    ENT->>ENT: ** delivery-time IP-boundary re-assert (§5.4): asset_ref manifest path-prefix has NO theory_formal/ or warehouse/ **
+    alt manifest contains theory_formal/ or warehouse/ prefix
+        ENT->>ENT: REJECT sign plus increment ip_boundary_block_total (critical alert, moat leak)
+        ENT-->>Buyer: 403 delivery blocked (boundary breach, should never happen if NailForge packed correctly)
+    else manifest clean (cognitive-atomism md docs only)
+        ENT->>OBJ: ObjectStorePort.SignGetURL(asset_ref, ttl=10m) [ACL adapter, domain does not import MinIO SDK]
+        OBJ-->>ENT: time-limited URL with expiresAt
+        ENT->>ENT: append asset_access_log [INV-5 outbox]
+        ENT-->>BUS: AssetAccessIssued {accountId, asset_ref, expiresAt} (audit fact, NOT a re-grant)
+        ENT-->>Buyer: 302 signed URL - buyer loads into own agent - perpetual re-downloadable - no refund (email manual)
+    end
+    end
+
+    rect rgb(253,226,226)
+    Note over ENT,Buyer: DOWNLOAD RACE - buyer clicks immediately after paying, before grant lands (the 202 window, ADR-013)
+    Buyer->>GW: GET /v1/assets/{asset_ref}/download (immediately after paying)
+    GW->>ENT: issueDownload(accountId, asset_ref)
+    ENT->>ENT: read-side disambiguation (three outcomes, see flow_download_authz_202.mmd)
+    alt active entitlement
+        ENT-->>Buyer: 302 signed URL (happy fast path above)
+    else paid file Order exists but grant in flight
+        ENT-->>Buyer: 202 DownloadPending plus Retry-After (not-ready not error, lands after grant)
+    else no entitlement AND no paid order
+        ENT-->>Buyer: 403 AssetNotEntitled (genuinely never purchased)
+    end
+    Note over ENT: INV-1 perpetual - skill unpublish does NOT revoke granted asset (entitlement does not consume SkillUnpublished). In-flight order honored to completion.
+    end
+
+    %% -- LEGEND --
+    %% actor Buyer - GW Gateway - CM Commerce - PM Payment - BUS NATS JetStream (outbox) - ENT Entitlement (this service) - NF NailForge package step - OBJ Object Store
+    %% solid arrow (->>) = REST sync request/response     dotted arrow (-->>) = NATS async event over JetStream (at-least-once, consumers dedup)
+    %% blue rect = happy path     orange rect = IP packaging boundary (INV-6)     red rect = download race (202 window)
+    %% Double-star ** marks entitlement OWN responsibility segments: grant (async) plus signed-URL delivery. Packaging (NF) and bytes (OBJ) are NOT entitlement.
+    %% Invariants: INV-1 asset_perpetual_never_revoked - INV-2 buyer_download_by_entitlement - INV-3 async_delivery_202 -
+    %%   INV-4 idempotent_grant - INV-5 outbox - INV-6 ip_packaging_boundary (theory_formal/ and warehouse/ NEVER in 5000 pack).
+    %% Honest note (tech_design §5.4 / T-2): delivery-time IP re-assert depends on manifest carrying path-prefix list -
+    %%   if manifest lacks path detail, assert degrades to trust-NailForge plus offline packaging audit.
+    %% Cross-ref: docs/diagrams/raw_source/seq_trade_v2.mmd (file purchase saga plus download race) - entitlement/tech_design.md §6.2 / §5.4.

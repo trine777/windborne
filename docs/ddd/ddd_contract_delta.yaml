@@ -1,0 +1,108 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# a9 forge_ddd_contract · L2 DELTA · output=ddd_contract_delta · windborne
+# ADDITIVE over ddd_contract.yaml (v1). v1 contract clauses are UNCHANGED.
+# Adds governance for: Discovery BC + file-asset purchase + external recsys ACL (Memory/WM).
+# ═══════════════════════════════════════════════════════════════════════════
+ddd_contract_delta:
+  base_contract: "ddd_contract.yaml (v1)"
+  envelope:
+    producer: claude-opus-4-8
+    produced_at: "2026-06-09T00:00:00Z"
+    expires_at: "2027-06-09T00:00:00Z"     # 12-month TTL (DDD stable methodology)
+    recheck_at: "2026-12-09T00:00:00Z"
+    audience: [domain_architect, tech_lead_reviewing_aggregate, backend_engineer_implementing_ddd, business_expert_glossary_signer]
+    source_intent: "windborne DDD governance DELTA: Discovery BC + Skill-as-asset + external recsys ACL"
+    source_kind: design_synthesis
+    confidence: 0.76
+
+  compatibility_promise_delta:
+    bc_count: "6 -> 7 (added Discovery)"
+    ubiquitous_language_stability_tier: beta   # delta terms newer than v1; treat as experimental->beta
+    new_aggregate_invariant_policy: >
+      Discovery aggregates (SkillIndex, Recommendation, BuyerIntent) follow the v1 additive-only invariant rule.
+      Recommendation ordering (by RelevanceScore desc) and reason-per-item are MAJOR invariants:
+      removing the reason or the ordering guarantee requires an ADR superseding ADR-005.
+    asset_invariant_policy: >
+      kind=asset entitlement is PERPETUAL. Making asset access expirable/leasable is a MAJOR change
+      (contradicts 买断 semantics, ADR-006) requiring a superseding ADR. Unpublishing a Skill MUST NOT
+      revoke already-granted asset entitlements (the buyer bought a perpetual download right).
+    event_schema_versioning_policy: >
+      New delta events (SkillPublished, SkillIndexed, IntentSubmitted, RecommendationsGenerated,
+      AssetGranted, AssetAccessIssued) carry `version` in EventMetadata; additive fields are
+      backward-compatible. Past-tense names are immutable once published.
+
+  ubiquitous_language_drift_handling_delta:
+    detection: business_expert_review_monthly   # founder self-review (no external expert; glossary Pi3 note)
+    new_drift_watch: [Recommendation, Asset]     # >=3 synonyms in the wild (results/suggestions; file/artifact/制品)
+    drift_threshold: "drift_risk_terms > 5% of total_terms"   # 6/40 = 15% after delta -> still over threshold; aliases_forbidden enforced
+    cascade_grace_period: 3_months
+    cascade_notify_within: 24h   # Pi5
+    cascade_channels: [audit_log, glossary_changelog, downstream_caller_webhook]
+
+  bounded_context_evolution_delta:
+    new_context_added:
+      context: Discovery
+      subdomain: supporting
+      justification: >
+        Distinct ubiquitous language (BuyerIntent/SkillIndex/Recommendation/RelevanceScore), own db
+        (discovery_db: skill_index + recommendation_log), and an external-ACL dependency cluster
+        (Memory recall + WM rerank) absent from any v1 BC. Satisfies new_context_protocol (v1 contract).
+        Scope lock re-checked: intent recommendation + direct-link purchase only; NO browse-marketplace,
+        NO multi-seller catalog, NO multi-tenant/RBAC (ARCHITECTURE.md §0).
+      context_map_edges_added:
+        - "Gateway -> Discovery : published_language (REST+JWT, /v1/intents, /v1/discover)"
+        - "Forge -> Discovery : published_language async (SkillPublished -> SkillIndexed)"
+        - "Forge -> Commerce : published_language async (SkillPublished -> Product kind=file)"
+        - "Discovery -> Commerce : customer_supplier sync (recommend(intent) -> top-N -> file purchase)"
+        - "Commerce -> Entitlement : published_language async (order.fulfilled{kind=file} -> AssetGranted)"
+    scope_narrowing_recorded:
+      video_out_of_scope: >
+        Video (tutorial + purchase) removed from scope; delegated to a 3rd-party full service (ADR-007).
+        No video Product kind, no video BC, no video delivery in windborne. Re-adding video requires
+        re-opening ARCHITECTURE.md §0 and superseding ADR-007.
+
+  acl_to_external_recommendation_systems:   # ★ the core delta governance: Memory + WM are external, behind ACL
+    required_when: "Discovery orchestrates recommendation using external Memory System (recall) and World-Model (rerank)"
+    acl_pattern: adapter_class
+    dependency_direction: Inside_to_outside_via_port   # domain defines RecallPort/RerankPort; infra adapter depends inward
+    domain_purity_rule: >
+      The discovery/domain package MUST NOT import the Memory System SDK or the World-Model SDK.
+      Ports (RecallPort, RerankPort) are interfaces in discovery/domain; adapters (MemoryRecallAdapter,
+      WMRerankAdapter) live in discovery/infra. Enforced by an import-boundary lint (test_handoff_delta.acl_boundary_tests).
+    instances:
+      - { external: "Memory System", port: "RecallPort", translates: "vector recall {id, distance} -> CandidateSkill VOs; errors -> RecallError" }
+      - { external: "World-Model", port: "RerankPort", translates: "intent->capability reasoning {skillId, fit, rationale} -> RelevanceScore + reason; errors -> RerankError" }
+      - { external: "MinIO/S3 object store (SHARED with Forge.artifactRef)", port: "ObjectStorePort", translates: "SignGetURL(assetRef, ttl) -> SignedURL (time-limited)" }
+    memory_wm_protection_note: >
+      Per MEMORY rule, Memory-System and World-Model data are extra-protected externals. Discovery couples to
+      them ONLY through the ACL ports (no in-process/in-store coupling), so a cleanup/migration of those
+      services cannot break Discovery's domain — the adapter is the single, swappable seam.
+
+  ecosystem_handoffs_delta:
+    to_backend_code_forge:
+      new_service_handoff: "handoffs/handoffs_delta.md#1 (discovery service + delta methods on Skill/Product/Entitlement)"
+      acl_port_handoff: "handoffs/handoffs_delta.md#1.acl_port_signatures (RecallPort/RerankPort/ObjectStorePort)"
+      repository_interface_handoff: "repositories/repository_skillindex.yaml + repository_asset.yaml + handoffs_delta repository_interface_signature_delta"
+    to_database_engine_forge:
+      table_handoff: "handoffs/handoffs_delta.md#2 (discovery_db + commerce/entitlement/forge delta columns)"
+      fk_boundary: "no cross-db FK; embedding_ref opaque (vectors external); assetRef shared object store, no new bucket"
+    to_test_forge:
+      invariant_test_handoff: "handoffs/handoffs_delta.md#3 (skill_index/recommendation/buyer_intent/asset scenarios)"
+      acl_boundary_test_handoff: "handoffs/handoffs_delta.md#3.acl_boundary_tests (import-boundary lint + fake-port unit tests)"
+
+  deprecation_protocol_delta:
+    grace_period: 6_months   # Pi4 (unchanged from v1)
+    asset_deprecation_rule: >
+      Unpublishing or replacing a published Skill must NOT revoke outstanding kind=asset entitlements.
+      If an assetRef's blob is migrated, a dual-availability window (>= grace_period) keeps the old assetRef
+      downloadable until all entitlements are migrated to the new assetRef.
+    recommendation_deprecation_rule: >
+      Changing RelevanceScore composition or the recall/rerank engine is a MINOR change if ordering+reason
+      invariants hold; swapping Memory/WM providers happens behind the ACL with no domain change.
+    cascade_notify_channels: [audit_log, downstream_caller_webhook]
+
+  drift_and_evolution_summary:
+    drift: "delta adds 2 drift-watch terms (Recommendation, Asset); total drift 6/40 = 15% > 5% threshold; aliases_forbidden enforced in glossary_delta + code review"
+    evolution: "additive BC (6->7) + additive event set (+6) + additive aggregate fields (Skill/Product/Entitlement); zero change to account/wallet/payment per L1"
+    external_acl: "Memory + WM + object-store reached only via Domain-layer ports; provider-swappable; no domain import of their SDKs"
+    deprecation: "perpetual asset rights protected (no revoke on unpublish); blob migration dual-availability >= 6 months"

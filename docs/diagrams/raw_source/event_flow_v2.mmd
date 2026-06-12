@@ -1,0 +1,92 @@
+%% =====================================================================
+%% windborne - Event / Data-flow Diagram v2 (v3 gaps closed) - full picture
+%% technical_diagram_forge.S0.1 - caller_family=ddd_design_forge - ADDITIVE v3
+%% SUPERSEDES event_flow.mmd (v1) for the COMPLETE event picture. v1 still carries the
+%% D3 in-place patch (account topics + ttl_sweep edge); this v2 adds the rest:
+%% payout lifecycle, amount loss-cluster, account/identity, forge TTL linkage,
+%% subscription expiry, skill-unpublish cascade. Mirrors L2 v3 event_flow_v3.mmd.
+%% grammar=mermaid flowchart - audience=architect/engineer - medium=mermaid
+%% NO U+00B7 mid-dot in any label (a6 ★). NO semicolon in labels (classDef lines exempt).
+%% Each consumed edge labels its IDEMPOTENCY KEY (at-least-once -> consumers dedup).
+%% =====================================================================
+flowchart TB
+    classDef prod fill:#fde2e2,stroke:#c0392b,stroke-width:2px,color:#3d0a0a;
+    classDef topic fill:#fff3d6,stroke:#b9770e,stroke-width:1.5px,color:#3d2a05;
+    classDef cons fill:#e8f0fe,stroke:#3367d6,stroke-width:1px,color:#0b1d51;
+    classDef sweep fill:#fff7e6,stroke:#d68910,stroke-width:1px,stroke-dasharray:6 3,color:#3d2a05;
+    classDef term fill:#e8fbe8,stroke:#1e8449,stroke-width:2px,color:#0c2b16;
+
+    %% ===== Amount loss-cluster (GAP-S + GAP-R) =====
+    PMEXP["PaymentIntent TTL sweep"]:::sweep
+    EVPIE(["PaymentIntentExpired<br/>key=intentId"]):::topic
+    ORD["Commerce Order.expire()"]:::cons
+    PMMM["PaymentIntent amount check"]:::sweep
+    EVMM(["PaymentAmountMismatched<br/>key=intentId"]):::topic
+    QUAR["AmountQuarantine + operator escalate"]:::term
+
+    PMEXP --> EVPIE
+    EVPIE -- "consume idem by intentId<br/>Order placed to expired, free amount slot" --> ORD
+    PMMM --> EVMM
+    EVMM -- "consume idem by intentId<br/>no silent credit, quarantine + escalate" --> QUAR
+
+    %% ===== USDT Payout + Refund (GAP-Y) =====
+    POAGG["Payment Payout"]:::prod
+    EVPOR(["PayoutRequested<br/>key=payoutNo"]):::topic
+    EVPOB(["PayoutBroadcast<br/>key=payoutNo, anchor=txHash"]):::topic
+    EVPOC(["PayoutConfirmed<br/>key=payoutNo"]):::term
+    EVPOF(["PayoutFailed / PayoutFrozen<br/>key=payoutNo"]):::term
+    RFAGG["Payment Refund"]:::prod
+    EVRF(["RefundRequested then Refunded<br/>key=refundNo"]):::topic
+
+    POAGG --> EVPOR
+    EVPOR -- "idem by payoutNo - preflight clean" --> EVPOB
+    EVPOB -- "idem by payoutNo, on-chain anchor txHash" --> EVPOC
+    EVPOB -- "max retries OR no-confirm TTL" --> EVPOF
+    EVPOR -- "insufficient hot wallet OR address frozen" --> EVPOF
+    RFAGG --> EVRF
+    EVRF -- "rail=usdt reuses payout (payoutNo=refundNo)" --> POAGG
+
+    %% ===== Account / Identity (S1) =====
+    ACCS["Account Identity"]:::prod
+    EVAR(["AccountRegistered<br/>key=accountId"]):::topic
+    EVIL(["IdentityLinked<br/>key=(provider, providerUid)"]):::topic
+    AUD["account + identity audit (read-model)"]:::cons
+    ACCS --> EVAR
+    ACCS --> EVIL
+    EVAR -- "consume idem by accountId" --> AUD
+    EVIL -- "global unique guard - conflict yields 409 IdentityConflict" --> AUD
+
+    %% ===== Forge TTL linkage (GAP-T) =====
+    WLSWEEP["Wallet reservation TTL sweep"]:::sweep
+    EVCR(["CreditsReleased cause=ttl_sweep<br/>key=reservationId"]):::topic
+    FJC["Forge ForgeJob.fail(ttl_release)"]:::cons
+    WLSWEEP --> EVCR
+    EVCR -- "consume idem by reservationId<br/>ForgeJob forging to failed, kill dead state" --> FJC
+
+    %% ===== Subscription expiry (S2) =====
+    ENTSWEEP["Entitlement expiry scan"]:::sweep
+    EVSE(["SubscriptionExpired<br/>key=entitlementId"]):::topic
+    ENTC["Entitlement active to expired"]:::cons
+    ENTSWEEP --> EVSE
+    EVSE -- "consume idem by entitlementId" --> ENTC
+
+    %% ===== Skill unpublish cascade (S2) =====
+    FGUP["Forge Skill.unpublish"]:::prod
+    EVSU(["SkillUnpublished<br/>key=skillId"]):::topic
+    CM2["Commerce delist Product (in-flight orders honored)"]:::cons
+    DS2["Discovery SkillIndex.retire (drop from recall set)"]:::cons
+    FGUP --> EVSU
+    EVSU -- "consume idem by skillId<br/>Product not purchasable for NEW orders" --> CM2
+    EVSU -- "consume idem by skillId<br/>SkillIndex retire" --> DS2
+
+    %% -- LEGEND --
+    %% red    = event PRODUCER source aggregate
+    %% blue   = consumer aggregate / read side
+    %% orange (dashed) = background SWEEP / scan job emitting a TTL/expiry event
+    %% yellow stadium = topic / subject (NATS); green = TERMINAL / quarantine outcome
+    %% Every consumed edge names the IDEMPOTENCY KEY (key=...) the consumer dedups on (replay-safe).
+    %% Ordering: stream-per-aggregate ordered; NO global cross-aggregate order. Consumers are commutative + idempotent.
+    %% causation_id = source event_id; correlation_id threads the saga (orderNo / intentId / payoutNo / refundNo).
+    %% Cross-ref: PaymentIntentExpired/Mismatched -> state_payment_v2.mmd; Payout* -> state_payout.mmd + seq_payout.mmd;
+    %%   AccountRegistered/IdentityLinked -> seq_login.mmd + seq_account_merge.mmd; CreditsReleased(ttl) -> state_forge_v2.mmd;
+    %%   Refund -> seq_refund.mmd. Granted asset rights are NOT revoked on unpublish or refund (perpetual, v2 contract).

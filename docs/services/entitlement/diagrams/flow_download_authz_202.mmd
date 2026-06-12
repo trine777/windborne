@@ -1,0 +1,64 @@
+%% =====================================================================
+%% windborne - entitlement L3 - Buyer Download Authorization (three outcomes, ADR-013)
+%% medium = mermaid (flowchart / activity_uml) - audience = engineer - grammar = mermaid v10/v11
+%% Brief: GET /v1/assets/:asset_ref/download decides between three outcomes -
+%%   active entitlement => 302 signed URL  |  paid file Order but grant in flight => 202 DownloadPending + Retry-After  |  neither => 403 AssetNotEntitled.
+%% Source: entitlement/tech_design.md §2.2 (three outcomes table) + §6.1 (download authz + 202 race flowchart) + INV-2/INV-3
+%%   + cross-cut eng_spec 202 race (seq_trade_v2.mmd DOWNLOAD RACE X block, GAP-X CLOSED).
+%% v0.2 scope: asset-only. NO course / subscription. Refund out of system.
+%% a6 failure_guard honored: NO U+00B7 mid-dot in any label - NO semicolon in labels (classDef exempt) -
+%%   balanced parens - punctuated labels double-quoted - arrows unified (--> sync REST, -.-> NATS async).
+%% Color is never the sole semantic carrier (Omega10): every outcome node also carries its HTTP code + reason text.
+%% =====================================================================
+flowchart TD
+    classDef start fill:#e8f0fe,stroke:#3367d6,stroke-width:2px,color:#0b1d51;
+    classDef decision fill:#fff3d6,stroke:#b9770e,stroke-width:1.5px,color:#3d2a05;
+    classDef action fill:#eef2f7,stroke:#5a6b82,stroke-width:1px,color:#1c2733;
+    classDef ok fill:#e8fbe8,stroke:#1e8449,stroke-width:2px,color:#0c2b16;
+    classDef pending fill:#fff7e6,stroke:#d68910,stroke-width:2px,color:#3d2a05;
+    classDef deny fill:#fde2e2,stroke:#c0392b,stroke-width:2px,color:#3d0a0a;
+    classDef async fill:#f3e8fe,stroke:#6b3fa0,stroke-width:1.5px,color:#23103b;
+
+    A["Buyer GET /v1/assets/:asset_ref/download<br/>jwt plus entitlement - subject = X-Account-Id"]:::start
+    B{"entitlements has active kind=asset<br/>for (account_id, asset_ref)?"}:::decision
+
+    A --> B
+
+    %% ---- Outcome 1: SIGNED (active entitlement, grant already landed) ----
+    B -->|"yes - grant landed"| C["ObjectStorePort.SignGetURL(asset_ref, ttl=10m)<br/>ACL adapter - domain does not import MinIO SDK"]:::action
+    C --> D["append asset_access_log plus emit AssetAccessIssued<br/>audit fact NOT a re-grant - same tx plus outbox"]:::action
+    D --> R200["302 signed_url with expires_at<br/>buyer downloads direct from object store - perpetual re-downloadable"]:::ok
+
+    %% ---- Decision 2: no entitlement, disambiguate 202 vs 403 ----
+    B -->|"no - no entitlement"| E{"commerce by-id read-only:<br/>paid file Order for (account_id, asset_ref)?"}:::decision
+
+    %% ---- Outcome 2: PENDING (paid, grant in flight = not-ready, NOT error) ----
+    E -->|"yes - paid, grant in flight"| R202["202 DownloadPending plus Retry-After<br/>not-ready not error - client retries per Retry-After"]:::pending
+    R202 -.->|"client retries per Retry-After - grant lands, B becomes yes"| A
+
+    %% ---- Outcome 3: DENIED (never purchased) ----
+    E -->|"no - never purchased"| R403["403 AssetNotEntitled<br/>no entitlement AND no paid order - INV-2 never falls back to skills ownership"]:::deny
+
+    %% ---- Async grant chain (OrderFulfilled -> grant), rejects synchronous grant-at-fulfill (INV-3) ----
+    subgraph ASYNC["Async authorization chain - OrderFulfilled drives grant (INV-3 rejects synchronous grant-at-fulfill)"]
+        direction TB
+        F["commerce: OrderFulfilled<br/>kind=file, asset_ref - only kind=file consumed"]:::async
+        G["entitlement.grant(account_id, asset_ref)<br/>idempotent per (account_id, asset_ref) - DB UNIQUE floor"]:::async
+        H["write active asset entitlement (validity NULL, perpetual)<br/>emit AssetGranted - same tx plus outbox"]:::async
+        F -.->|"NATS JetStream async"| G
+        G --> H
+    end
+
+    H -.->|"grant landed - next retry hits B = yes"| B
+
+    %% -- LEGEND --
+    %% blue   = request entry          yellow diamond = decision (read-side check)
+    %% grey   = application action      green  = 302 SIGNED outcome (active entitlement)
+    %% orange = 202 PENDING outcome (paid but grant in flight, not-ready)   red = 403 DENIED outcome (never purchased)
+    %% purple = async grant chain (OrderFulfilled consumer)
+    %% solid arrow (-->) = synchronous in-request flow     dotted arrow (-.->) = NATS async event OR client retry
+    %% Invariants on this flow: INV-2 buyer_download_by_entitlement (never read skills ownership) -
+    %%   INV-3 async_delivery_202 (202 is not-ready not error, reject synchronous grant-at-fulfill) -
+    %%   INV-4 idempotent_grant (DB UNIQUE(account_id, kind, ref)) - INV-5 outbox (save plus INSERT outbox same tx).
+    %% Decision order is load-bearing: check entitlement FIRST (B), only then disambiguate 202 vs 403 (E). Never use skills ownership in E.
+    %% Cross-ref: docs/diagrams/raw_source/seq_trade_v2.mmd (DOWNLOAD RACE X block) - entitlement/tech_design.md §2.2 / §6.1.

@@ -1,0 +1,267 @@
+@import "tailwindcss";
+
+/* ============================================================================
+ * 风隐蓝紫·纸面 token（UX_DESIGN §1.1 整表照抄；token 名 --ws-* 逐字引用）。
+ * 设计风格权威 = 风隐蓝紫纸面（course/deck/ppt-skill-guide.html 实例，2026-06-11 换肤裁决）。
+ * code review 红线：色值（# 或 oklch 字面量）只允许出现在本文件。
+ * ========================================================================== */
+:root {
+  /* —— 纸面 · 冷月白 (Paper) —— */
+  --ws-paper:   oklch(0.95 0.006 270);  /* #EEF0F5 冷月白，全局背景 */
+  --ws-paper-2: oklch(0.925 0.008 272); /* 次级冷面，卡片/代码块底 */
+
+  /* —— 结构 · 深冷靛蓝 (Navy) —— */
+  --ws-navy:   oklch(0.32 0.066 280);   /* #2A2C54 结构/标题/实心节点/primary 按钮底 */
+  --ws-navy-2: oklch(0.36 0.078 290);   /* #454276 次级靛蓝 */
+
+  /* —— 强调 · 静青钢蓝 (Accent) —— */
+  --ws-accent:   oklch(0.56 0.052 225); /* #527E96 强调/链接/当前态 */
+  --ws-accent-d: oklch(0.48 0.052 228); /* 强调深一档（hover/按下） */
+
+  /* —— 文本三级 · 墨 (Ink) —— */
+  --ws-ink:       oklch(0.22 0.012 290); /* #23222C 墨，正文 */
+  --ws-ink-soft:  oklch(0.45 0.018 285); /* 冷灰，次级文字 */
+  --ws-ink-faint: oklch(0.60 0.014 285); /* 弱化/注脚/禁用 */
+
+  /* —— hairline 分隔 (Line) —— */
+  --ws-line:      oklch(0.86 0.008 280); /* #D5D8E2 hairline 边框/分隔 */
+  --ws-line-soft: oklch(0.90 0.006 280); /* 更淡一档（行 hover 面/骨架高光） */
+
+  /* —— 语义色 · 冷调低饱和（K6 · 2026-06-11 换肤裁决定值） —— */
+  --ws-success: oklch(0.55 0.09 165);
+  --ws-warning: oklch(0.62 0.1 80);
+  --ws-error:   oklch(0.55 0.12 25);
+  --ws-info:    var(--ws-accent); /* info 复用 accent */
+
+  /* —— 圆角 (Radius · K3 hairline 直角感：按钮 4px / 卡片 6px，无 pill 无 12px+) —— */
+  --ws-radius-sm: 4px; /* 按钮/chip/tooltip */
+  --ws-radius-md: 6px; /* 卡片/输入框/弹窗 */
+
+  /* —— 间距 (Spacing · 8px grid) —— */
+  --ws-space-xs:  4px;
+  --ws-space-sm:  8px;
+  --ws-space-md:  16px;
+  --ws-space-lg:  24px;
+  --ws-space-xl:  32px;
+  --ws-space-2xl: 48px;
+
+  /* —— 浮层投影（仅 Dialog/Toast；卡片一律无阴影只有 hairline 边，K3） —— */
+  --ws-shadow-lg: 0 4px 24px oklch(0.32 0.066 280 / 0.1);
+
+  /* —— 字体系统栈（K2：display=serif 宋体栈 / body=sans / mono=数字命令） —— */
+  --ws-font-display: "Songti SC", "STSong", "Noto Serif SC", Georgia,
+                     "Times New Roman", serif;
+  --ws-font-body: -apple-system, BlinkMacSystemFont, "PingFang SC",
+                  "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --ws-font-mono: "SF Mono", ui-monospace, "Roboto Mono", Menlo, monospace;
+
+  /* M3：原生控件（checkbox/radio/progress）强调色对齐结构色 */
+  accent-color: var(--ws-navy);
+}
+
+/* Tailwind v4 经 @theme 引用 --ws-* 变量（UX §1.1），组件层禁止裸色值 */
+@theme inline {
+  --color-ws-paper: var(--ws-paper);
+  --color-ws-paper-2: var(--ws-paper-2);
+  --color-ws-navy: var(--ws-navy);
+  --color-ws-navy-2: var(--ws-navy-2);
+  --color-ws-accent: var(--ws-accent);
+  --color-ws-accent-d: var(--ws-accent-d);
+  --color-ws-ink: var(--ws-ink);
+  --color-ws-ink-soft: var(--ws-ink-soft);
+  --color-ws-ink-faint: var(--ws-ink-faint);
+  --color-ws-line: var(--ws-line);
+  --color-ws-line-soft: var(--ws-line-soft);
+  --color-ws-success: var(--ws-success);
+  --color-ws-warning: var(--ws-warning);
+  --color-ws-error: var(--ws-error);
+  --color-ws-info: var(--ws-info);
+  --font-display: var(--ws-font-display);
+  --font-body: var(--ws-font-body);
+  --font-mono: var(--ws-font-mono);
+}
+
+/* 纸面基底：paper（全局背景）→ paper-2（卡片/次级面），层级靠 hairline 表达而非阴影 */
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--ws-paper);
+  color: var(--ws-ink);
+  font-family: var(--ws-font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  text-wrap: pretty; /* L7：正文断行避免孤字 */
+}
+
+/* serif 标题基础样式（K2：页面 h1/大标题用 serif display 栈，结构色 navy） */
+h1,
+h2,
+h3 {
+  font-family: var(--ws-font-display);
+  font-weight: 600;
+  color: var(--ws-navy);
+  letter-spacing: 0.005em;
+  text-wrap: balance; /* L7：标题均衡断行 */
+}
+
+/* M4+F4：全局键盘焦点环锁定（accent 2px，组件层禁止 outline-none 抹除） */
+:focus-visible {
+  outline: 2px solid var(--ws-accent);
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+ * 动效（K4 克制条款：fadeUp 入场 + accent hairline 流动；辉光体系退役；
+ * 页面同一时刻至多一个动效源；终态静止；prefers-reduced-motion 全关）
+ * ========================================================================== */
+
+/* fadeUp 入场（.5s 克制，deck 同曲线） */
+@keyframes ws-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ws-fade-up {
+  animation: ws-fade-up 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* opacity 脉动：时间轴当前节点 / 进行中状态点（K5 当前=accent 实心+opacity 脉动） */
+@keyframes ws-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.ws-pulse {
+  animation: ws-pulse 1.6s ease-in-out infinite;
+}
+
+/* 流动位移（加载条/骨架共用） */
+@keyframes ws-flow {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* 加载条（K4 重写）：accent 单色 hairline 流动（按钮 loading / 活跃连线 / preparing 态） */
+.ws-windbar {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--ws-accent),
+    transparent
+  );
+  background-size: 200% 100%;
+  animation: ws-flow 1.2s linear infinite;
+}
+
+/* 骨架 shimmer（K4 重写）：paper-2 → line-soft 微光横扫 */
+.ws-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--ws-paper-2),
+    var(--ws-line-soft),
+    var(--ws-paper-2)
+  );
+  background-size: 200% 100%;
+  animation: ws-flow 1.6s linear infinite;
+  border-radius: var(--ws-radius-sm);
+}
+
+/* 移动端导航抽屉右滑入（UX §2.2 / B14）：paper 全高右抽屉 + hairline 左边线 */
+@keyframes ws-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+.ws-drawer-in {
+  animation: ws-drawer-in 0.25s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-fade-up,
+  .ws-pulse,
+  .ws-windbar,
+  .ws-skeleton,
+  .ws-drawer-in {
+    animation: none;
+  }
+}
+
+/* 经纬网格底纹 utility（K3：仅 landing hero 区极淡使用；deck hairline motif 同式） */
+.ws-grid-bg {
+  background-image: linear-gradient(
+      to right,
+      oklch(0.32 0.066 280 / 0.022) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      oklch(0.32 0.066 280 / 0.022) 1px,
+      transparent 1px
+    );
+  background-size: 64px 64px;
+}
+
+/* 输入框（亮色版）：纸面底 + hairline 边；focus 态 = accent 边框（无辉光） */
+.ws-input {
+  width: 100%;
+  background: var(--ws-paper);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-md);
+  color: var(--ws-ink);
+  padding: 10px 12px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.ws-input::placeholder {
+  color: var(--ws-ink-faint);
+}
+
+.ws-input:focus {
+  border-color: var(--ws-accent);
+}
+
+.ws-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 等宽数字纪律（K2）：数字/金额/ID/倒计时一律 mono + tabular-nums */
+.ws-mono {
+  font-family: var(--ws-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* mono kicker（deck 排版基元）：时间轴节点名/小节眉标用 */
+.ws-kicker {
+  font-family: var(--ws-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}

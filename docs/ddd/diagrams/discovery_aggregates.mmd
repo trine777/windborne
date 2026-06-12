@@ -1,0 +1,156 @@
+%% ⚠️ SUPERSEDED pre-v0.2 历史图（已被 v0.2 修订，2026-06-10 标注）: Discovery BC 整体后置 P2——v0.2 不部署
+%%   服务、不路由端点、不建 discovery_db（delta_v4 §2.4，audit F-08）；本图保留为 P2 契约草图。图内 Product/Entitlement
+%%   的 kind 闭集亦为旧形态（现行 products={credits_pack,nail_pack}，entitlements 仅 asset）。
+%%   现行权威: ARCHITECTURE.md §0（解锁须先回此处）+ eng_spec/api_spec §6。内容保留为历史留痕，未删改。
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Discovery Aggregates + Asset link (L2 DELTA · a4 + a5) · medium=mermaid_classDiagram
+%% ADDITIVE over v1 diagrams/aggregates.mmd (v1 7 aggregates UNCHANGED).
+%% New aggregates: SkillIndex (root) + Recommendation (root), in the Discovery BC.
+%% Plus the Skill-as-sellable-asset link across Forge/Commerce/Entitlement (delta fields only).
+%% reference_strategy=by_id_only across aggregates · one_aggregate_per_transaction.
+%% No public setters · semantic behavior methods only · VO immutable + equals-by-value.
+%% Memory System + World-Model are EXTERNAL: reached via Domain-layer ACL PORTS only (no SDK import).
+%% ─────────────────────────────────────────────────────────────────────────
+classDiagram
+    direction TB
+
+    %% ════════ Discovery BC (DELTA · supporting) ════════
+    class SkillIndex {
+        <<root>>
+        +SkillId skillId
+        -EmbeddingRef embeddingRef
+        -IndexStatus status
+        -Time indexedAt
+        +index(EmbeddingRef) SkillIndexed
+        +reindex(EmbeddingRef) SkillIndexed
+        +retire()
+    }
+    note for SkillIndex "INV: exactly one index entry per published Skill (unique skillId)\nINV: status active iff source Skill still published\nINV: embeddingRef is an OPAQUE handle into the external Memory System (via ACL), NOT a stored vector\nINV: index() only for a Skill that was SkillPublished (by-id ref to Forge Skill)"
+
+    class Recommendation {
+        <<root>>
+        +RecommendationId id
+        +IntentId intentId
+        +AccountId accountId
+        -RankedItem[] items
+        -Time generatedAt
+        +assemble(RankedItem[]) RecommendationsGenerated
+    }
+    class RankedItem {
+        <<entity>>
+        +SkillId skillId
+        -RelevanceScore score
+        -string reason
+        -int rank
+    }
+    note for Recommendation "INV: items ordered by RelevanceScore descending\nINV: size(items) <= topN limit (lean default 10)\nINV: each RankedItem references a Skill by-id only (no Skill entity held)\nINV: immutable snapshot once assembled (a recommendation is a dated fact)\nINV: every item carries a reason (WM rationale) — no opaque ranking"
+    Recommendation "1" *-- "0..*" RankedItem : ranks (child)
+
+    class BuyerIntent {
+        <<root>>
+        +IntentId id
+        +AccountId accountId
+        -IntentText needText
+        -IntentStructured structured
+        -IntentStatus status
+        +submit() IntentSubmitted
+    }
+    note for BuyerIntent "INV: needText OR structured present (at least one)\nINV: immutable once submitted (intent is a captured demand fact)\nINV: status submitted -> recommended (terminal once a Recommendation generated)"
+    BuyerIntent ..> Recommendation : intentId (by-id, NOT held)
+    SkillIndex ..> Recommendation : candidate source (by-id skillId)
+
+    %% ════════ Skill-as-sellable-asset link (DELTA fields on existing v1 aggregates) ════════
+    class Skill {
+        <<entity · Forge BC · v1 + DELTA>>
+        +SkillId id
+        -SkillManifest manifest
+        -ArtifactRef artifactRef
+        -PublishState publishState
+        -Money listPrice
+        +publish(Money) SkillPublished
+    }
+    note for Skill "DELTA: + publishState{unpublished|published} + listPrice + publish()\nINV: publish() requires artifactRef present (a DONE forge output)\nINV: published Skill exposes assetRef = artifactRef (SAME object-store blob · zero extra storage)\nDual monetization: self-use (credits, v1) + sale (file asset, delta)"
+
+    class Product {
+        <<root · Commerce BC · v1 + DELTA>>
+        +ProductId id
+        -ProductKind kind
+        -Money price
+        -AssetRef assetRef
+        +isPurchasable() bool
+        +fromSkill(SkillPublished) Product
+    }
+    note for Product "DELTA: kind ∈ {credits_pack, course, subscription, FILE}\nINV (file): kind=file => assetRef present (= skill artifact)\nINV: assetRef references Forge Skill artifact by-id only (Commerce does not own the blob)\nVideo kind is NOT modeled (out of scope · ADR-007)"
+
+    class Entitlement {
+        <<root · Entitlement BC · v1 + DELTA>>
+        +EntitlementId id
+        +AccountId accountId
+        -EntitlementKind kind
+        -EntitlementRef ref
+        -Period validity
+        +grant() AssetGranted
+        +isActive(Time now) bool
+    }
+    note for Entitlement "DELTA: kind ∈ {course, subscription, ASSET}\nINV (asset): kind=asset => perpetual download right (no expiry), ref = assetRef\nINV: grant idempotent per (accountId, assetRef)\napp-layer issueDownload(accountId, assetRef) verifies active asset then signs URL"
+    Product ..> Order_file : referenced by-id
+    Entitlement ..> Product : asset grant from file Order
+
+    %% ════════ Value Objects (immutable + equals-by-value + ctor validation · DELTA) ════════
+    class RelevanceScore {
+        <<VO>>
+        +float value
+        +equals(RelevanceScore) bool
+    }
+    note for RelevanceScore "ctor: 0.0 <= value <= 1.0; immutable; equals-by-value\ncomposite of recall similarity (memory) + WM capability-fit; carried with a reason string"
+    class AssetRef {
+        <<VO>>
+        +string value
+        +equals(AssetRef) bool
+    }
+    note for AssetRef "object-store key of a skill artifact (SAME blob as Forge ArtifactRef)\nimmutable; equals-by-value; ctor non-empty"
+    class EmbeddingRef {
+        <<VO>>
+        +string value
+    }
+    note for EmbeddingRef "OPAQUE handle to an embedding living in the external Memory System (via ACL)\nimmutable; windborne stores the handle, NOT the vector"
+    class IntentText {
+        <<VO>>
+        +string value
+    }
+    note for IntentText "natural-language demand; immutable; ctor non-empty/trimmed"
+    class IntentStructured {
+        <<VO>>
+        +JSON facets
+    }
+    note for IntentStructured "optional structured demand (tags/constraints); immutable; ctor schema-valid"
+
+    %% ════════ External systems — reached ONLY via Domain-layer ACL ports (no SDK in domain) ════════
+    class RecallPort {
+        <<port · domain>>
+        +embed(text) EmbeddingRef
+        +recall(EmbeddingRef, topK) CandidateSkill[]
+    }
+    note for RecallPort "ANTICORRUPTION_LAYER to Memory System.\nDomain defines this port; infra adapter calls memory SDK and translates -> CandidateSkill VOs.\nDiscovery domain NEVER imports the memory client."
+    class RerankPort {
+        <<port · domain>>
+        +rerank(CandidateSkill[], BuyerIntent) RelevanceScore[]
+    }
+    note for RerankPort "ANTICORRUPTION_LAYER to World-Model.\nDomain defines this port; infra adapter calls WM reasoning and translates -> RelevanceScore + reason.\nDiscovery domain NEVER imports the WM client."
+    class CandidateSkill {
+        <<VO>>
+        +SkillId skillId
+        +float recallScore
+    }
+    note for CandidateSkill "translated recall result (foreign memory model quarantined at the ACL boundary)"
+
+    RelevanceScore ..> RankedItem : score
+    EmbeddingRef ..> SkillIndex : embeddingRef
+    IntentText ..> BuyerIntent : needText
+    IntentStructured ..> BuyerIntent : structured
+    AssetRef ..> Product : assetRef
+    AssetRef ..> Entitlement : ref(asset)
+    RecallPort ..> SkillIndex : indexes via
+    RecallPort ..> Recommendation : recalls candidates
+    RerankPort ..> Recommendation : reranks candidates
+    CandidateSkill ..> RerankPort : input

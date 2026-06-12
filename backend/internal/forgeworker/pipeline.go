@@ -1,0 +1,901 @@
+package forgeworker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/windborne/backend/internal/shared/events"
+	"github.com/windborne/backend/internal/shared/objectstore"
+)
+
+// DeepSeek price card (USD per 1M tokens), used for cost_usd accounting.
+const (
+	priceInputPerM    = 0.27
+	priceInputHitPerM = 0.027 // prompt-cache hit input
+	priceOutputPerM   = 1.10
+	priceCardAsOf     = "2026-06-01"
+)
+
+type PipelineConfig struct {
+	Model                string
+	AtomMaxTokens        int
+	ForgeTokenBudget     int // L1 budget for paid forges
+	FreeForgeTokenBudget int // L1 budget for free forges
+	MaxReforge           int // fire<->earth loop ceiling (R5)
+	VoidEnabled          bool
+	ArtifactBucketPrefix string // defaults to "skills"
+}
+
+// Pipeline executes a single forge job end-to-end. It is stateless across
+// jobs; redelivery recovery is driven entirely by the control plane
+// billing-state (worker has no own checkpoint store in v0.2).
+type Pipeline struct {
+	LLM     DeepSeekClient
+	Control ControlPlane
+	Store   objectstore.Store
+	Metrics *Metrics
+	Logger  *slog.Logger
+	Cfg     PipelineConfig
+	// Tier0 is the resident theory+manual layer loaded once at startup
+	// (FORGE_RUNTIME §3): every LLM call's system prompt starts with it.
+	Tier0 Tier0
+}
+
+// run-scoped state for one forge job execution.
+type run struct {
+	forgeID     string
+	accountID   string
+	intentBrief string
+	kind        string // paid|free
+	seq         int
+	tokensSpent int     // raw prompt+completion sum (observability truth)
+	budgetSpent int     // cache-discounted Billable() sum (R4 L1 gate)
+	costUSD     float64
+}
+
+// errJobConcluded marks paths where the job reached a terminal state and the
+// message should be acked without retry.
+var errJobConcluded = errors.New("job concluded")
+
+// Run processes one forge.jobs message. A nil return means the message can
+// be acked; an error requests redelivery.
+func (p *Pipeline) Run(ctx context.Context, msg events.ForgeJobMessage) error {
+	log := p.Logger.With(slog.String("forge_id", msg.ForgeID), slog.String("account_id", msg.AccountID))
+
+	// Redelivery recovery (SCOPE §3.7 invariant): rebuild from control-plane
+	// billing truth before spending tokens.
+	bs, err := p.Control.BillingState(ctx, msg.ForgeID)
+	if err != nil {
+		return fmt.Errorf("billing-state preflight: %w", err)
+	}
+	switch bs.State {
+	case "reserved":
+		// normal path
+	case "committed":
+		log.Info("redelivery after commit; skipping (skill landing owned by control plane)")
+		return nil
+	case "released":
+		log.Info("redelivery after release; job already concluded")
+		return nil
+	default: // none: watchdog owns resolution, never forge unbilled work
+		log.Warn("job without reservation; dropping", slog.String("billing_state", bs.State))
+		return nil
+	}
+
+	r := &run{
+		forgeID:     msg.ForgeID,
+		accountID:   msg.AccountID,
+		intentBrief: msg.IntentBrief,
+		kind:        bs.Kind,
+	}
+	if r.kind == "" {
+		r.kind = "paid"
+	}
+
+	err = p.forge(ctx, r, log)
+	p.Metrics.ForgeConcluded(r.costUSD, r.tokensSpent)
+	if errors.Is(err, errJobConcluded) {
+		return nil
+	}
+	return err
+}
+
+func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
+	// wind: one-shot intent -> forge spec (v0.2, no clarify loop).
+	windOut, err := p.llmPhase(ctx, r, "wind", "clarifying", "", p.windPrompt(r.intentBrief))
+	if err != nil {
+		return p.fail(ctx, r, "wind", "clarifying", "wind_failed", err, log)
+	}
+
+	// materials: RAG retrieval from the materials yard (ore never comes
+	// from thin air). A retrieval API error requests redelivery. Whether
+	// the ore SUFFICES is not judged here: that routing verdict belongs to
+	// the confirm supervisor (manual is the rulebook, the LLM is the
+	// router, Go only executes -- forge_order_loop_spec §8.1/§8.3).
+	hits, err := p.retrieveMaterials(ctx, materialQuery(windOut, r.intentBrief))
+	if err != nil {
+		return fmt.Errorf("materials retrieval: %w", err)
+	}
+	materialsCtx := renderMaterials(hits)
+	if err := p.report(ctx, r, PhaseReport{Phase: "clarifying", Node: "materials", State: "ok",
+		Flag: FlagMaterialsRetrieved, Summary: map[string]any{"hits": len(hits), "material_ids": hitIDs(hits)}}); err != nil {
+		return err
+	}
+
+	// confirm: the supervisor agent (judge-only) approves the forge plan
+	// before any charged work starts (验令台·订单审核 position), judges
+	// materials sufficiency (溯料台 duty, forge_order_loop_spec §8.2) and
+	// reranks the retrieved ore (§9.6): it sees the full retrieval set and
+	// names the materials actually worth smelting -- fire/earth are then
+	// fed only the selected ore.
+	confirmOut, confirmTok, err := p.llmCall(ctx, r, "confirm", "clarifying", p.confirmPrompt(r.intentBrief, windOut, materialsCtx))
+	if err != nil {
+		return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
+	}
+	verdict := parsePlanVerdict(confirmOut)
+	confirmFlag := ""
+	if verdict.Confirmed && verdict.MaterialsSufficient {
+		confirmFlag = FlagPlanConfirmed
+	}
+	// Rerank (lenient): inject only the supervisor-selected ore downstream;
+	// a missing/empty/unmatched selection keeps the full retrieval set so
+	// older verdict shapes keep flowing (§9.6).
+	selected, selectionApplied := selectHits(hits, verdict.SelectedMaterials)
+	summary := map[string]any{"confirmed": verdict.Confirmed,
+		"materials_sufficient": verdict.MaterialsSufficient}
+	if len(verdict.MissingMaterials) > 0 {
+		summary["missing_materials"] = verdict.MissingMaterials
+	}
+	if len(verdict.MaterialGaps) > 0 {
+		summary["material_gaps"] = len(verdict.MaterialGaps)
+	}
+	if selectionApplied {
+		summary["selected_material_ids"] = hitIDs(selected)
+		materialsCtx = renderMaterials(selected)
+	}
+	if err := p.okAndGate(ctx, r, "confirm", "clarifying", confirmFlag, confirmTok, summary); err != nil {
+		return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
+	}
+	// Quality-source supply loop (forge_order_loop_spec §10.2): land the
+	// supervisor's gap report -- on BOTH paths (approved forges name the
+	// quality-limiting gaps; insufficient rejects fold missing_materials
+	// into the same ticket pool). Fire-and-forget: failures WARN only.
+	p.reportMaterialGaps(ctx, r, verdict, log)
+	// Insufficient ore outranks a plan reject (§8.3: re-ore before
+	// re-planning); both paths release with 0 charged.
+	if !verdict.MaterialsSufficient {
+		return p.fail(ctx, r, "confirm", "clarifying", "insufficient_materials",
+			fmt.Errorf("supervisor judged the yard ore insufficient to forge; missing: %s",
+				strings.Join(verdict.MissingMaterials, "; ")), log)
+	}
+	if !verdict.Confirmed {
+		return p.fail(ctx, r, "confirm", "clarifying", "plan_rejected",
+			errors.New("supervisor rejected the forge plan"), log)
+	}
+
+	// reserve guard already passed at acceptance; record the node so the
+	// node trace is complete.
+	if err := p.report(ctx, r, PhaseReport{Phase: "forging", Node: "reserve", State: "ok",
+		Summary: map[string]any{"billing_state": "reserved", "kind": r.kind}}); err != nil {
+		return err
+	}
+
+	// fire <-> earth reforge loop (R5: "earth 审查不过带 critique 回炼" --
+	// the rejection critique feeds the next fire attempt).
+	var fireOut string
+	passed := false
+	critique := ""
+	for attempt := 0; attempt <= p.Cfg.MaxReforge; attempt++ {
+		fireOut, err = p.llmPhase(ctx, r, "fire", "forging", FlagForged, p.firePrompt(r.intentBrief, windOut, materialsCtx, attempt, critique))
+		if err != nil {
+			return p.fail(ctx, r, "fire", "forging", "fire_failed", err, log)
+		}
+		// Deterministic symbol-coverage lint before the earth audit: a
+		// legend gap is a known-bad nail (earth's form audit false-negatived
+		// exactly this on the 2026-06-12 v3 real forge), so reject the
+		// attempt without spending earth tokens. Reforge semantics match an
+		// earth rejection: the critique feeds the next fire attempt.
+		if lint := lintSymbolCoverage(fireOut); !lint.Passed() {
+			critique = lint.Critique()
+			summary := map[string]any{"passed": false, "legend_found": lint.LegendFound}
+			if len(lint.Missing) > 0 {
+				summary["missing_symbols"] = lint.Missing
+			}
+			if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
+				Summary: summary}); err != nil {
+				return err
+			}
+			p.Metrics.Phase("lint", "fail", 0)
+			log.Info("symbol-coverage lint failed, reforging", slog.Int("attempt", attempt),
+				slog.String("missing", strings.Join(lint.Missing, ",")))
+			continue
+		}
+		earthOut, earthTok, err := p.llmCall(ctx, r, "earth", "auditing", p.earthPrompt(fireOut, r.intentBrief, materialsCtx))
+		if err != nil {
+			return p.fail(ctx, r, "earth", "auditing", "earth_failed", err, log)
+		}
+		var pass bool
+		pass, critique = auditVerdict(earthOut)
+		earthFlag := ""
+		if pass {
+			earthFlag = FlagAudited
+		}
+		summary := map[string]any{"passed": pass}
+		if critique != "" {
+			summary["critique"] = clip(critique, 500)
+		}
+		if err := p.okAndGate(ctx, r, "earth", "auditing", earthFlag, earthTok, summary); err != nil {
+			return p.fail(ctx, r, "earth", "auditing", "earth_failed", err, log)
+		}
+		if pass {
+			passed = true
+			break
+		}
+		log.Info("audit failed, reforging", slog.Int("attempt", attempt),
+			slog.String("critique", clip(critique, 200)))
+	}
+	if !passed {
+		// attempt == MAX_REFORGE would escalate to the user (R5); v0.2 has no
+		// interactive channel, so escalate degrades to abort.
+		if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "escalate", State: "ok",
+			Summary: map[string]any{"resolution": "abort", "reason": "max_reforge_exhausted"}}); err != nil {
+			return err
+		}
+		// R3 closed-set reason for the max-reforge escalate->abort path.
+		return p.fail(ctx, r, "earth", "auditing", "escalate_abort", errors.New("max reforge exhausted"), log)
+	}
+
+	// engrave: upload bundle, report the skill payload, then billing
+	// commit -- the control plane builds the R8 commit intent from the
+	// latest reported skill_payload, so the report must land first. The
+	// engraved flag rides this report (pre-commit gate counts it).
+	payload, err := p.uploadBundle(ctx, r, windOut, fireOut)
+	if err != nil {
+		return p.fail(ctx, r, "engrave", "forging", "artifact_upload_failed", err, log)
+	}
+	if err := p.report(ctx, r, PhaseReport{Phase: "forging", Node: "engrave", State: "ok",
+		Flag: FlagEngraved, SkillPayload: payload}); err != nil {
+		return err
+	}
+	if err := p.commit(ctx, r, log); err != nil {
+		return err
+	}
+	p.Metrics.Phase("engrave", "ok", 0)
+
+	// water: documentation; failure here is fail-open (skill already landed,
+	// doc_status stays pending / bundle stays nail_only) -- the final
+	// acceptance still runs (documented is not acceptance-mandatory).
+	waterOut, werr := p.llmPhase(ctx, r, "water", "documenting", "", p.waterPrompt(fireOut))
+	if werr != nil {
+		log.Warn("water phase failed; bundle stays nail_only", slog.String("error", werr.Error()))
+		p.finalAcceptance(ctx, r, log)
+		return errJobConcluded
+	}
+	docPayload := *payload
+	docPayload.DocStatus = "complete"
+	docPayload.BundleState = "full"
+	if err := p.putObject(ctx, r, "doc.md", []byte(waterOut)); err != nil {
+		log.Warn("doc upload failed; bundle stays nail_only", slog.String("error", err.Error()))
+		p.finalAcceptance(ctx, r, log)
+		return errJobConcluded
+	}
+	if err := p.report(ctx, r, PhaseReport{Phase: "documenting", Node: "water", State: "ok",
+		Flag: FlagDocumented, SkillPayload: &docPayload}); err != nil {
+		log.Warn("water report failed", slog.String("error", err.Error()))
+	}
+
+	if p.Cfg.VoidEnabled {
+		// void (self-evolution) is disabled in v0.2; placeholder trace only.
+		_ = p.report(ctx, r, PhaseReport{Phase: "documenting", Node: "void", State: "ok",
+			Summary: map[string]any{"skipped": true}})
+	}
+
+	// Final acceptance (验令台·交付验收): the control plane verifies the
+	// completion-flag set is whole before the loop counts as complete.
+	p.finalAcceptance(ctx, r, log)
+	return errJobConcluded
+}
+
+// materialQuery picks the yard search query: the wind spec's explicit
+// `material_query:` line when present (the smith derives keywords from its
+// required-materials checklist, forge_order_loop_spec §8.3), the intent
+// brief otherwise. Output is capped at 200 runes.
+func materialQuery(windOut, intent string) string {
+	query := intent
+	for _, line := range strings.Split(windOut, "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*` "))
+		if rest, ok := strings.CutPrefix(line, "material_query:"); ok {
+			if rest = strings.Trim(strings.TrimSpace(rest), "`"); rest != "" {
+				query = rest
+				break
+			}
+		}
+	}
+	if runes := []rune(query); len(runes) > 200 {
+		query = string(runes[:200])
+	}
+	return query
+}
+
+// retrieveMaterials queries the materials yard (hybrid retrieval lives in
+// the control plane, forge_order_loop_spec §9.4).
+func (p *Pipeline) retrieveMaterials(ctx context.Context, query string) ([]MaterialHit, error) {
+	return p.Control.SearchMaterials(ctx, query, "", 5)
+}
+
+// reportMaterialGaps lands the confirm supervisor's quality-source gap
+// report into the control plane's ticket pool (forge_order_loop_spec
+// §10.2). Best-effort bypass: a control-plane failure is WARN-only --
+// recurring gaps re-surface on later forges and the aggregation counter
+// compensates for lost reports.
+func (p *Pipeline) reportMaterialGaps(ctx context.Context, r *run, verdict planVerdict, log *slog.Logger) {
+	gaps := verdict.MaterialGaps
+	if len(gaps) == 0 && !verdict.MaterialsSufficient {
+		// Older verdict shapes: fold the insufficiency reject's missing
+		// list into the same pool so re-ore demand is never lost.
+		for _, missing := range verdict.MissingMaterials {
+			gaps = append(gaps, MaterialGap{Domain: "general", Gap: missing,
+				Detail: "confirm rejected the forge: insufficient materials"})
+		}
+	}
+	if len(gaps) == 0 {
+		return
+	}
+	if err := p.Control.ReportMaterialGaps(ctx, r.forgeID, gaps); err != nil {
+		log.Warn("material gap report failed (bypass; not blocking the forge)",
+			slog.Int("gaps", len(gaps)), slog.String("error", err.Error()))
+		return
+	}
+	log.Info("material gaps reported", slog.Int("gaps", len(gaps)))
+}
+
+// renderMaterials renders hits into the structured, id-cited prompt block:
+// under the transformer paradigm these blocks are the only permitted
+// domain-content sources besides the user's intent, and the cited ids feed
+// fire's provenance section and earth's provenance audit (§8).
+func renderMaterials(hits []MaterialHit) string {
+	if len(hits) == 0 {
+		return "(no materials retrieved from the yard for this query)"
+	}
+	var b strings.Builder
+	b.WriteString("Retrieved materials (cite by material id; these plus the user's intent are the only permitted domain-content sources):\n")
+	for _, hit := range hits {
+		body := hit.Content
+		if strings.TrimSpace(body) == "" {
+			body = hit.Excerpt
+		}
+		fmt.Fprintf(&b, "--- material id=%s category=%s source=%s title=%q ---\n%s\n",
+			hit.ID, hit.Category, hit.Source, hit.Title, strings.TrimSpace(body))
+	}
+	return b.String()
+}
+
+func hitIDs(hits []MaterialHit) []string {
+	ids := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.ID)
+	}
+	return ids
+}
+
+// selectHits filters the retrieval set down to the supervisor's selection
+// (§9.6 rerank). applied=false (caller keeps the full set) when the
+// verdict carried no selection or none of the ids matched.
+func selectHits(hits []MaterialHit, selection []SelectedMaterial) ([]MaterialHit, bool) {
+	if len(selection) == 0 {
+		return hits, false
+	}
+	wanted := make(map[string]bool, len(selection))
+	for _, sel := range selection {
+		wanted[sel.ID] = true
+	}
+	var out []MaterialHit
+	for _, hit := range hits {
+		if wanted[hit.ID] {
+			out = append(out, hit)
+		}
+	}
+	if len(out) == 0 {
+		return hits, false
+	}
+	return out, true
+}
+
+// finalAcceptance asks the control plane for the terminal completeness
+// verdict; a failed verdict is operator territory (billing already
+// settled), so the worker only logs it.
+func (p *Pipeline) finalAcceptance(ctx context.Context, r *run, log *slog.Logger) {
+	res, err := p.Control.Acceptance(ctx, r.forgeID)
+	if err != nil {
+		log.Warn("final acceptance call failed", slog.String("error", err.Error()))
+		return
+	}
+	if res.AcceptanceState != "accepted" {
+		log.Warn("final acceptance failed; operator triage required",
+			slog.String("acceptance_state", res.AcceptanceState),
+			slog.Any("missing_flags", res.MissingFlags))
+		return
+	}
+	log.Info("final acceptance passed", slog.String("acceptance_state", res.AcceptanceState))
+}
+
+// llmCall runs one LLM call with the started callback, the error callback
+// on failure, and token accounting. The caller sends the ok report (its
+// flag/summary may depend on the parsed verdict) via okAndGate.
+func (p *Pipeline) llmCall(ctx context.Context, r *run, node, phase string, messages []ChatMessage) (string, *Tokens, error) {
+	if err := p.report(ctx, r, PhaseReport{Phase: phase, Node: node, State: "started"}); err != nil {
+		return "", nil, err
+	}
+	start := time.Now()
+	resp, err := p.LLM.ChatCompletion(ctx, ChatRequest{
+		Model:     p.Cfg.Model,
+		Messages:  messages,
+		MaxTokens: p.Cfg.AtomMaxTokens,
+	})
+	dur := time.Since(start)
+	if err != nil {
+		p.Metrics.Phase(node, "error", dur)
+		_ = p.report(ctx, r, PhaseReport{Phase: phase, Node: node, State: "error",
+			Summary: map[string]any{"error": err.Error()}})
+		return "", nil, err
+	}
+	cost := costUSD(resp.Usage)
+	r.tokensSpent += resp.Usage.Total()
+	r.budgetSpent += resp.Usage.Billable()
+	r.costUSD += cost
+	p.Metrics.LLMUsage(node, resp.Usage, cost)
+	p.Metrics.Phase(node, "ok", dur)
+	return resp.Content, &Tokens{
+		PromptTokens:          resp.Usage.PromptTokens,
+		CompletionTokens:      resp.Usage.CompletionTokens,
+		PromptCacheHitTokens:  resp.Usage.PromptCacheHitTokens,
+		PromptCacheMissTokens: resp.Usage.PromptCacheMissTokens,
+		Model:                 resp.Model,
+		CostUSD:               cost,
+	}, nil
+}
+
+// okAndGate sends the ok report (with the optional completion flag) and
+// then applies the L1 cumulative hard gate (FORGE_DOMAIN_RESOLUTION R4).
+func (p *Pipeline) okAndGate(ctx context.Context, r *run, node, phase, flag string, tok *Tokens, extra map[string]any) error {
+	summary := map[string]any{"tokens_spent": r.tokensSpent, "budget_spent": r.budgetSpent}
+	for k, v := range extra {
+		summary[k] = v
+	}
+	if err := p.report(ctx, r, PhaseReport{Phase: phase, Node: node, State: "ok",
+		Flag: flag, Tokens: tok, Summary: summary}); err != nil {
+		return err
+	}
+	if budget := p.budget(r.kind); budget > 0 && r.budgetSpent > budget {
+		p.Metrics.TokenGateRejected("l1")
+		return fmt.Errorf("token budget exceeded: billable=%d raw=%d budget=%d: %w",
+			r.budgetSpent, r.tokensSpent, budget, errTokenBudget)
+	}
+	return nil
+}
+
+// llmPhase is the simple form: call + ok report + gate in one step.
+func (p *Pipeline) llmPhase(ctx context.Context, r *run, node, phase, flag string, messages []ChatMessage) (string, error) {
+	content, tok, err := p.llmCall(ctx, r, node, phase, messages)
+	if err != nil {
+		return "", err
+	}
+	if err := p.okAndGate(ctx, r, node, phase, flag, tok, nil); err != nil {
+		return "", err
+	}
+	return content, nil
+}
+
+var errTokenBudget = errors.New("ErrTokenBudgetExceeded")
+
+func (p *Pipeline) budget(kind string) int {
+	if kind == "free" {
+		return p.Cfg.FreeForgeTokenBudget
+	}
+	return p.Cfg.ForgeTokenBudget
+}
+
+// fail releases the reservation through the control plane (worker never
+// touches the wallet) and reports the terminal failed phase.
+func (p *Pipeline) fail(ctx context.Context, r *run, node, phase, reason string, cause error, log *slog.Logger) error {
+	if errors.Is(cause, errTokenBudget) {
+		reason = "token_budget_exceeded"
+	}
+	action := "release"
+	if r.kind == "free" {
+		action = "release_free"
+	}
+	_, berr := p.Control.Billing(ctx, r.forgeID, action, r.forgeID+":"+action+":1")
+	switch {
+	case berr == nil:
+		p.Metrics.BillingAction(action, "ok")
+	case errors.Is(berr, ErrBillingNotHeld):
+		p.Metrics.BillingAction(action, "not_held") // already released/committed: idempotent
+	case errors.Is(berr, ErrBillingUnknown):
+		p.Metrics.BillingAction(action, "unknown")
+	default:
+		p.Metrics.BillingAction(action, "error")
+		log.Error("billing release failed; redelivering", slog.String("error", berr.Error()))
+		return fmt.Errorf("billing release: %w", berr)
+	}
+	if err := p.report(ctx, r, PhaseReport{Phase: "failed", Node: "fail_release", State: "ok",
+		Terminal: true, FailReason: reason,
+		Summary: map[string]any{"failed_node": node, "failed_phase": phase, "cause": cause.Error()}}); err != nil {
+		return err
+	}
+	log.Info("forge failed", slog.String("reason", reason), slog.Int("tokens_spent", r.tokensSpent))
+	return errJobConcluded
+}
+
+// commit performs the engrave billing commit with disposition handling.
+func (p *Pipeline) commit(ctx context.Context, r *run, log *slog.Logger) error {
+	action := "commit"
+	if r.kind == "free" {
+		action = "commit_free"
+	}
+	_, err := p.Control.Billing(ctx, r.forgeID, action, r.forgeID+":"+action+":1")
+	switch {
+	case err == nil:
+		p.Metrics.BillingAction(action, "ok")
+		return nil
+	case errors.Is(err, ErrBillingNotHeld), errors.Is(err, ErrBillingUnknown):
+		// Re-read truth: committed means a previous delivery already landed it.
+		bs, serr := p.Control.BillingState(ctx, r.forgeID)
+		if serr == nil && bs.State == "committed" {
+			p.Metrics.BillingAction(action, "ok")
+			return nil
+		}
+		p.Metrics.BillingAction(action, "not_held")
+		log.Warn("commit rejected; reservation gone", slog.String("error", err.Error()))
+		return errJobConcluded
+	default:
+		p.Metrics.BillingAction(action, "error")
+		return fmt.Errorf("billing commit: %w", err)
+	}
+}
+
+func (p *Pipeline) report(ctx context.Context, r *run, rep PhaseReport) error {
+	r.seq++
+	rep.PhaseSeq = r.seq
+	if err := p.Control.ReportPhase(ctx, r.forgeID, rep); err != nil {
+		return fmt.Errorf("phase callback %s/%s: %w", rep.Node, rep.State, err)
+	}
+	return nil
+}
+
+// uploadBundle writes the artifact bundle to the object store under a
+// deterministic key and returns the engrave skill payload.
+func (p *Pipeline) uploadBundle(ctx context.Context, r *run, windOut, fireOut string) (*SkillPayload, error) {
+	name := skillName(r.intentBrief)
+	manifest := map[string]any{
+		"name":     name,
+		"version":  "1.0.0",
+		"forge_id": r.forgeID,
+		"entry":    "skill.md",
+		"spec":     windOut,
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.putObject(ctx, r, "manifest.json", manifestJSON); err != nil {
+		return nil, err
+	}
+	if err := p.putObject(ctx, r, "skill.md", []byte(fireOut)); err != nil {
+		return nil, err
+	}
+	bundle, err := json.Marshal(map[string]any{
+		"manifest": manifest,
+		"files":    map[string]string{"skill.md": fireOut},
+	})
+	if err != nil {
+		return nil, err
+	}
+	artifactRef := p.objectKey(r, "bundle.json")
+	if err := p.putObject(ctx, r, "bundle.json", bundle); err != nil {
+		return nil, err
+	}
+	return &SkillPayload{
+		Name:        name,
+		Version:     "1.0.0",
+		Manifest:    manifest,
+		ArtifactRef: artifactRef,
+		DocStatus:   "pending",
+		BundleState: "nail_only",
+	}, nil
+}
+
+func (p *Pipeline) objectKey(r *run, file string) string {
+	prefix := p.Cfg.ArtifactBucketPrefix
+	if prefix == "" {
+		prefix = "skills"
+	}
+	return fmt.Sprintf("%s/%s/%s", prefix, r.forgeID, file)
+}
+
+func (p *Pipeline) putObject(ctx context.Context, r *run, file string, body []byte) error {
+	contentType := "application/json"
+	if strings.HasSuffix(file, ".md") {
+		contentType = "text/markdown"
+	}
+	return p.Store.Put(ctx, p.objectKey(r, file), body, contentType)
+}
+
+func costUSD(u Usage) float64 {
+	hit := u.PromptCacheHitTokens
+	if hit > u.PromptTokens {
+		hit = u.PromptTokens
+	}
+	miss := u.PromptTokens - hit
+	return float64(miss)*priceInputPerM/1e6 +
+		float64(hit)*priceInputHitPerM/1e6 +
+		float64(u.CompletionTokens)*priceOutputPerM/1e6
+}
+
+// unfence strips a wrapping markdown code fence (```json ... ```) that
+// chat models commonly emit around JSON verdicts.
+func unfence(s string) string {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "```") {
+		return s
+	}
+	s = strings.TrimPrefix(s, "```")
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	if i := strings.LastIndex(s, "```"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+// clip rune-safely truncates s for log/summary excerpts.
+func clip(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max]) + "..."
+}
+
+// SelectedMaterial is one entry of the confirm supervisor's ore selection
+// (forge_order_loop_spec §9.6 rerank).
+type SelectedMaterial struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
+// planVerdict is the confirm supervisor's structured routing conclusion
+// (forge_order_loop_spec §8.3 + §9.6): the LLM routes per the operation
+// manual, Go only executes the hard transitions.
+type planVerdict struct {
+	Confirmed           bool
+	MaterialsSufficient bool
+	MissingMaterials    []string
+	SelectedMaterials   []SelectedMaterial
+	// MaterialGaps is the §10.2 gap report: quality-limiting ore gaps
+	// named even when the forge is approved (lenient: absent = none).
+	MaterialGaps []MaterialGap
+}
+
+// parsePlanVerdict parses the confirm supervisor's verdict. Non-JSON
+// output is treated as confirmed/sufficient unless it carries the explicit
+// reject tokens (mirrors the lenient auditVerdict posture); a JSON verdict
+// without the materials_sufficient field defaults to sufficient and a
+// missing selected_materials field means "use everything", so older
+// verdict shapes keep flowing.
+func parsePlanVerdict(confirmOut string) planVerdict {
+	var verdict struct {
+		PlanVerdict struct {
+			Confirmed           bool               `json:"confirmed"`
+			MaterialsSufficient *bool              `json:"materials_sufficient"`
+			MissingMaterials    []string           `json:"missing_materials"`
+			SelectedMaterials   []SelectedMaterial `json:"selected_materials"`
+			MaterialGaps        []MaterialGap      `json:"material_gaps"`
+		} `json:"plan_verdict"`
+	}
+	if err := json.Unmarshal([]byte(unfence(confirmOut)), &verdict); err != nil {
+		return planVerdict{
+			Confirmed:           !strings.Contains(confirmOut, "PLAN_REJECT"),
+			MaterialsSufficient: !strings.Contains(confirmOut, "MATERIALS_INSUFFICIENT"),
+		}
+	}
+	sufficient := true
+	if verdict.PlanVerdict.MaterialsSufficient != nil {
+		sufficient = *verdict.PlanVerdict.MaterialsSufficient
+	}
+	return planVerdict{
+		Confirmed:           verdict.PlanVerdict.Confirmed,
+		MaterialsSufficient: sufficient,
+		MissingMaterials:    verdict.PlanVerdict.MissingMaterials,
+		SelectedMaterials:   verdict.PlanVerdict.SelectedMaterials,
+		MaterialGaps:        verdict.PlanVerdict.MaterialGaps,
+	}
+}
+
+// auditVerdict parses the earth auditor's reply into pass/fail plus the
+// critique that R5 mandates feeding back into the next fire attempt.
+// The critique is accepted both inside audit_verdict and at the top level.
+func auditVerdict(earthOut string) (bool, string) {
+	var verdict struct {
+		AuditVerdict struct {
+			Passed   bool   `json:"passed"`
+			Critique string `json:"critique"`
+		} `json:"audit_verdict"`
+		Critique string `json:"critique"`
+	}
+	if err := json.Unmarshal([]byte(unfence(earthOut)), &verdict); err != nil {
+		// Non-JSON audit output: treat as pass unless it flags failure;
+		// the raw output then doubles as the reforge critique.
+		if strings.Contains(earthOut, "AUDIT_FAIL") {
+			return false, earthOut
+		}
+		return true, ""
+	}
+	critique := verdict.AuditVerdict.Critique
+	if critique == "" {
+		critique = verdict.Critique
+	}
+	return verdict.AuditVerdict.Passed, critique
+}
+
+func skillName(intent string) string {
+	intent = strings.TrimSpace(intent)
+	if len(intent) > 40 {
+		intent = intent[:40]
+	}
+	name := strings.Map(func(c rune) rune {
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+			return c
+		case c >= 'A' && c <= 'Z':
+			return c + ('a' - 'A')
+		case c == ' ' || c == '-' || c == '_':
+			return '-'
+		default:
+			return -1
+		}
+	}, intent)
+	name = strings.Trim(name, "-")
+	if name == "" {
+		name = "skill"
+	}
+	return name
+}
+
+// systemFor assembles one domain's system prompt per the FORGE_RUNTIME §3.1
+// contract: the Tier0 block (theory + manual) comes first and is byte-stable
+// across every domain and forge -- that shared prefix is what the DeepSeek
+// prompt-cache keys on -- and the per-domain action instruction (the only
+// varying part, including fire's attempt counter) is appended after it.
+func (p *Pipeline) systemFor(action string) string {
+	if p.Tier0.System == "" {
+		return action
+	}
+	return p.Tier0.System + "\n\n" + action
+}
+
+// windPrompt: intent -> forge spec under the transformer paradigm
+// (forge_order_loop_spec §8.2). Manual anchors: required-materials
+// checklist = OPERATION_MANUAL_v0_4 §4 Step 2 (ore selection moved forward
+// into the spec); delivery-form/caliber declarations = v0.3 §0.16
+// Ω6 (ambiguity -> pick default and declare) / Ω8 (omissions declared with
+// rationale) / Ω9 (audience explicit). v0.2 has no interactive channel, so
+// the mandatory-clarification list degrades to explicit declared
+// assumptions instead of questions.
+func (p *Pipeline) windPrompt(intent string) []ChatMessage {
+	return []ChatMessage{
+		{Role: "system", Content: p.systemFor(
+			"You are the wind domain: apply the cognitive atomic theory and operation manual above to clarify the user's intent into a forge spec (A1 inputs, target content plane, acceptance shape). " +
+				"The forge is a transformation of yard materials plus the user's own brief -- never invention -- so the spec MUST contain: " +
+				"(1) Required materials checklist: every domain-knowledge type this nail needs, one line each, marked [yard] when it must come from the materials yard or [intent] when the user's brief already carries it (operation manual ore-selection step). " +
+				"When the deliverable is a human-read medium (deck, report, page, document), the checklist MUST additionally include presentation-craft quality sources as [yard] lines: visual/design judgment rules, copy style-and-voice rules, and chart/diagram construction rules -- presentation quality is domain knowledge too, not a styling afterthought. " +
+				"(2) Delivery form and caliber declarations: delivery form (plan vs finished artifact), audience, time boundary, measurement caliber -- for each unknown, pick the manual default and declare the assumption explicitly with a one-line rationale; silent defaults are forbidden (Ω6/Ω8/Ω9). " +
+				"(3) A single line starting exactly with `material_query: ` followed by yard-search keywords derived from the [yard] checklist items. phase=wind")},
+		{Role: "user", Content: intent},
+	}
+}
+
+// Nail output contract (站主 2026-06-11 + 2026-06-12 transformer ruling):
+// the forged nail must be directly consumable by a downstream agent that
+// has NOT preloaded the atomic theory -- self-contained, with an inline
+// symbol legend, natural language coexisting with structured blocks, never
+// bare compact symbols -- and its domain content must be a traceable
+// distillation of the supplied sources. Manual anchors per clause:
+// audience layering = v0.3 §0.16 Ω9 + Ω3 (envelope is accompanying
+// metadata, never deliverable body); provenance = Ω3 + v0_4 §4 Step 2
+// (record source + role); acceptance-criteria alignment = Ω1 (judge
+// criteria must verify the task outcome); scope exclusions = Ω8 (omission
+// declared with rationale, only beyond the capability boundary).
+//
+// NOTE for the mock adapter: MockDeepSeek routes on the explicit
+// "phase=<node>" marker (ContainsPhase), so prose below may mention other
+// domain words without misrouting.
+const fireNailContract = " Output contract -- the nail must be agent-consumable without this theory preloaded: " +
+	"(1) produce a self-contained markdown nail with explicit sections: Intent & Scope (what it does, when to apply, when not to -- scope exclusions ONLY for items beyond the nail's capability boundary, each with a one-line rationale; never exclude what a competent baseline would cover); " +
+	"Symbol & Term Legend (every theory symbol, transform type, state name, content-plane letter or Ω/Π postulate used ANYWHERE in the nail -- body, metadata sections and envelope lines included -- gets its own one-line plain-language entry here; pointing the reader to upstream or external contracts instead of an inline entry is forbidden); " +
+	"Inputs & Outputs (each field with a natural-language description); " +
+	"Execution Steps (numbered, plain language, structured blocks allowed); " +
+	"Acceptance Criteria (each criterion verifies the task outcome at the declared caliber and audience -- e.g. correct period filtering -- never implementation convenience like raw sums); " +
+	"Failure Handling & Escalation; " +
+	"Style & Voice (REQUIRED whenever the nail produces or templates human-read deliverables -- decks, reports, pages, documents): distil from the retrieved style/voice/design quality sources a positive paradigm (what good copy and visuals look like for this audience) plus the negative list (banned filler vocabulary, banned visual cliches); when the retrieval set carries no such quality source, state that degradation explicitly in this section instead of silently omitting it; " +
+	"Provenance (metadata section, last: map each content-bearing section to its sources as `[source: material <id>]`, `[source: user intent]`, or `[source: structural]` for purely organisational content). " +
+	"(2) Never emit bare compact symbols or unannotated yaml/json: every structured block coexists with prose explanation, and any notation not covered by the legend is forbidden. " +
+	"(3) Audience layering: agent-protocol fields (envelope, confidence, omission declarations, provenance) live in metadata sections of the nail; any deliverable the nail instructs an agent to produce for humans must be free of theory symbols and protocol fields -- when the nail templates a human-facing deliverable, the template carries no protocol vocabulary. " +
+	"(4) Presentation-craft exemption to the zero-invention rule: the no-invention discipline bans unsourced DOMAIN facts and data, never the construction of presentation form. Building charts, diagrams, layouts and visual structures FROM data already present in the materials or the user's brief is craft, not invention -- do it whenever the deliverable's message names a comparison, trend, composition, flow or structure; every number or fact inside the visual still traces to its source. Excluding visualization from scope on provenance grounds is a capability-boundary misdraw and forbidden."
+
+// confirmPrompt is the supervisor (judge-only, manual: 监工LLM) plan
+// confirmation extended with the ore-inspection duty (溯料台 +验令台
+// order-review, forge_order_loop_spec §8.2) and the rerank duty (§9.6):
+// it judges plan coherence AND materials sufficiency AND names the ore
+// actually worth smelting; Go consumes only the structured verdict.
+func (p *Pipeline) confirmPrompt(intent, spec, materials string) []ChatMessage {
+	return []ChatMessage{
+		{Role: "system", Content: p.systemFor(
+			"You are the plan-confirmation supervisor: judge only, never produce. Apply the operation manual SOP above to judge three things. " +
+				"(1) Plan coherence: the forge spec is coherent with the user's intent, in scope, and carries explicit delivery-form/audience/caliber declarations (no silent defaults). " +
+				"(2) Materials sufficiency: the forge is a transformation -- the smith must not author domain knowledge. Route every item of the spec's required-materials checklist through the manual-sanctioned sources: covered by a retrieved material; or carried by the user's intent text itself (manual precedent: the requirement document is the ore); or pure generic method/structure derivable by the five-step deduction without domain ore (manual precedent: deduction works without yard ore for method-only nails). " +
+				"An item that none of the three routes covers would force the smith to invent domain content: judge materials_sufficient=false and name each gap in missing_materials (what ore the yard needs before this forge can run). " +
+				"(3) Ore selection: the retrieved materials are recall candidates, not a curated set -- list in selected_materials ONLY the ones whose content this forge should actually smelt (id + one-line reason each); the smith will see only your selection, so leave out off-topic or redundant ore and never select what the spec does not need. " +
+				"(4) Gap discovery (report even when you approve): name in material_gaps every quality-source TYPE whose absence from the yard will limit this nail's quality -- e.g. missing positive style-and-voice paradigms, missing chart-construction judgment rules, missing domain caliber anchors. Each entry: domain = a short lowercase domain slug for this intent's field, gap = the missing quality-source type in one phrase, detail = one sentence on why it limits quality. An adequately stocked yard means an empty list -- never invent gaps to fill the field. When you reject for insufficiency, ALSO express each missing_materials item as a material_gaps entry with its domain. " +
+				"Reply JSON {\"plan_verdict\":{\"confirmed\":bool,\"materials_sufficient\":bool,\"missing_materials\":[string],\"selected_materials\":[{\"id\":string,\"reason\":string}],\"material_gaps\":[{\"domain\":string,\"gap\":string,\"detail\":string}],\"reason\":string}}. phase=confirm")},
+		{Role: "user", Content: "intent:\n" + intent + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials},
+	}
+}
+
+// firePrompt is the transformer contract (站主 2026-06-12: 「deepseek只是
+// 转换器」). Manual anchors: ore-dressing four steps 分拣/筛选/碾碎/熔炼
+// (BLUEPRINT: the yard ore is sorted, sifted, crushed and smelted into the
+// nail -- the canonical "reference the yard, then transform" procedure);
+// five-step deduction + Ω defaults (v0.3 §0.5/§0.16); fireNailContract
+// carries the per-clause anchors.
+func (p *Pipeline) firePrompt(intent, spec, materials string, attempt int, critique string) []ChatMessage {
+	user := "intent:\n" + intent + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials
+	if attempt > 0 && critique != "" {
+		// R5 critique reforge. The feedback rides the user turn so the
+		// Tier0+action system prefix stays byte-stable for the prompt cache.
+		user += "\n\naudit critique of the previous attempt (this is a reforge -- fix every violation listed):\n" + critique
+	}
+	return []ChatMessage{
+		{Role: "system", Content: p.systemFor(fmt.Sprintf(
+			"You are the fire domain: forge the skill content following the operation manual SOP above (five-step deduction, CEA/Ω defaults, canonical skeleton). "+
+				"Transformer contract: you convert ore, you do not author it. The retrieved materials plus the user's intent text are the ONLY permitted sources of domain knowledge -- apply the manual's ore-dressing steps to them (sort by content plane, sift out the unusable, crush into sub-chains, smelt into the nail's sections) and cite each material by its id. "+
+				"Your own knowledge may shape structure, organisation and wording only; it must never contribute a domain assertion. A domain claim that appears in neither the materials nor the intent must not appear in the nail.%s phase=fire attempt=%d", fireNailContract, attempt))},
+		{Role: "user", Content: user},
+	}
+}
+
+// earthPrompt: theory-conformance audit extended with the provenance
+// dimension (transformer paradigm, forge_order_loop_spec §8.2). Manual
+// anchors: cognitive purity at the forge->warehouse gate (BLUEPRINT 观火台)
+// re-read as source purity; Ω3 provenance; effectiveness over form (Ω1
+// judge criteria + v0_4 §12 anti-patterns); audience layering (Ω9).
+// The audit input carries the same materials block fire saw, so the
+// auditor can trace assertions to cited ore.
+func (p *Pipeline) earthPrompt(fireOut, intent, materials string) []ChatMessage {
+	return []ChatMessage{
+		{Role: "system", Content: p.systemFor(
+			"You are the earth domain: audit the forged skill strictly against the cognitive atomic theory above as the conformance criteria (atom structure M1/M6, state-chain law A3, content-plane transform law A5, three-layer separation A6, Ω postulates). " +
+				"Additionally fail the audit when the artifact is not self-contained for a downstream agent without the theory preloaded: bare compact symbols, theory notation lacking an inline symbol/term legend, a theory symbol used anywhere in the nail (metadata and envelope lines included) without its own legend entry, a legend that defers to upstream/external contracts instead of explaining inline, or missing any of intent/applicability, execution steps, acceptance criteria, failure handling. " +
+				"Provenance audit (the forge may only transform the supplied sources): spot-check the artifact's domain assertions against its Provenance section and the materials/intent supplied in the input -- a domain assertion that traces to neither a cited material id nor the user's intent is fabricated ore: fail. A missing or unverifiable Provenance section also fails. Presentation-craft exemption: charts, diagrams and layout structures constructed from data already present in the supplied sources are craft, not fabrication -- audit the numbers inside them for provenance, never the construction itself. " +
+				"Effectiveness audit: fail when an acceptance criterion verifies implementation convenience instead of the task outcome at the declared caliber/audience, and when the domain method itself contradicts the supplied materials. " +
+				"Audience layering: fail when agent-protocol fields (envelope/confidence/omission/provenance vocabulary) leak into a human-facing deliverable template inside the nail. " +
+				"Aesthetic / anti-slop audit (human-read deliverables and their templates): judge against the style/voice/design quality sources in the supplied materials -- fail when the copy leans on the banned filler vocabulary those sources list (empty intensifiers, buzzword verbs, parallel-triad drama) or the visuals reproduce the banned cliches (default purple gradients, emoji-as-icons, uniform rounded-card grids, label-only titles); when the materials carry no style/voice quality source, audit this dimension leniently and note the missing source in the critique instead of failing. " +
+				"Severity calibration: fail ONLY on violations that materially break theory conformance, source traceability or downstream usability. When the nail is self-contained, traceable and complete and the remaining findings are minor labeling or stylistic nits, pass and list those nits in the critique instead of failing. " +
+				"Reply JSON {\"audit_verdict\":{\"passed\":bool,\"critique\":string}} -- critique is required when passed=false: a short actionable list of every violation (including each untraceable assertion), so the next forge attempt can fix them. phase=earth")},
+		{Role: "user", Content: "artifact:\n" + fireOut + "\n\nintent:\n" + intent + "\n\nmaterials supplied to the forge:\n" + materials},
+	}
+}
+
+func (p *Pipeline) waterPrompt(fireOut string) []ChatMessage {
+	return []ChatMessage{
+		{Role: "system", Content: p.systemFor(
+			"You are the water domain: write user-facing documentation for the forged skill. The doc must read standalone: plain-language description of what the skill does, how to invoke it, inputs/outputs, and a definition for any theory term or symbol it mentions -- no unexplained notation. phase=water")},
+		{Role: "user", Content: fireOut},
+	}
+}

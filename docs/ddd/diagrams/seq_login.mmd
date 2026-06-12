@@ -1,0 +1,77 @@
+%% ─────────────────────────────────────────────────────────────────────────
+%% windborne · Login Sequence (L2 gap-fix v3 · a6 tactical) · medium=mermaid_sequence
+%% S1 GAP · 3 login providers: independent account+password / wallet signature / WeChat OAuth.
+%% Wallet login uses a NONCE challenge + one-time consumption to defeat signature replay.
+%% NonceStore is a domain port (issue + consumeOnce). Events past-tense + EventMetadata.
+%% No mid-dot in labels. No semicolon in labels. One arrow convention.
+%% ─────────────────────────────────────────────────────────────────────────
+sequenceDiagram
+    autonumber
+    actor User
+    participant GW as Gateway
+    participant ACC as Account Identity
+    participant NS as NonceStore (domain port)
+    participant WX as WeChat OAuth (external)
+    participant ACLX as [ACL] WeChatProvider
+    participant BUS as NATS JetStream (outbox)
+
+    rect rgb(232,240,254)
+    Note over User,ACC: Provider 1 password (independent account)
+    User->>GW: POST /v1/auth/login {email, password}
+    GW->>ACC: authenticate(password credential)
+    ACC->>ACC: Account.verifyPassword(hash) [INV constant-time compare]
+    alt valid and account active
+        ACC-->>GW: identityRef
+        GW-->>User: 200 JWT
+    else invalid or suspended
+        ACC-->>User: 401 invalid OR 403 suspended
+    end
+    end
+
+    rect rgb(255,247,230)
+    Note over User,NS: Provider 2 wallet signature (nonce challenge, one-time anti-replay)
+    User->>GW: GET /v1/auth/wallet/nonce {address}
+    GW->>ACC: issueChallenge(address)
+    ACC->>NS: NonceStore.issue(address) [INV single-use, short TTL]
+    NS-->>ACC: nonce
+    ACC-->>User: nonce (to sign)
+    User->>GW: POST /v1/auth/wallet/verify {address, nonce, signature}
+    GW->>ACC: verifyWalletLogin(address, nonce, signature)
+    ACC->>NS: NonceStore.consumeOnce(address, nonce) [INV reject if already consumed or expired]
+    alt nonce already used or expired
+        NS-->>ACC: rejected
+        ACC-->>User: 401 replay rejected (stale nonce)
+    else nonce valid and consumed
+        NS-->>ACC: ok (now burned)
+        ACC->>ACC: recover signer from signature [INV signer equals address]
+        alt signature recovers to address
+            ACC-->>GW: identityRef (provider=wallet)
+            GW-->>User: 200 JWT
+        else mismatch
+            ACC-->>User: 401 signature mismatch
+        end
+    end
+    end
+
+    rect rgb(232,251,232)
+    Note over User,WX: Provider 3 WeChat OAuth (external via ACL)
+    User->>GW: GET /v1/auth/wechat/start
+    GW->>WX: redirect to WeChat authorize
+    WX-->>User: user approves, redirect with code
+    User->>GW: GET /v1/auth/wechat/callback {code}
+    GW->>ACC: loginWithWeChat(code)
+    ACC->>ACLX: exchange(code)
+    ACLX->>WX: code to openid + unionId
+    WX-->>ACLX: {openid, unionId}
+    ACLX-->>ACC: Identity {provider=wechat, providerUid=openid, unionId}
+    alt identity already linked to an account
+        ACC-->>GW: existing account identityRef
+    else first time
+        ACC->>ACC: Account.register(wechat identity) [INV unique(provider, providerUid)]
+        ACC-->>BUS: AccountRegistered {accountId, provider=wechat}
+        ACC-->>GW: new account identityRef
+    end
+    GW-->>User: 200 JWT
+    end
+
+    Note over ACC: WeChat SDK lives in account/infra (WeChatProvider adapter). Account domain depends on the ACL port only.
