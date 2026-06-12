@@ -1,0 +1,69 @@
+# CD：生产发布（手动触发，单人站节奏）。
+# 链路 = production_launch §0.3 发布通道：SSH 到生产机 git pull + 本地构建，
+# 全部闸门内置于 scripts/release.sh（ci→build→staging 金线→set_tag→rollout→healthz）。
+# Secrets（GitHub Environment "production"，建议加 required reviewers 审批闸）：
+#   PROD_SSH_KEY     部署私钥（生产机 ops 用户 authorized_keys 对应）
+#   PROD_HOST        生产机 IP/域名
+#   PROD_USER        SSH 用户（ops）
+#   PROD_APP_DIR     仓库路径（/home/ops/windborne）
+#   PROD_KNOWN_HOSTS 可选：ssh-keyscan 输出（host key 钉死；缺省 accept-new）
+# 注意：staging 金线 GL-1 为半自动真单——触发后留意 Discord 通知完成人工付款，
+# 或在生产机 .env.staging 设 GL_SKIP 调整范围。
+name: cd-deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 发布的 git ref（分支/tag/sha）
+        required: true
+        default: main
+      skip_staging:
+        description: 跳过 staging 金线闸（整次发布按 confirm_required 处理）
+        type: boolean
+        default: false
+      first_deploy:
+        description: 首次部署（生产栈未运行时）
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 90
+    steps:
+      - name: setup ssh
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "${{ secrets.PROD_KNOWN_HOSTS }}" ]; then
+            printf '%s\n' "${{ secrets.PROD_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            echo "STRICT_OPT=yes" >> "$GITHUB_ENV"
+          else
+            echo "STRICT_OPT=accept-new" >> "$GITHUB_ENV"
+          fi
+
+      - name: release on production host
+        run: |
+          FLAGS=""
+          [ "${{ inputs.skip_staging }}" = "true" ] && FLAGS="$FLAGS --skip-staging"
+          [ "${{ inputs.first_deploy }}" = "true" ] && FLAGS="$FLAGS --first-deploy"
+          ssh -i ~/.ssh/deploy_key \
+              -o StrictHostKeyChecking="$STRICT_OPT" \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+              "set -euo pipefail
+               cd '${{ secrets.PROD_APP_DIR }}'
+               git fetch origin '${{ inputs.ref }}'
+               git checkout --detach FETCH_HEAD
+               scripts/release.sh $FLAGS"

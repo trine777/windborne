@@ -1,0 +1,83 @@
+# CI（ops_and_deploy §6.5 的 GitHub 跑道化 + 补充 lane）。
+# 本地等价命令：make ci（Go vet/test + secret_scan）；web/compose/migrate lane 为 CI 增量。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: go build/vet/test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: build / vet / test
+        working-directory: backend
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./...
+
+  web:
+    name: web typecheck/test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: install / typecheck / test
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+  secret_scan:
+    name: secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: install ripgrep
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
+      - run: scripts/secret_scan.sh
+
+  compose_validate:
+    name: compose config validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      # .env.example 即模板键集；config --quiet 校验 prod/staging 两套叠加渲染
+      - name: validate prod + staging stacks
+        run: |
+          cp .env.example .env
+          docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml config --quiet
+          docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.staging.yml config --quiet
+
+  migrate_dryrun:
+    name: migrate up->down->up dryrun
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      # 脚本自带 throwaway pgvector 容器（runner 原生 docker），与本地跑道同一载体
+      - run: scripts/migrate_dryrun.sh

@@ -1,0 +1,48 @@
+# CD：生产回滚（手动触发）。载体 = scripts/rollback.sh（runbook docs/ops/runbooks/rollback.md）。
+# 不传 tag = 自动回 .env.image_tag.prev（release.sh 写入的上一发布 tag）。
+# Secrets 同 cd-deploy.yml（Environment "production"）。
+name: cd-rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 回滚目标镜像 tag（留空 = 上一发布 tag）
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - name: setup ssh
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "${{ secrets.PROD_KNOWN_HOSTS }}" ]; then
+            printf '%s\n' "${{ secrets.PROD_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            echo "STRICT_OPT=yes" >> "$GITHUB_ENV"
+          else
+            echo "STRICT_OPT=accept-new" >> "$GITHUB_ENV"
+          fi
+
+      - name: rollback on production host
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+              -o StrictHostKeyChecking="$STRICT_OPT" \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+              "set -euo pipefail
+               cd '${{ secrets.PROD_APP_DIR }}'
+               scripts/rollback.sh ${{ inputs.tag }}"
