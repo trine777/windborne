@@ -18,6 +18,7 @@ risk: high
 | dump 文件完整 | `gunzip -t <dump.gz>` exit 0 |
 | postgres 容器健康 | compose ps 该 project 的 postgres 为 running |
 | （生产）当日冷备已存在 | 恢复前脚本自动先做一份当前态 pg_dump（`backups/<db>_prerestore_<ts>.dump.gz`），失败即终止——保证误恢复可逆 |
+| secret 文件独立存在 | `test "$(stat -c '%a %U:%G' /home/ops/windborne/.env)" = "600 ops:ops"` | DB dump 不包含 `.env`；恢复前确认生产 secret 仍由 `/home/ops/windborne/.env` 人工维护 |
 
 ## Steps（脚本内部序）
 
@@ -38,6 +39,8 @@ risk: high
 4. `restore` — `gunzip -c <dump> | pg_restore -U windborne -d <db>`。
 5. `start_apps` — 起服务（启动序自动 migrate up 对齐 schema，ops §2.1）。
 6. `verify` — 服务 healthz 绿。
+
+**secret 恢复纪律**：本剧本只恢复 Postgres 数据，不恢复 `.env`。`WECHATPAY_*`、`BTCPAY_*`、`SMTP_*`、`DISCORD_WEBHOOK_URL`、`BSC_*` 等凭证不得进入 dump 或 `prerestore` artifact；若重建新宿主，先按 `production_launch.md` §2 人工回填 `/home/ops/windborne/.env`，再启动服务。
 
 ## Verify（脚本外，按库追加——agent 必做）
 

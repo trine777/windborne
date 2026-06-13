@@ -1,0 +1,23 @@
+IMAGE_TAG=1034a30efd7207c8c8455b0d8e39cf7156f28d5c
+account running healthy
+admin running healthy
+alertmanager running healthy
+commerce running healthy
+embedding running 
+entitlement running healthy
+forge-worker running healthy
+front-proxy running 
+gateway running healthy
+grafana running healthy
+minio running healthy
+nailforge-control running healthy
+nats running healthy
+payment running healthy
+postgres running healthy
+prometheus running healthy
+web running healthy
+---HTTP---
+gateway:200
+account:200
+payment:200
+web:200

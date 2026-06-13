@@ -202,12 +202,13 @@ backend_eng_spec §5.4 channel 列的 `pagerduty`/`slack` **逐字作废**，原
 |---|---|---|---|
 | 6 业务库 | `scripts/backup_pg.sh`：逐库 `docker compose exec -T postgres pg_dump -Fc -U windborne <db> \| gzip > backups/<db>_<YYYYMMDD>.dump.gz` | 宿主 crontab `30 2 * * *`（nightly） | 30d（脚本尾 `find backups/ -name '*.dump.gz' -mtime +30 -delete`） |
 | minio 数据目录 | `scripts/backup_minio.sh`：`tar -czf backups/minio_<YYYYMMDD>.tar.gz <minio-volume-path>`（artifact 为 immutable blob，热 tar 可接受） | 宿主 crontab `30 3 * * 0`（每周日） | 4 份滚动 |
-| `.env` | 随 §4.3 异地同步加密备份（S7：env 文件 + 异地加密备份） | 变更即备 | — |
+| `.env` | **不进入普通 backup artifact**；如需备份，只做离线加密备份（站主掌握解密材料），恢复时人工回填到 `/home/ops/windborne/.env` | 变更即备 | — |
 
 备份成败出口：脚本以 exit code + 最后写 `backups/.last_ok_<job>` 时间戳文件；prometheus `node`-less 环境下由 payment 域外的简单 textfile 方案延 P1，v0.2 失败由 cron Discord 脚本通知（`scripts/notify_discord.sh`，与 alertmanager 共用 `DISCORD_WEBHOOK_URL`）。
 
 - **RPO**：例行 ≤24h；账本/金额类破坏性迁移点 RPO=0（§4.4 迁移前冷备）。
 - **RTO 目标**：≤2h（单机重建：装 docker → 拉镜像 → 恢复 dump → 起 compose）。
+- **secret 边界**：`backup_pg.sh`/`backup_minio.sh` 产物不得包含 `.env`、微信/BTCPay/SMTP/Discord/BSC 凭证或证书私钥；`.env` 丢失时按 production_launch §2 由站主重新提供并写入生产机，不从普通备份自动恢复。
 
 ### 4.2 恢复 runbook（✅2026-06-12 落地：脚本 `scripts/restore_pg.sh` + 剧本 `docs/ops/runbooks/restore_pg.md`；下列骨架保留为语义正本）
 

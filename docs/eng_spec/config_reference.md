@@ -9,12 +9,30 @@
 
 ## 0. 使用说明
 
-1. **单 `.env` 文件**，置于项目根，docker compose 经 `env_file`/`environment` 注入各容器（O1 单机 compose 定稿；`.env` 本体**绝不入 git**）。
+1. **单 `.env` 文件**，生产环境固定为生产机 `/home/ops/windborne/.env`，docker compose 经 `env_file`/`environment` 注入各容器（O1 单机 compose 定稿；`.env` 本体**绝不入 git**）。
 2. **模板 `.env.example` 由本表生成**（入 git）：必填键留空值 + 行注释来源指针；有默认键写默认值。本表是模板的唯一上游，改键先改本表。
-3. **权限 600**，属主 = 部署用户（SECURITY_DESIGN S7）。
+3. **权限 600**，属主 = 部署用户（生产机为 `ops:ops`，命令见 production_launch §2；SECURITY_DESIGN S7）。
 4. 列约定：**必填?** `✓`=无默认、启动时缺失即 fail-fast；空=有默认可省。**属主服务**=真实读取该键的进程（compose 全量注入，但代码只在属主读取）。时长值单位以「默认值」列字面为准（Go `time.ParseDuration` 形如 `15m`/`900s`；纯数字行单位见说明）。
 5. **每服务容器内注入约定**（对齐骨架 `platform/internal/shared/config/config.go`，骨架不改）：compose 把本表的 `<SVC>_HTTP_ADDR` / `<SVC>_DB_DSN` 分别注入为各容器内的 `HTTP_ADDR` / `DATABASE_URL`；其余键名容器内外一致。
 6. 来源指针缩写：`R3/R4`=FORGE_DOMAIN_RESOLUTION §R3/§R4 · `S1..S7`=SECURITY_DESIGN · `P§n`=eng_spec/payment_integration_spec §n · `EW`=eng_spec/event_wire_spec · `SC§n`=MICROSERVICE_BACKEND_SCOPE · `SD④Cn`=SYSTEM_DESIGN ④C 第 n 条 · `NF§7.1`=services/nailforge/tech_design §7.1 · `BE§5`=eng_spec/backend_eng_spec §5 · `MP§8`=eng_spec/migration_plan §8 · `HF§3`=eng_spec/handoffs §3 · `CFG`=platform/internal/shared/config/config.go 骨架 · `O1..O12`=本波站主授权裁决（任务 COMMON）。
+
+### 0.1 生产凭证存储策略（2026-06-13 裁决）
+
+当前单 VPS 架构不引入 Vault/Doppler/1Password/GitHub Environments 作为运行时 secret store。生产凭证只落生产机 `/home/ops/windborne/.env`，文件权限必须是 `0600`、属主必须是 `ops:ops`，由 Docker Compose 的 `env_file` 注入容器；`.env.example` 只保留键名/空值/注释，不能出现真实值。
+
+证书、私钥等多行材料必须单行化后再写入 `.env`：优先使用 base64 DER（如 `openssl pkcs8 ... -outform DER | base64 | tr -d '\n'`），也可使用代码已支持的单行 PEM/base64 形态。禁止把真实 secret 提交 Git、写进 `.env.example`、暴露给任何 `NEXT_PUBLIC_*`、放入数据库普通业务表、写入日志/指标/截图/PR 描述。备份策略见 §12：普通备份 artifact 不包含 `.env`，如需备份只能做加密离线备份，恢复时人工回填。
+
+以下键统一归类为 `prod-secret`，由站主提供并写入生产 `.env` 后才启用对应通道：
+
+| 类别 | 键 | 未配置/未配齐行为 |
+|---|---|---|
+| WeChat 官方 CNY | `WECHATPAY_MCHID` / `WECHATPAY_APPID` / `WECHATPAY_MCH_SERIAL` / `WECHATPAY_MCH_PRIVATE_KEY` / `WECHATPAY_APIV3_KEY` / `WECHATPAY_WXPUB_KEY` / `WECHATPAY_WXPUB_KEY_ID` | 七键全空时官方微信通道休眠；任一已填但不全时启动拒绝；当前上线不再把 V免签作为必须前置。 |
+| BTCPay / USDT-TRON | `BTCPAY_URL` / `BTCPAY_STORE_ID` / `BTCPAY_API_KEY` / `BTCPAY_WEBHOOK_SECRET` | 未配齐时 TRON USDT 通道休眠/不可下单；`ENV=prod` 严格模式下按 payment 配置校验拒启。 |
+| SMTP | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 未配置时邮件找回通道不可用；dev 可日志降级，prod 严格模式不得把重置码落日志。 |
+| Discord 告警 | `DISCORD_WEBHOOK_URL` | 未配置时 alertmanager 不启用，业务服务不因此强停；填入后单独重启 alertmanager 并实测。 |
+| USDT-BSC | `BSC_RPC_URL` / `BSC_USDT_ADDRESSES` / `BSC_USDT_CONTRACT` / `BSC_CONFIRMATIONS` | `BSC_RPC_URL` 与 `BSC_USDT_ADDRESSES` 未同时配置时 BSC 轨休眠；用户选择 BSC 时返回 ProviderUnavailable/503。 |
+
+多机/多环境扩展时再迁 Vault/Doppler/1Password/GitHub Environments；迁移前不得在 GitHub Actions secrets 与生产机 `.env` 之间建立自动明文同步。
 
 ---
 

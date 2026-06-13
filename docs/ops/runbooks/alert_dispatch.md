@@ -38,10 +38,10 @@ risk: 按告警 severity
 | id | 告警 | 初检 | 处置 | 升级判据 |
 |---|---|---|---|---|
 | A12 | payment_quarantine | payment logs `quarantine` 行（金额错位单） | 禁自动放行 | 立即升级（人工对账面，spec §6） |
-| A13 | failed_provision_surge | VMQ/BTCPay 可达性：`curl -m 5 $VMQ_BASE_URL` 等 | 上游宕 → 等待+30min 复查（poller 兜底）；非宕 → 升级 | 2h 未恢复 → 升级 |
+| A13 | failed_provision_surge | 按启用通道初检：WeChat 官方查 payment 日志/`WECHATPAY_*` presence；BTCPay `curl -m 5 "$BTCPAY_URL"`；BSC `BSC_RPC_URL` JSON-RPC 探活；未启用通道只确认返回 ProviderUnavailable | 上游宕 → 等待+30min 复查（poller 兜底）；缺凭证/配错 → 按 production_launch §2 回填 `.env` 后重启 payment；非宕 → 升级 | 2h 未恢复 → 升级 |
 | A14 | provider_poll_settled | webhook 链路检查：Caddy logs `/webhooks` 是否有到达 | 无自动动作（poller 已兜住结算） | webhook 全静默 >24h → 升级（通道配置疑变） |
 | A15/A16 | provider_poll_errors / slow | 同 A13 初检 | 同 A13 | 同 A13 |
-| A17 | vmq_monitor_down | **page** · 站主手机监控 App 状态（windborne 外部件） | agent 无法触达（外部宿主+手机） | 直接升级站主（仅站主可操作监控 App） |
+| A17 | vmq_monitor_down | 历史兜底轨专用；当前官方微信轨启用时应静默 | 若未启用 V免签则标记为作废告警/配置漂移；若显式启用兜底轨，升级站主检查外部宿主+手机监控 App | 误触发或 30min 未恢复 → 升级 |
 | A18 | webhook_sig_invalid | payment logs 失败签名来源 IP | 无自动动作 | 量大（>20/h）→ 升级（疑似探测攻击，考虑封 IP） |
 | A19-A21 | payout_* / hot_wallet_low | P1 未启用 | — | 若触发即异常 → 升级 |
 

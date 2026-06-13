@@ -21,7 +21,7 @@ risk: high
 | DeepSeek key 池 | **≥2 把异源（不同账号）key**（OPEN_ISSUES §7.11；单 key 可上线但容量减半且无故障转移） |
 | SMTP 凭据 | 发信测试通过（account ENV=prod 启动硬依赖，SECURITY_DESIGN S11.2） |
 | 微信支付官方凭证（CNY 轨首选，2026-06-13 接入） | 商户平台七件套齐备（获取清单见 §2 注）：`WECHATPAY_MCHID` / `WECHATPAY_APPID`（已绑定商户号）/ `WECHATPAY_MCH_SERIAL` + `WECHATPAY_MCH_PRIVATE_KEY`（商户 API 证书）/ `WECHATPAY_APIV3_KEY` / `WECHATPAY_WXPUB_KEY` + `WECHATPAY_WXPUB_KEY_ID`（微信支付公钥）；Native 支付产品权限已开通 |
-| ↳ V免签宿主 + 监控 App 在线（**兜底轨**，官方凭证齐备后可下线） | `getState` 探活 OK（外部系统，ops_and_deploy §0.1）；WECHATPAY_* 配齐时 payment 自动优先官方轨，VMQ 两键可留作回退 |
+| ↳ 历史兜底：V免签 | 不作为当前上线前置；仅在站主明确要求恢复灰色兜底轨时，才另行准备 `VMQ_BASE_URL/VMQ_KEY` 并按 WAF 回调豁免风险复核 |
 | BTCPay 实例 | 独立 VPS 上可访问，store/API key/webhook secret 已取得 |
 |   ↳ 执行注记 2026-06-12 | **已部署（IPv6-only 实例）**：初报 `100.68.97.243` 系 Vultr v6-only 机的 CGNAT 内网 v4，实际经 IPv6 `2401:c080:1400:1386:5400:06ff:fe3e:5c13` 直连部署完成（windborne-btcpay，Ubuntu 26.04，52G 盘）。BTCPay mainnet 修剪节点（prune 25GB）+ BTC only 全容器已起，链同步进行中。**残留站主操作**：① Cloudflare AAAA `btcpay` → 上述 v6 地址 + **橙云**（v6-only 源站必须套 CF 否则 v4 访客/回调不可达——推翻早前灰云预案）；② Web UI 建 store/API key/webhook（secret 已预生成在小机 `/home/ops/btcpay-webhook-secret`）；③ 主机 .env 落 `BTCPAY_URL/STORE_ID/API_KEY/WEBHOOK_SECRET` 四键。详见 OPEN_ISSUES §7.16 |
 | USDT-BSC 地址池（**可选轨**，2026-06-13 多链增补） | 不配则 BSC 轨不开（TRON 轨不受影响）。启用步骤：① 站主自备钱包（MetaMask/硬件钱包均可）生成 **2-3 个专用收款地址**（私钥自持，payment 永不碰键；地址数 = 并发 in-flight BSC 订单上限，单用户站 2-3 个够用）；② `.env` 落 `BSC_USDT_ADDRESSES=<地址1>,<地址2>,…` + `BSC_RPC_URL=https://bsc-dataseed.binance.org`（公共 RPC 即可，只读；不稳可换 dataseed1-4 或自配节点）；③ 重启 payment，日志见 `usdt bsc rail enabled` 即生效；④ 收款后资金归集（转热钱包/冷存）随时手动做，不影响对账。验证：下单选 USDT-BSC → 收银台出池地址 + 钱包直付按钮；详见 payment_integration_spec §2A |
@@ -70,7 +70,11 @@ risk: high
 ## §2 `.env` 生产配置（权威清单 = config_reference.md；权限 600）
 
 ```
-cp .env.example .env && chmod 600 .env
+cd /home/ops/windborne
+install -m 600 -o ops -g ops .env.example /home/ops/windborne/.env
+sudo chown ops:ops /home/ops/windborne/.env
+chmod 600 /home/ops/windborne/.env
+ls -l /home/ops/windborne/.env
 ```
 
 逐键填写，生成命令与判据：
@@ -83,12 +87,30 @@ cp .env.example .env && chmod 600 .env
 | `PUBLIC_HOST` / `PUBLIC_BASE_URL` | 主域名 / `https://<主域名>` |
 | `STORAGE_HOST` / `MINIO_PUBLIC_ENDPOINT` | 存储子域 / `https://<存储子域>`（**两者 host 必须一致**，OPEN_ISSUES §7.5） |
 | `DEEPSEEK_KEYS` | 逗号分隔异源 key 池（明文只在 .env，不入 git/日志/指标） |
-| `SMTP_HOST/USER/PASS/FROM` | 发信服务商 |
-| `WECHATPAY_*` 七键（或兜底 `VMQ_BASE_URL/VMQ_KEY`）+ `BTCPAY_URL/STORE_ID/API_KEY/WEBHOOK_SECRET` | 支付通道（ENV=prod 启动必填；CNY 轨规则 = WECHATPAY_* 七键全配 **或** VMQ 两键，七键任配其一则必须配齐，config_reference §8 †注）。两个密钥键单行限制：`openssl pkcs8 -topk8 -nocrypt -in apiclient_key.pem -outform DER \| base64` 扁平化（公钥同理 `openssl rsa -pubin -outform DER \| base64`） |
-| `DISCORD_WEBHOOK_URL` | 告警通道（Discord 频道 webhook，获取步骤见 §7.2） |
+| `SMTP_HOST/USER/PASS/FROM` | 发信服务商。凭证到位前邮件找回通道休眠，当前 CD 发布代码不强制切 `ENV=prod`。 |
+| `WECHATPAY_*` 七键 | CNY 官方微信通道。七键配齐后启用；任一已填但不全会拒启 payment。多行证书先转 base64 单行：`openssl pkcs8 -topk8 -nocrypt -in apiclient_key.pem -outform DER \| base64 \| tr -d '\n'`，公钥同理 `openssl rsa -pubin -in wechatpay_pub.pem -outform DER \| base64 \| tr -d '\n'`。 |
+| `BTCPAY_URL/STORE_ID/API_KEY/WEBHOOK_SECRET` | USDT-TRON 通道。四键配齐后启用；凭证齐前该通道休眠。 |
+| `BSC_RPC_URL/BSC_USDT_ADDRESSES` | USDT-BSC 可选通道。两键同时配置才启用；地址池为站主自持私钥的 0x 收款地址。 |
+| `DISCORD_WEBHOOK_URL` | 告警通道（Discord 频道 webhook，获取步骤见 §7.2）；填入后单独重启 alertmanager 并实测。 |
 | `IMAGE_TAG` | 留 dev 占位，release.sh 会写入 |
 
-判据：对照 config_reference「prod 必填」清单逐键非空；`ls -l .env` 权限 600。
+执行 checklist：
+
+- [ ] `.env` 路径为 `/home/ops/windborne/.env`，`ls -l` 显示 `-rw------- ops ops`。
+- [ ] 真实值只写 `.env`，不写 `.env.example`、Git、数据库普通表、`NEXT_PUBLIC_*`、日志、截图。
+- [ ] 多行证书/私钥已 base64 单行化，粘贴后无换行断裂。
+- [ ] `WECHATPAY_*` / `BTCPAY_*` / `SMTP_*` / `DISCORD_WEBHOOK_URL` / `BSC_*` 按实际已取得凭证填写；未取得的通道保持休眠，不用填假值。
+- [ ] 当前 CD 只发布代码与 compose，不强切 `ENV=prod`；凭证齐备并通过下方验证后，再启用对应通道或切 prod 严格模式。
+
+验证命令（生产机执行）：
+
+```
+test "$(stat -c '%a %U:%G' /home/ops/windborne/.env)" = "600 ops:ops"
+grep -nE '^(WECHATPAY_|BTCPAY_|SMTP_|DISCORD_WEBHOOK_URL|BSC_)' /home/ops/windborne/.env | sed 's/=.*/=<redacted>/'
+git status --porcelain -- .env .env.example
+```
+
+判据：权限命令 exit 0；敏感键只显示 `<redacted>`；Git 不显示 `.env`，`.env.example` 不含真实值。
 
 > **微信支付官方凭证获取清单（站主照做，商户平台 pay.weixin.qq.com，2026-06-13 接入）**：
 >
@@ -99,7 +121,26 @@ cp .env.example .env && chmod 600 .env
 > 5. **APIv3 密钥**：「账户中心 → API 安全 → 设置 APIv3 密钥」，自定义恰好 32 字符（`openssl rand -hex 16` 可生成）→ `WECHATPAY_APIV3_KEY`。
 > 6. **微信支付公钥**：「账户中心 → API 安全 → 微信支付公钥」下载公钥文件并抄公钥 ID（`PUB_KEY_ID_` 开头）→ `WECHATPAY_WXPUB_KEY` + `WECHATPAY_WXPUB_KEY_ID`（2024 年后新商户默认公钥模式；若只有「平台证书」入口则属老商户，需另议平台证书模式，先报回）。
 > 7. **回调可达性**：无需在商户平台配置回调白名单——notify_url 随下单接口逐单传入（`https://<PUBLIC_HOST>/webhooks/wechatpay`），但要求 **HTTPS 且公网可达**（本栈 Caddy 已满足）。
-> 8. 七键落 `.env` 后 `docker compose up -d payment` 重启，日志见 `cny rail: official wechatpay adapter` 即切换成功；用 ¥0.01 测试商品（staging 先行）真扫码验证 下单→支付→回调入账。
+> 8. 七键落 `.env` 后按本节「通道启用顺序」重启 payment，日志见 `cny rail: official wechatpay adapter` 即切换成功；用 ¥0.01 测试商品（staging 先行）真扫码验证 下单→支付→回调入账。
+
+### §2.1 通道启用顺序（凭证到位后执行）
+
+```
+# 1) 先重启 payment，启用/刷新支付通道
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml \
+  up -d payment
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml \
+  logs --tail 80 payment
+
+# 2) 再重启 alertmanager，启用 Discord 告警
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml \
+  up -d alertmanager
+
+# 3) 最后按 release.md 发布/滚动其它服务；已在跑的业务服务不因单个通道凭证缺失强停
+scripts/ops_context.sh
+```
+
+判据：payment 无缺键 fatal；未配置通道在日志中表现为 disabled/ProviderUnavailable，不影响其它通道；alertmanager health 通过，Discord 实测见 §7.2。
 
 ## §3 Cloudflare DNS/TLS（Full Strict）
 
@@ -203,11 +244,11 @@ docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.pr
 > 全栈已上线 windborneos.com。与本文的偏离与现场实况：
 >
 > - **§1**：ops 用户 + sshd 加固 + ufw(22/80/443) + fail2ban + docker + 4G swap + UTC 全部落位；web healthcheck 改 `127.0.0.1:3000`（容器内 localhost 解析 IPv6 与 Next 绑 IPv4 冲突，已回写 compose）。
-> - **§2**：`.env` 生产档生成（JWT 新钥 / INTERNAL+ADMIN openssl 随机 / DeepSeek 沿用站主真 key）；**ENV=dev 临时档**——SMTP/VMQ/BTCPay 三组凭证未到位（prod 档必填会拒启），凭证齐后切 `ENV=prod` 重启。pending：SMTP、BTCPAY_STORE_ID/API_KEY/WEBHOOK_SECRET、Telegram 告警（alertmanager 因 chat_id 空保持 stopped）。
+> - **§2**：`.env` 生产档生成（JWT 新钥 / INTERNAL+ADMIN openssl 随机 / DeepSeek 沿用站主真 key）。当前 CD 发布代码不强切 `ENV=prod`；生产凭证类配置统一等待站主提供并写入 `/home/ops/windborne/.env` 后逐通道启用。pending：`SMTP_*`、`WECHATPAY_*` 七键、`BTCPAY_*` 四键、`DISCORD_WEBHOOK_URL`、可选 `BSC_RPC_URL/BSC_USDT_ADDRESSES`。
 > - **§3**：apex 实测直连 LE 证书（YE2，站主原计划橙云——当前灰云形态，是否切回橙云待站主确认 SSL=Full Strict 后操作）；storage 灰云 LE 正常（notAfter 2026-09-10）。
 > - **§4-5**：staging 闸跳过（一次性首发，4C8G 起双栈内存吃紧）；镜像宿主机直构 + compose.prod 4C8G 降档参数（pg 2g/512MB shared_buffers）。
 > - **§6**：47k 矿 FTS 导入完成（46,969+9 行，failed=0）；**向量回填走开发机离线通道**（纪律与流程 = `embed_backfill.md`，生产机绝不跑批量 embedding）。
-> - **§7**：备份 cron 已挂（pg 日 02:30 / minio 周日 03:30，.last_ok_pg 已落盘）；7.2 告警通道待 Telegram 凭证；Grafana 内网可达（api/health 200）。
+> - **§7**：备份 cron 已挂（pg 日 02:30 / minio 周日 03:30，.last_ok_pg 已落盘）；7.2 告警通道待 `DISCORD_WEBHOOK_URL`；Grafana 内网可达（api/health 200）。
 > - 金线：注册→JWT→/v1/me 链路、/v1/feedback 200、admin healthz 200（内网 8087）、签名 URL host 契约由 storage TLS + §7.5 修复链路保障。测试账号 `goldline-prod*@windborne.local` 两枚（无支付数据，可后续清理）。
 
 ## 执行注记 2026-06-13（入口层切橙云 + 源站锁 CF 回源段）
@@ -218,9 +259,17 @@ docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.pr
 > - **源站防火墙收紧（agent 执行）**：80/443 仅放行 Cloudflare 回源段（v4 15 段 + v6 7 段，取自 cloudflare.com/ips-*），其余 DROP；22 不动。双层覆盖 Docker 旁路：① ufw 按段 allow + 删除原 80/443 全网放行（覆盖 docker-proxy INPUT 路径）；② `DOCKER-USER` 链规则（覆盖 iptables DNAT FORWARD 路径），持久化在 `/etc/ufw/after.rules`/`after6.rules` 尾部「windborne cf-only origin lock」块（ufw-docker 模式，重启/ufw reload 自恢复；改前备份 `*.bak-cf`）。**坑注记**：CF ip 列表文件无尾换行，`while read` 会丢最后一段（131.0.72.0/22 / 2c0f:f248::/32），须 `read -r r || [ -n "$r" ]`。
 > - **验证**：绕 CF 直连 `139.180.146.142:443` 超时 ✓；经 CF 主站 200 ✓；storage 未签名 403（MinIO 签名闸正常）✓；SSH 正常 ✓。
 > - **后续注意**：① Caddy 证书 9 月续期走 HTTP-01 穿 CF——若 zone 开了 Always Use HTTPS 需对 `/.well-known/acme-challenge/*` 放行或转 DNS-01；② CF 回源段若变更需刷新 ufw 规则与 after.rules 块（来源 cloudflare.com/ips）；③ 大陆无备案站点经 CF 的可达性存在被 SNI 阻断的固有风险，登记接受。
-> - **合规姿态（站主拍板 2026-06-13，同晚生效）**：域名无法备案 → **CF WAF Custom rule 封锁 CN 来源**（`ip.src.country eq "CN"` → Block，zone 级），大陆 IP 不挂代理不可达（CF 1020 拦截页），境外出口正常——「不向境内直接提供服务」姿态。站主手机双向实测确认（无 VPN 拦截 / 挂 VPN 正常）；www 301、storage 签名闸境外复核通过。**⚠️ 预埋雷（VMQ 接入前必读）**：若将来 V免签回调源部署在大陆设备/IP，POST `/webhooks/wechat` 会被该规则拦截——届时需在 WAF 加更高优先级的路径豁免规则（按 path + 密钥参数放行），或将回调源放境外。btcpay 子域同被 zone 级规则覆盖（大陆买家须挂代理才能见 USDT 收银台），站主已接受。
+> - **合规姿态（站主拍板 2026-06-13，同晚生效）**：域名无法备案 → **CF WAF Custom rule 封锁 CN 来源**（`ip.src.country eq "CN"` → Block，zone 级），大陆 IP 不挂代理不可达（CF 1020 拦截页），境外出口正常——「不向境内直接提供服务」姿态。站主手机双向实测确认（无 VPN 拦截 / 挂 VPN 正常）；www 301、storage 签名闸境外复核通过。**历史兜底风险**：若将来重新启用 V免签且回调源部署在大陆设备/IP，POST `/webhooks/wechat` 会被该规则拦截——届时需在 WAF 加更高优先级的路径豁免规则（按 path + 密钥参数放行），或将回调源放境外。btcpay 子域同被 zone 级规则覆盖（大陆买家须挂代理才能见 USDT 收银台），站主已接受。
 > - CD：github-cd 公钥已入 ops authorized_keys；部署目录 /home/ops/windborne 与 workflow 约定一致。
 > - **追记 2026-06-12（告警通道改裁）**：站主裁决告警通道 Telegram→**Discord**（仓库已切：`discord_configs` + 单键 `DISCORD_WEBHOOK_URL`，镜像钉 v0.28.1）。上文 §2/§7 执行注记中的「Telegram 告警 pending」相应失效——现状 = alertmanager 等 `DISCORD_WEBHOOK_URL` 落 `.env` 后 `up -d` + §7.2 附录实测，Telegram 三键不再需要。
+
+## 执行注记 2026-06-13（GitHub CD 首次真实联调 + 积压代码发布）
+
+> - `ci` push 跑道全绿：run `27457001578`（Go build/vet/test、web typecheck/vitest、secret scan、compose config、migrate dryrun）。
+> - `cd-deploy` 手动发布跑通：最终 run `27457001997` success，`confirm=DEPLOY`，`skip_staging=true`（凭证类通道未齐，避免 staging 真单闸阻断主站热发布），生产 tag `1034a30efd7207c8c8455b0d8e39cf7156f28d5c`。
+> - 首联调修复：`PROD_SSH_KEY` 改为专用 `github-cd` 私钥；CD 改 runner checkout + rsync 同步（不再要求生产机从私库 fetch）；`release.sh --skip-ci` 以 GitHub CI 为发布闸；`make release` 补 web 镜像构建；缺 `DISCORD_WEBHOOK_URL` 时 alertmanager 渲染 no-op receiver，容器保持 healthy。
+> - 发布后验证：邮箱注册 `provider=account` → 201（JWT/refresh 证据已脱敏）；旧 `provider=password` → 400；手机号注册 → 400；gateway/account/payment/web health 均 200；alertmanager 在无 webhook 时 running+healthy 但不发 Discord。证据目录：`docs/integration/2026-06-13_cd/`。
+> - 凭证口径：不强切 `ENV=prod`；主站、payment/account/web/gateway/alertmanager 均保持上线。官方 WeChat Pay / BSC / Discord / SMTP / BTCPay 缺 env 时按代码 fallback/disable 单轨，不阻断发布。
 
 ## Verify（金线终验）
 

@@ -19,6 +19,13 @@ risk: medium
 | `.env` 存在且有 IMAGE_TAG 行 | `grep -q '^IMAGE_TAG=' .env` | exit 0 |
 | 生产栈在跑 | `docker compose --env-file .env -f deploy/docker-compose.yml ps --status running -q` | 输出非空（首次部署用 `--first-deploy` 越过） |
 | ci 绿 | release.sh 步骤 1 内置 `make ci` | exit 0 |
+| secret 文件权限正确 | `test "$(stat -c '%a %U:%G' /home/ops/windborne/.env)" = "600 ops:ops"` | exit 0；若非生产机路径，先切到 production_launch §2 修正 |
+| 真实 secret 未入仓 | `git status --porcelain -- .env .env.example && git diff -- .env.example` | `.env` 不应被 Git 跟踪；`.env.example` 只允许键名/空值/注释，不得有真实 token/key/私钥 |
+| 发布前凭证清单复核 | `grep -nE '^(WECHATPAY_|BTCPAY_|SMTP_|DISCORD_WEBHOOK_URL|BSC_)' .env \| sed 's/=.*/=<redacted>/'` | 只做 presence 复核，不把值复制到日志/issue/PR；未取得的通道保持休眠，不填假值 |
+
+**secret 闸（硬规则）**：发布只移动代码和镜像 tag，不把真实 secret 写入 Git、`.env.example`、PR 描述、GitHub workflow 日志或数据库普通表。若 `git diff` 中出现真实 `WECHATPAY_*`、`BTCPAY_*`、`SMTP_PASS`、`DISCORD_WEBHOOK_URL`、`BSC_*` 地址私钥/密钥材料，立即停止发布，先移回生产机 `/home/ops/windborne/.env` 并重跑 secret scan。
+
+当前 CD 不负责把 `ENV` 强切到 `prod`；支付、邮件、告警、BSC 等通道按 production_launch §2.1 在凭证齐备后逐个启用。
 
 ## Steps（release.sh 内部序，OPS_STEP 名一致）
 
