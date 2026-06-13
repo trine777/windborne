@@ -1,24 +1,39 @@
-# ops_and_deploy §3.2: Telegram-only routing (pagerduty/slack 话术作废).
+# ops_and_deploy §3.2: Discord-only routing (2026-06-12 站主裁决: Telegram 作废;
+# pagerduty/slack 话术更早作废). severity 分级 page/ticket 原样保留.
+# discord_configs 需 Alertmanager >= v0.25 (compose 已钉 prom/alertmanager:v0.28.1).
+# __DISCORD_WEBHOOK_URL__ is rendered by the compose entrypoint sed
+# (alertmanager has no native env expansion); page/ticket 同进一个 webhook,
+# 靠 title 前缀区分.
 route:
-  receiver: telegram-ticket
+  receiver: discord-ticket
   group_by: [alertname]
   routes:
     - matchers: ['severity="page"']
-      receiver: telegram-page
+      receiver: discord-page
       repeat_interval: 30m
     - matchers: ['severity="ticket"']
-      receiver: telegram-ticket
+      receiver: discord-ticket
       group_wait: 5m
       repeat_interval: 24h
 
 receivers:
-  - name: telegram-page
-    telegram_configs:
-      - bot_token: __TELEGRAM_BOT_TOKEN__
-        chat_id: __TELEGRAM_PAGE_CHAT_ID__
-        parse_mode: ""
-  - name: telegram-ticket
-    telegram_configs:
-      - bot_token: __TELEGRAM_BOT_TOKEN__
-        chat_id: __TELEGRAM_TICKET_CHAT_ID__
-        parse_mode: ""
+  - name: discord-page
+    discord_configs:
+      - webhook_url: __DISCORD_WEBHOOK_URL__
+        title: '[prod][PAGE] {{ .CommonLabels.alertname }} ({{ .Status }})'
+        message: |-
+          {{ range .Alerts }}alertname: {{ .Labels.alertname }}
+          severity: {{ .Labels.severity }} | env: prod (windborneos.com)
+          {{ if .Annotations.summary }}summary: {{ .Annotations.summary }}
+          {{ end }}{{ if .Annotations.runbook }}runbook: {{ .Annotations.runbook }}
+          {{ end }}{{ end }}
+  - name: discord-ticket
+    discord_configs:
+      - webhook_url: __DISCORD_WEBHOOK_URL__
+        title: '[prod][ticket] {{ .CommonLabels.alertname }} ({{ .Status }})'
+        message: |-
+          {{ range .Alerts }}alertname: {{ .Labels.alertname }}
+          severity: {{ .Labels.severity }} | env: prod (windborneos.com)
+          {{ if .Annotations.summary }}summary: {{ .Annotations.summary }}
+          {{ end }}{{ if .Annotations.runbook }}runbook: {{ .Annotations.runbook }}
+          {{ end }}{{ end }}

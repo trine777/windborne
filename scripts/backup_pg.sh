@@ -4,13 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml"
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml"
 DBS="account_db commerce_db payment_db entitlement_db forge_db forge_worker_db admin_db"
 STAMP=$(date +%Y%m%d)
 mkdir -p backups
 
 fail() {
-  scripts/notify_telegram.sh "backup_pg FAILED on $1" || true
+  scripts/notify_discord.sh "backup_pg FAILED on $1" || true
   exit 1
 }
 

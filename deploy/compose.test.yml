@@ -13,7 +13,9 @@ x-test-env: &test-env
   MINIO_ENDPOINT: http://minio:9000
   # Distinct public host so the smoke can assert the §7.5 dual-endpoint
   # split (signed URL host != internal endpoint); nothing fetches it.
-  MINIO_PUBLIC_ENDPOINT: http://storage.windborne.test:9000
+  # Browser-reachable presign host (pairs with the minio 127.0.0.1:19000 host
+  # mapping). Override with a real public host when testing through a proxy.
+  MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://127.0.0.1:19000}
   MINIO_ACCESS_KEY: testminio
   MINIO_SECRET_KEY: testminio123
   MINIO_BUCKET: windborne-artifacts
@@ -163,6 +165,11 @@ services:
   minio:
     image: minio/minio
     command: ["server", "/data"]
+    # Host mapping so signed URLs (MINIO_PUBLIC_ENDPOINT) work from a real
+    # browser during local integration runs (R3 finding: fake domain
+    # storage.windborne.test is unresolvable on the host -> download dead).
+    ports:
+      - "127.0.0.1:19000:9000"
     environment:
       MINIO_ROOT_USER: testminio
       MINIO_ROOT_PASSWORD: testminio123

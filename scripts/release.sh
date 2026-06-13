@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Scripted release (ops_and_deploy §0.1 five steps; runbook docs/ops/runbooks/release.md).
+# Usage: scripts/release.sh [TAG] [--skip-staging] [--allow-dirty] [--first-deploy]
+#   TAG defaults to `git rev-parse --short HEAD`.
+# Agent contract: OPS_STEP <name> OK|FAIL|SKIP lines, final OPS_RESULT OK|FAIL.
+# Exit: 0 ok / 1 step failed / 2 usage or precondition (no side effects).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+TAG=""
+SKIP_STAGING=0
+ALLOW_DIRTY=0
+FIRST_DEPLOY=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-staging) SKIP_STAGING=1 ;;
+    --allow-dirty)  ALLOW_DIRTY=1 ;;
+    --first-deploy) FIRST_DEPLOY=1 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    -*) echo "unknown flag: $arg" >&2; exit 2 ;;
+    *) TAG="$arg" ;;
+  esac
+done
+TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || true)}"
+[ -n "$TAG" ] || { echo "cannot derive TAG (not a git repo?); pass it explicitly" >&2; exit 2; }
+
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml"
+step_ok()   { echo "OPS_STEP $1 OK ${2:-}"; }
+step_fail() { echo "OPS_STEP $1 FAIL ${2:-}"; echo "OPS_RESULT FAIL"; exit 1; }
+
+# --- preconditions (exit 2, no side effects) --------------------------------
+if [ "$ALLOW_DIRTY" != "1" ] && [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+  echo "precondition: working tree dirty (use --allow-dirty to override)" >&2; exit 2
+fi
+grep -qE '^IMAGE_TAG=' .env 2>/dev/null \
+  || { echo "precondition: .env missing IMAGE_TAG line" >&2; exit 2; }
+if [ "$FIRST_DEPLOY" != "1" ]; then
+  RUNNING=$($COMPOSE ps --status running -q 2>/dev/null || true)
+  [ -n "$RUNNING" ] || { echo "precondition: prod stack not running (use --first-deploy)" >&2; exit 2; }
+fi
+
+# --- 1 ci --------------------------------------------------------------------
+make ci && step_ok ci || step_fail ci "make ci nonzero"
+
+# --- 2 build -----------------------------------------------------------------
+make release TAG="$TAG" && step_ok build "tag=$TAG" || step_fail build "make release nonzero"
+
+# --- 3 staging gate ----------------------------------------------------------
+if [ "$SKIP_STAGING" = "1" ]; then
+  echo "OPS_STEP staging_gate SKIP explicitly skipped (treat run as confirm_required)"
+else
+  [ -f .env.staging ] || step_fail staging_gate ".env.staging missing"
+  STAGING_TAG_FILE=.env.staging
+  # point staging at the candidate tag, raise it, run the goldline gate
+  sed -i.bak "s/^IMAGE_TAG=.*/IMAGE_TAG=$TAG/" "$STAGING_TAG_FILE" || step_fail staging_gate "cannot set staging IMAGE_TAG"
+  docker compose -p windborne-staging \
+    -f deploy/docker-compose.yml -f deploy/compose.staging.yml \
+    --env-file .env.staging up -d || step_fail staging_gate "staging up failed"
+  scripts/staging_goldline.sh && step_ok staging_gate "GL all green" \
+    || step_fail staging_gate "goldline red - candidate rejected"
+fi
+
+# --- 4 set_tag ---------------------------------------------------------------
+OLD_TAG=$(grep -E '^IMAGE_TAG=' .env | head -1 | cut -d= -f2 | cut -d' ' -f1)
+printf '%s' "$OLD_TAG" > .env.image_tag.prev || step_fail set_tag "cannot save prev tag"
+sed -i.bak "s/^IMAGE_TAG=.*/IMAGE_TAG=$TAG/" .env || step_fail set_tag "sed failed"
+step_ok set_tag "prev=$OLD_TAG new=$TAG"
+
+# --- 5 rollout ---------------------------------------------------------------
+$COMPOSE up -d && step_ok rollout || step_fail rollout "compose up failed (consider rollback.sh)"
+
+# --- 6 verify ----------------------------------------------------------------
+SERVICES="gateway account commerce payment entitlement nailforge-control admin forge-worker"
+DEADLINE=$((SECONDS + 120))
+for svc in $SERVICES; do
+  ok=0
+  while [ $SECONDS -lt $DEADLINE ]; do
+    HEALTH=$($COMPOSE ps --format '{{.Service}} {{.Health}}' 2>/dev/null | awk -v s="$svc" '$1==s {print $2}')
+    if [ "$HEALTH" = "healthy" ]; then ok=1; break; fi
+    sleep 3
+  done
+  [ "$ok" = "1" ] || step_fail verify "$svc not healthy within window - run scripts/rollback.sh"
+done
+step_ok verify "all services healthy"
+
+echo "OPS_RESULT OK tag=$TAG prev=$OLD_TAG"

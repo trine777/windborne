@@ -1,6 +1,9 @@
 # Windborne v0.2 single-host deployment (ops_and_deploy §1).
 # Networks: edge = front-proxy/web/gateway only; internal = everything else.
 # Only front-proxy publishes host ports.
+# Production hardening (resource caps + postgres tuning) lives in the
+# compose.prod.yml override -- production commands stack both files
+# (capacity_assessment §3 T0; scripts/Makefile already do).
 
 x-logging: &default-logging
   driver: json-file
@@ -53,7 +56,9 @@ services:
     environment:
       ADMIN_API_BASE: ${ADMIN_API_BASE:-http://admin:8087}
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/"]
+      # 127.0.0.1, not localhost: node binds IPv4 only (HOSTNAME=0.0.0.0)
+      # and busybox wget prefers ::1 for localhost -> false unhealthy.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
       interval: 15s
       timeout: 3s
       retries: 5
@@ -253,7 +258,8 @@ services:
       retries: 5
 
   alertmanager:
-    image: prom/alertmanager
+    # Pinned >= v0.25: discord_configs is native from v0.25 (we ride v0.28.1).
+    image: prom/alertmanager:v0.28.1
     restart: unless-stopped
     logging: *default-logging
     networks: [internal]
@@ -261,14 +267,12 @@ services:
       - path: ../.env
         required: false
     # alertmanager has no native env expansion: render the template with
-    # the Telegram secrets from .env, then exec the real binary.
+    # the Discord webhook from .env, then exec the real binary.
     entrypoint:
       - /bin/sh
       - -c
       - >
-        sed -e "s|__TELEGRAM_BOT_TOKEN__|$$TELEGRAM_BOT_TOKEN|g"
-        -e "s|__TELEGRAM_PAGE_CHAT_ID__|$$TELEGRAM_PAGE_CHAT_ID|g"
-        -e "s|__TELEGRAM_TICKET_CHAT_ID__|$$TELEGRAM_TICKET_CHAT_ID|g"
+        sed -e "s|__DISCORD_WEBHOOK_URL__|$$DISCORD_WEBHOOK_URL|g"
         /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
         && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
     volumes:

@@ -25,3 +25,6 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+
+# 内容商品实物不入 git（scripts/build_nail_pack.sh 产物）
+deploy/artifacts/

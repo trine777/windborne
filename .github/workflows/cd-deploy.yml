@@ -81,6 +81,9 @@ jobs:
               "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
               "set -euo pipefail
                cd '${{ secrets.PROD_APP_DIR }}'
+               if [ -n \"\$(git status --porcelain)\" ]; then
+                 git stash push --include-untracked -m \"pre-cd-deploy-\$(date -u +%Y%m%dT%H%M%SZ)\"
+               fi
                git fetch origin '${{ inputs.ref }}'
                git checkout --detach FETCH_HEAD
                scripts/release.sh $FLAGS"

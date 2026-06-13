@@ -8,14 +8,14 @@ STAMP=$(date +%Y%m%d)
 mkdir -p backups
 
 VOLUME=$(docker volume inspect -f '{{.Mountpoint}}' deploy_minio-data 2>/dev/null) || {
-  scripts/notify_telegram.sh "backup_minio FAILED: volume not found" || true
+  scripts/notify_discord.sh "backup_minio FAILED: volume not found" || true
   exit 1
 }
 
 # Artifacts are immutable blobs, so a hot tar of the live volume is
 # acceptable (ops_and_deploy §4.1).
 tar -czf "backups/minio_${STAMP}.tar.gz" -C "$VOLUME" . || {
-  scripts/notify_telegram.sh "backup_minio FAILED: tar" || true
+  scripts/notify_discord.sh "backup_minio FAILED: tar" || true
   exit 1
 }
 

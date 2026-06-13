@@ -20,7 +20,8 @@ services:
       - "127.0.0.1:3002:3000"
 
   alertmanager:
-    # staging channel = Discord (ops_and_deploy §8.3); prod Telegram routing untouched.
+    # staging channel = Discord (ops_and_deploy §8.3), key STAGING_DISCORD_WEBHOOK_URL;
+    # prod is Discord too (§3.2, key DISCORD_WEBHOOK_URL, page/ticket split).
     entrypoint:
       - /bin/sh
       - -c

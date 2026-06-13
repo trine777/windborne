@@ -13,12 +13,13 @@
 
 - **v0.2 = 单机 docker compose 定稿**。不引入 k8s、不引入多副本、不引入流量切分器。
 - **k8s / canary 降 P2**：`backend_eng_spec.md` §6.3 的 canary 步进 `[1,5,25,50,100]`、`auto_rollback_trigger`、`kubectl rollout undo` 话术**全部降级为 P2 预案**，v0.2 不实现、CI 不设 canary 闸（`be_spec_contract.yaml` 的 `pre-deploy-canary.sh` 硬闸同步作废为 P2，见 §0.3 回写指针）。
-- **发布流程（v0.2 · ✅R2-5 五步，staging 金线闸前插）**：
+- **发布流程（v0.2 · ✅R2-5 五步，staging 金线闸前插；✅2026-06-12 脚本化为 `scripts/release.sh`，agent 可执行——见 §9）**：
   1. `make release TAG=$(git rev-parse --short HEAD)` —— 多阶段 Dockerfile（`ARG SERVICE`）构建全部新镜像并打 git-sha tag；
   2. **staging 金线闸（✅R2-5 新增，规格见 §8）**：候选 tag 先滚 staging（`.env.staging` 的 `IMAGE_TAG`），跑 `scripts/staging_goldline.sh` 金线清单（GL-1..GL-5）**全绿**才允许进入第 3 步；任一红 → 修复重打 tag 重入。结果（含逐项明细）推 Discord webhook；
   3. 更新生产 `.env` 中 `IMAGE_TAG` → `docker compose up -d` —— compose 按服务**滚动替换**（逐容器重建，单服务停机窗 = 秒级）；
   4. 发布验证：全服务 `/healthz` 绿 + 冒烟（登录→`GET /v1/products`→`/metrics` 抓取一轮无缺指标）；
-  5. **出错回滚**：`IMAGE_TAG` 回写旧 git-sha → `docker compose up -d`；若新版包含 contract 迁移且需回退 schema → `migrate -path migrations/<svc> -database $DSN down 1`（执行前确认 §4 冷备已存在）。回滚时限目标 **≤15min**（维持 backend_eng_spec §6.3 的 PR-BE-SPEC-08 约束，月度演练保留）。
+  5. **出错回滚**：`IMAGE_TAG` 回写旧 git-sha → `docker compose up -d`（✅脚本化 `scripts/rollback.sh`，旧 tag 自动存于 `.env.image_tag.prev`）；若新版包含 contract 迁移且需回退 schema → `migrate -path migrations/<svc> -database $DSN down 1`（执行前确认 §4 冷备已存在）。回滚时限目标 **≤15min**（维持 backend_eng_spec §6.3 的 PR-BE-SPEC-08 约束，月度演练保留——演练载体见 §9 agent 巡检目录）。
+  - 五步的脚本载体与 OPS_STEP/exit-code 契约 = `scripts/release.sh` / `scripts/rollback.sh`；操作剧本 = `docs/ops/runbooks/{release,rollback}.md`。
 - **不在 compose 内的必备外部件**（部署归属，关 G-30 第 4 点）：
   - **V免签服务端（vmqphp，自托管 PHP）+ 监控 App**：跑在站主既有独立宿主 + 安卓手机上，对 windborne 而言是外部系统（契约见 payment_integration_spec §1）；存活由 `vmq_monitor_state` 探针监控（§3.2）。
   - **BTCPay Server**：官方 docker 栈，跑在**独立 VPS**（资源重，与业务机隔离）；windborne 只持 URL + API key + webhook secret。
@@ -31,7 +32,7 @@
 | Go 服务镜像 | 单 Dockerfile 多阶段，`ARG SERVICE` 编出对应二进制；运行层 distroless，二进制内嵌 migrations（embed FS）与 `healthcheck` 子命令（§1.3） |
 | forge-worker 镜像 | `python:3.12-slim` + `uv sync --locked`（uv.lock 入库，§6.4） |
 | web 镜像 | Next.js standalone 输出，`node:22-alpine` |
-| compose 文件 | `deploy/docker-compose.yml`（生产）+ `deploy/compose.test.yml`（E2E，§6.3）；`.env` 权限 600（SECURITY_DESIGN S7） |
+| compose 文件 | `deploy/docker-compose.yml`（基底）+ `deploy/compose.prod.yml`（**✅2026-06-12 生产加固 override**：全服务 mem_limit/cpus + postgres 调优，参数按 capacity_assessment §4.1 推荐宿主规格标定；scripts/Makefile 的生产命令已统一叠加）+ `deploy/compose.test.yml`（E2E，§6.3）；`.env` 权限 600（SECURITY_DESIGN S7） |
 | 任务入口 | `Makefile`：`up / down / release / migrate-<svc> / backup / ci`（§6.5） |
 
 ### 0.3 回写指针（本节作废/降级的既有话术）
@@ -155,16 +156,16 @@ compose `depends_on(condition: service_healthy)` 只是**首启加速器**（减
 - **v0.2 不抓 NATS、不抓 postgres**：事件链路两端已由应用侧 `outbox_*` / `dead_events_total` 覆盖（event_wire_spec §4.5）；`prometheus-nats-exporter` / `postgres_exporter` 列 P1。✅已裁决
 - **OTel Collector v0.2 不部署** ✅已裁决：backend_eng_spec §5.3 的 trace 体系保留 traceparent 传播 + `trace_id` 入结构化日志，**export/可视化（Tempo/Jaeger）延 P1**。G-29 所指「collector 部署缺位」以此收口：v0.2 诚实地只做日志关联。
 
-### 3.2 Alertmanager 路由 ✅已裁决（通道改 Telegram，作废 pagerduty/slack 话术）
+### 3.2 Alertmanager 路由 ✅已裁决（2026-06-12 通道改 **Discord**，作废 Telegram；pagerduty/slack 话术更早作废）
 
-`deploy/observability/alertmanager/alertmanager.yml`，用原生 `telegram_configs`：
+`deploy/observability/alertmanager/alertmanager.yml`，用原生 `discord_configs`（Alertmanager ≥v0.25 支持，compose 钉 `prom/alertmanager:v0.28.1`）：
 
 | severity | 通道 | 参数 |
 |---|---|---|
-| `page` | Telegram bot → 站主私聊 chat | `repeat_interval: 30m`，全天候 |
-| `ticket` | Telegram bot → 低优频道（同 bot 另一 chat_id） | `group_wait: 5m`，`repeat_interval: 24h` |
+| `page` | Discord webhook，title 前缀 `[prod][PAGE]` | `repeat_interval: 30m`，全天候 |
+| `ticket` | Discord webhook（同一 webhook），title 前缀 `[prod][ticket]` | `group_wait: 5m`，`repeat_interval: 24h` |
 
-backend_eng_spec §5.4 channel 列的 `pagerduty`/`slack` **逐字作废**，severity 分级（page/ticket）原样保留。`TELEGRAM_BOT_TOKEN` / `TELEGRAM_PAGE_CHAT_ID` / `TELEGRAM_TICKET_CHAT_ID` 入 `.env`（S7 清单追加）。
+backend_eng_spec §5.4 channel 列的 `pagerduty`/`slack` **逐字作废**，原 Telegram 三键（`TELEGRAM_BOT_TOKEN`/`TELEGRAM_PAGE_CHAT_ID`/`TELEGRAM_TICKET_CHAT_ID`）**作废**（config_reference §14 #12），severity 分级（page/ticket）原样保留。配置仅单键 `DISCORD_WEBHOOK_URL` 入 `.env`（S7 清单同步）；alertmanager 无原生 env 展开，由 compose entrypoint sed 渲染 `__DISCORD_WEBHOOK_URL__` 占位符（与 staging §8.3 同机制）。消息模板带 alertname / severity / summary（如有）/ runbook / `env: prod` 标识。通道实测命令 = production_launch.md §7.2。
 
 ### 3.3 告警规则文件归属
 
@@ -183,7 +184,7 @@ backend_eng_spec §5.4 channel 列的 `pagerduty`/`slack` **逐字作废**，sev
 ### 3.4 指标命名收口表 → ✅已并入 `eng_spec/observability_spec.md` §1（本节留指针）
 
 - 原本节四组命名裁决（`payment_quarantine_total{provider,kind}` / `wallet_reservations_total{kind,result}` / `forge_deepseek_cost_usd_total{phase}` / `forge_token_gate_rejected_total{gate=l0|l1}`）**已整体并入 observability_spec §1.8 别名作废表**（#1-#5），并扩展为全站指标注册表（observability_spec §1）。
-- 自此**指标名/label 闭集/埋点位置的唯一权威 = observability_spec**；本文 §3 只管栈部署（scrape 表 §3.1、Telegram 路由 §3.2、规则文件归档 §3.3、日志 driver §3.5）。
+- 自此**指标名/label 闭集/埋点位置的唯一权威 = observability_spec**；本文 §3 只管栈部署（scrape 表 §3.1、Discord 路由 §3.2、规则文件归档 §3.3、日志 driver §3.5）。
 - CI 闸 `o11y_config_validate`（backend_eng_spec §6.3）的校验对象 = **observability_spec §1 注册表 + §4 告警索引** + 本文 §3.3 来源清单（部署落点）。
 
 ### 3.5 日志落点 ✅已裁决
@@ -203,12 +204,12 @@ backend_eng_spec §5.4 channel 列的 `pagerduty`/`slack` **逐字作废**，sev
 | minio 数据目录 | `scripts/backup_minio.sh`：`tar -czf backups/minio_<YYYYMMDD>.tar.gz <minio-volume-path>`（artifact 为 immutable blob，热 tar 可接受） | 宿主 crontab `30 3 * * 0`（每周日） | 4 份滚动 |
 | `.env` | 随 §4.3 异地同步加密备份（S7：env 文件 + 异地加密备份） | 变更即备 | — |
 
-备份成败出口：脚本以 exit code + 最后写 `backups/.last_ok_<job>` 时间戳文件；prometheus `node`-less 环境下由 payment 域外的简单 textfile 方案延 P1，v0.2 失败由 cron 邮件/Telegram 脚本通知（`scripts/notify_telegram.sh`）。
+备份成败出口：脚本以 exit code + 最后写 `backups/.last_ok_<job>` 时间戳文件；prometheus `node`-less 环境下由 payment 域外的简单 textfile 方案延 P1，v0.2 失败由 cron Discord 脚本通知（`scripts/notify_discord.sh`，与 alertmanager 共用 `DISCORD_WEBHOOK_URL`）。
 
 - **RPO**：例行 ≤24h；账本/金额类破坏性迁移点 RPO=0（§4.4 迁移前冷备）。
 - **RTO 目标**：≤2h（单机重建：装 docker → 拉镜像 → 恢复 dump → 起 compose）。
 
-### 4.2 恢复 runbook（`runbooks/restore.md` 的权威骨架）
+### 4.2 恢复 runbook（✅2026-06-12 落地：脚本 `scripts/restore_pg.sh` + 剧本 `docs/ops/runbooks/restore_pg.md`；下列骨架保留为语义正本）
 
 ```
 1. docker compose stop <受影响服务>          # 只停应用面，postgres 保持运行
@@ -216,13 +217,34 @@ backend_eng_spec §5.4 channel 列的 `pagerduty`/`slack` **逐字作废**，sev
    docker compose exec -T postgres createdb -U windborne <db>
 3. gunzip -c backups/<db>_<date>.dump.gz | docker compose exec -T postgres pg_restore -U windborne -d <db>
 4. 起服务（启动序自动跑 migrate up 对齐 schema 版本，§2.1）
-5. 验证：/healthz 绿；账本不变量查询（credit_ledger 余额 == wallets.balance 重算）；
+5. 验证：/healthz 绿；账本不变量查询（credit_ledger 余额 == wallets.balance 重算——✅2026-06-12 脚本化 `scripts/credits_recon.sh`，见 §4.2c）；
    payment 库恢复后必跑一轮人工对账（poller 会自动追 24h 内在途单，更早的迟到单走
    payment_integration_spec §6 人工面）
 6. minio 恢复：tar -xzf 回卷数据目录 → 重启 minio → entitlement 试签一个既有 asset_ref 下载验证
 ```
 
 恢复演练并入 backend_eng_spec §6.3 的 monthly drill（回滚演练 + 恢复演练同窗执行）。
+
+### 4.2c 资金/积分旁路核验（✅2026-06-12 站主指令「资金 积分核验，加个旁路验证」落地）
+
+`scripts/credits_recon.sh [postgres容器名] [宽限分钟=5]`——**主交易路径之外的只读对账器**
+（不挂任何写路径、不参与请求处理；docker exec psql 跨库查询），随时可跑、可进 cron。
+八项不变量（出处：PRICING §1/§3、account_wallet DDL、forge_order_loop_spec §8）：
+
+| # | 不变量 | 跨库 |
+|---|---|---|
+| I1 | `wallets.balance == Σ credit_ledger.delta`（逐账户账本守恒） | account |
+| I2 | `wallets.reserved == Σ reservations(held,paid).amount` | account |
+| I3a | credits_pack 订单(paid/fulfilled,超宽限) → recharge 账本行存在且**金额过折扣表重算** | commerce↔account |
+| I3b | 反向：每条 recharge 账本行 → 已支付订单存在 | account↔commerce |
+| I4a | committed(paid) 预留 ↔ forge_commit 账本行（同 ref、额=−delta） | account |
+| I4b | done 炉次预留必 committed；failed/rejected 炉次不得 committed（多扣检测） | forge↔account |
+| I5 | held 预留超 TTL+宽限仍未 sweep（释放器失职检测） | account |
+| I6 | balance≥0、reserved≤balance（防绕应用直改库，DB CHECK 同义复核） | account |
+
+输出每项 OK/MISMATCH+明细行，exit 0/1。宽限期参数吸收 paid→入账、终态→释放的异步窗口
+（默认 5min，对账误报为零的前提）。restore 后验证（§4.2 第 5 步）与 staging 金线（§8）
+均可直接调用。试运行于 R3 真数据（2 充值 + 2 扣费 + 1 缺料释放）全绿。
 
 ### 4.2b 原料场批量入料（一次性 + 续矿，2026-06-12 迁移落地）
 
@@ -460,8 +482,8 @@ build/nail_pack/<name>-<version>/
 
 ### 8.3 staging 消息通道 = Discord（✅R2-5 裁决）
 
-- **生产 Telegram 路由不动**（§3.2 裁决维持）；staging 告警与金线结果走 **Discord webhook**（站主选定，单频道即可）。
-- Alertmanager staging 模板 = `observability/alertmanager/alertmanager.staging.yml`：`discord_configs`（Alertmanager ≥v0.25 原生支持），page/ticket 同进一个频道（staging 无 page 语义，全部只读消息）；占位符 `__DISCORD_WEBHOOK_URL__` 由 entrypoint sed 渲染（同生产 Telegram 渲染机制）。
+- staging 告警与金线结果走 **Discord webhook**（站主选定，单频道即可）。注：2026-06-12 起**生产也改走 Discord**（§3.2 改裁），生产/staging 各用独立 webhook 键（`DISCORD_WEBHOOK_URL` vs `STAGING_DISCORD_WEBHOOK_URL`）。
+- Alertmanager staging 模板 = `observability/alertmanager/alertmanager.staging.yml`：`discord_configs`（Alertmanager ≥v0.25 原生支持），page/ticket 同进一个频道（staging 无 page 语义，全部只读消息）；占位符 `__DISCORD_WEBHOOK_URL__` 由 entrypoint sed 渲染（同生产渲染机制）。
 - 金线脚本结果同样 POST 到该 webhook（curl JSON，独立于 Alertmanager）。
 - 所需配置仅一键：Discord 服务器 → 频道设置 → Integrations → Webhooks → New Webhook → 复制 URL 填 `.env.staging` 的 `STAGING_DISCORD_WEBHOOK_URL`（Alertmanager 与脚本共用）。
 
@@ -474,4 +496,64 @@ build/nail_pack/<name>-<version>/
 
 ---
 
-> **DoD（本文验收）**：① codegen 仅凭 §1/§2 可写出 compose 文件与每个 main.go 启动骨架；② §3 配齐后 backend_eng_spec §5.4 + payment §5.6 + event_wire §4.5 的每条告警都有部署落点与 Telegram 通道；③ 模拟磁盘损坏按 §4.2 恢复后账本不变量成立；④ 任一外呼/后台任务在 §5 都能查到数值，codegen 无需现场发明；⑤ SCOPE §9 每行验收在 §6 有 mock/编排载体；⑥ 按 §7 走完一遍可让 `products.asset_ref` 指向一个买方可校验的真实 blob；⑦ 按 §8 走完一遍可让一个候选 IMAGE_TAG 在 staging 拿到 GL-1..GL-5 全绿结论并推送 Discord。
+## §9 agent 运维闭环（✅2026-06-12 新增 · 指针节）
+
+> 站主裁决：「agent 运维，指的是 hermes agent 根据环境上下文，来执行对应操作，不是内嵌」。
+> **设计正本 = `docs/ops/agent_ops_loop.md`**（Hermes 调研结论 / 三条契约 / 授权边界 / 巡检目录 / 部署形态评估）；业务闭环 = `docs/ops/business_loop.md`。本节只登记部署侧落点：
+
+- **环境上下文入口**：`scripts/ops_context.sh`（只读 JSON 采样：栈状态/健康/firing 告警/IMAGE_TAG/备份新鲜度/磁盘；栈未起时优雅降级）。
+- **操作脚本契约**：`release.sh` / `rollback.sh` / `restore_pg.sh` 统一输出 `OPS_STEP <name> OK|FAIL` + 末行 `OPS_RESULT`；exit 0=成功 / 1=步骤失败 / 2=前置不满足（无副作用）。
+- **runbook 正本**：`docs/ops/runbooks/`（release / rollback / restore_pg / alert_dispatch(A1-A33 处置映射) / feedback_triage / material_review），格式规范见彼目录 README。observability_spec §4 各行 `runbooks/*.md` 的处置语义由 `alert_dispatch.md` 合并承载（单告警深度剧本按需增补）。
+- **授权边界**（agent_ops_loop §2.1）：只读自主；可逆变更自主+事后报告；破坏性（restore/migrate down/down -v/密钥）必须站主确认（脚本 `--yes` 双闸）；记忆系统/世界模型/`theory_formal/`/`warehouse/`/支付配置为禁区。
+- **部署形态**：v0.2 维持单机 compose（O1 不变）；Fly+Cloudflare 评估结论与待拍板项见 agent_ops_loop §5 + OPEN_ISSUES §7.15。
+
+---
+
+## §10 容量分级与生产上线（✅2026-06-12 新增 · 指针节）
+
+> 站主裁决链：「生产环境，存在高并发，本机可能无法保证稳定性，判断下」+「当前机器是开发机，不是生产机器」+「暂时不用（Hermes 接线），先完成部署」。
+> **容量判断与宿主选型正本 = `docs/ops/capacity_assessment.md`**；本节只登记结论与部署侧落点：
+
+- **真瓶颈 = DeepSeek key 池**（2 异源 key×4 inflight = 8 并发炉次 ≈ 60–120 锻/h ≈ 300–700 日活锻造用户上限），不在宿主算力——扩容加异源 key，不加机器（payment_integration_spec §3.5 决策表）。Web/API 层余量 >20×；有状态层风险在单点故障不在并发。
+- **分级**：T0 = 单机 compose + `compose.prod.yml` 加固 + Cloudflare 入口（现在）；T1 = 信号触发逐项升级（A32→加 key / A33→加 slots / 宿主水位→垂直升配，触发表见 capacity_assessment §3）；T2 = 水平扩展预案（无状态多实例 + PG 托管 + NATS 集群 + MinIO→R2，不实施）。
+- **生产宿主**：待选购独立机器（本机仅 dev/E2E）。推荐 8C16G/160G NVMe 境外亚太 VPS（最低线 4C8G+swap+staging 错峰），厂商利弊与发布通道（git pull + 宿主本地构建，registry 路线 P1）见 capacity_assessment §4。
+- **上线执行载体 = `docs/ops/runbooks/production_launch.md`**（裸机 SSH → 系统初始化 → .env → Cloudflare Full Strict → release.sh --first-deploy → 数据制备 → 金线终验 → 备份 cron；Hermes 接线步骤预留、站主暂缓）。
+- `deploy/fly/` 半成品已按 T2 预案归档（彼目录 README 注明完成度与启用条件）。
+
+---
+
+## §11 GitHub CI/CD（✅2026-06-12 新增）
+
+> 站主指令「部署搭建好cicd 生产级」。远端 = `github.com/trine777/windborne`（私有，已存在）；发布通道维持 §10 / production_launch §0.3 裁决（git push → 生产机 git pull + 本地构建），CI/CD 不引入 registry（registry 通道仍 P1，见 OPEN_ISSUES §4）。
+
+### 11.1 三条 workflow（`.github/workflows/`）
+
+| workflow | 触发 | 内容 |
+|---|---|---|
+| `ci.yml` | push(main) / PR 自动 | 五 lane 并行：① Go build/vet/test（= `make ci` Go 段 + build）② web typecheck + vitest ③ `secret_scan.sh` ④ compose config validate（prod/staging 两套叠加，`.env.example` 渲染）⑤ `migrate_dryrun.sh`（runner 原生 docker 起一次性 pgvector 容器，up→down→up 全 schema） |
+| `cd-deploy.yml` | **手动** workflow_dispatch（单人站节奏，生产发布必须人工触发） | SSH 到生产机：`git fetch + checkout <ref>` → `scripts/release.sh`（全部闸门内置：ci→build→staging 金线→set_tag→rollout→healthz）；输入项 ref / skip_staging / first_deploy |
+| `cd-rollback.yml` | **手动** workflow_dispatch | SSH 到生产机执行 `scripts/rollback.sh [tag]`（无参 = 回 `.env.image_tag.prev`） |
+
+设计要点：
+- **闸门单源**：CD 不复制任何闸——`release.sh` 是唯一发布载体，GitHub 只是触发器 + 审计日志；本地手跑 `release.sh` 与 CD 触发完全等价（生产机断网/GitHub 故障时 SSH 手跑即逃生通道）。
+- **审批闸（2026-06-12 修订：Free 私库现实）**：GitHub Free 私库**无 Deployment protection rules**（required reviewers 不可用）——替代闸 = CD 两条 workflow 的必填 `confirm` 输入（deploy 须手输 `DEPLOY`、rollback 须手输 `ROLLBACK`，job 第一步校验不匹配即 exit 1，误触发零成本失败）。Environment `production` 引用保持不变：main 分支限制仍生效（站主已配），将来升 Pro 勾上 required reviewers 即自动叠加原生审批形成双闸，workflow 无需改动。
+- **并发互斥**：deploy 与 rollback 共用 concurrency group `production-release`，不会同时跑两个生产动作。
+- **GL-1 半自动注意**：staging 金线含人工真单付款（§8.2），CD 触发后需留意 Discord 通知完成付款，或生产机 `.env.staging` 配 `GL_SKIP` 调整。
+- **敏感信息零入仓**：workflow 仅引用 secrets（见 11.2）；`.env`/`data/`/`*.key` 由 .gitignore 拦截，secret_scan lane 双保险。
+
+### 11.2 Environment `production` secrets 清单（✅站主已配 2026-06-12：4 secrets + main 分支限制）
+
+| secret | 内容 |
+|---|---|
+| `PROD_SSH_KEY` | 部署专用 ed25519 私钥（公钥进生产机 ops 用户 authorized_keys；建议独立于站主日常密钥） |
+| `PROD_HOST` / `PROD_USER` / `PROD_APP_DIR` | 生产机地址 / `ops` / `/home/ops/windborne` |
+| `PROD_KNOWN_HOSTS`（可选） | `ssh-keyscan <host>` 输出（host key 钉死；缺省 accept-new 首连信任） |
+
+### 11.3 状态（2026-06-12）
+
+- CI：已推送即生效；本地等价证据全绿（make ci + web 61 测试 + compose 两套 config + migrate dryrun）。
+- CD：**待联调**——主机部署 agent 正在 139.180.146.142 执行首次部署，本波不 SSH 生产机；secrets 已配齐（11.2），待 SOP §3 出现主机部署完成心跳后，做一次真实 `cd-deploy` 链路验证（OPEN_ISSUES §7.17 登记）。
+
+---
+
+> **DoD（本文验收）**：① codegen 仅凭 §1/§2 可写出 compose 文件与每个 main.go 启动骨架；② §3 配齐后 backend_eng_spec §5.4 + payment §5.6 + event_wire §4.5 的每条告警都有部署落点与 Discord 通道；③ 模拟磁盘损坏按 §4.2 恢复后账本不变量成立；④ 任一外呼/后台任务在 §5 都能查到数值，codegen 无需现场发明；⑤ SCOPE §9 每行验收在 §6 有 mock/编排载体；⑥ 按 §7 走完一遍可让 `products.asset_ref` 指向一个买方可校验的真实 blob；⑦ 按 §8 走完一遍可让一个候选 IMAGE_TAG 在 staging 拿到 GL-1..GL-5 全绿结论并推送 Discord。

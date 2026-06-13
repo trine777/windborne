@@ -1,7 +1,8 @@
 # Task entrypoints (ops_and_deploy §0.2 / §6.5).
 SHELL := /bin/bash
 TAG ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
-COMPOSE := docker compose --env-file .env -f deploy/docker-compose.yml
+# Production stack = base + hardening override (compose.prod.yml).
+COMPOSE := docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml
 SERVICES := gateway account commerce payment entitlement nailforge forge-worker admin
 DBS := account_db commerce_db payment_db entitlement_db forge_db forge_worker_db admin_db
 

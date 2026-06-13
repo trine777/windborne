@@ -1,0 +1,110 @@
+# Production hardening override (capacity_assessment §3 T0 / §4 host sizing).
+# Usage (scripts/Makefile already stack it):
+#   docker compose --env-file .env \
+#     -f deploy/docker-compose.yml -f deploy/compose.prod.yml ...
+#
+# Calibrated for the ACTUAL T0 production host (2026-06-12, Vultr SGP):
+# 4 vCPU / 8 GB / NVMe + 4G+ swap -- postgres downshifted per the 4C8G
+# notes in capacity_assessment §4.1 (2g cap / shared_buffers 512MB /
+# effective_cache_size 1536MB); staging runs transiently only, never
+# resident. If the host is ever upgraded to 8C16G, restore postgres to
+# 4g/1GB/3GB.
+#
+# These are caps, not reservations: they bound the blast radius of any one
+# container (OOM kill + restart: unless-stopped re-pull) instead of letting
+# it take the host down. The staging project deliberately does NOT stack
+# this file (transient, runs beside prod during the release gate only).
+# Dev/E2E (compose.test.yml) is a separate file and is unaffected.
+
+services:
+  front-proxy:
+    mem_limit: 256m
+    cpus: 1
+
+  web:
+    mem_limit: 768m
+    cpus: 1
+
+  gateway:
+    mem_limit: 512m
+    cpus: 1
+
+  account:
+    mem_limit: 512m
+    cpus: 1
+
+  commerce:
+    mem_limit: 512m
+    cpus: 1
+
+  payment:
+    mem_limit: 512m
+    cpus: 1
+
+  entitlement:
+    mem_limit: 512m
+    cpus: 1
+
+  nailforge-control:
+    mem_limit: 512m
+    cpus: 1
+
+  admin:
+    mem_limit: 512m
+    cpus: 1
+
+  forge-worker:
+    # Stateless HTTP pipeline; Tier0 resident text is ~120KB. 512m is ample.
+    mem_limit: 512m
+    cpus: 1
+
+  embedding:
+    # Largest memory consumer (bge-m3 weights ~2.3GB resident); fully
+    # degradable to pure FTS, so a cap-kill never blocks forging.
+    mem_limit: 4g
+    cpus: 2
+
+  postgres:
+    mem_limit: 2g
+    cpus: 2
+    # Tuning matched to the 2g container cap (NOT host RAM). Connections:
+    # 8 services x max_open 10 = 80 resident (ops_and_deploy §5.2) -> the
+    # default 100 is too tight; 200 leaves room for psql/importer one-offs.
+    # maintenance_work_mem covers the HNSW index build on the ~47k
+    # materials table (forge-0005).
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - wal_compression=on
+      - -c
+      - checkpoint_completion_target=0.9
+
+  nats:
+    mem_limit: 512m
+    cpus: 1
+
+  minio:
+    mem_limit: 1g
+    cpus: 1
+
+  prometheus:
+    mem_limit: 768m
+    cpus: 1
+
+  grafana:
+    mem_limit: 512m
+    cpus: 1
+
+  alertmanager:
+    mem_limit: 256m
+    cpus: 0.5
