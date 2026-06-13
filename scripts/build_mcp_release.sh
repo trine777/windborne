@@ -40,7 +40,10 @@ mkdir -p "$OUT_DIR"
 build_one() {
   local goos="$1" goarch="$2" out="$3"
   if [ "$USE_DOCKER" = "1" ]; then
-    docker run --rm -v "$PWD/backend":/src -w /src \
+    # Mount the repo root (not backend/) so the -o path -- which is
+    # OUT_DIR-relative to the repo root (e.g. dist/mcp/...) -- resolves to
+    # the same dir sha256/manifest read on the host; build from /src/backend.
+    docker run --rm -v "$PWD":/src -w /src/backend \
       -e CGO_ENABLED=0 -e GOOS="$goos" -e GOARCH="$goarch" \
       -e GOCACHE=/tmp/gocache -e GOFLAGS=-buildvcs=false \
       "$GO_IMAGE" \
