@@ -3,6 +3,7 @@ package nailforge
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -35,7 +36,13 @@ func (e *JetStreamEnqueuer) EnqueueForgeJob(ctx context.Context, msg events.Forg
 		return err
 	}
 	m := &nats.Msg{Subject: bus.SubjectForgeJobs, Data: data, Header: nats.Header{}}
-	m.Header.Set("Nats-Msg-Id", msg.ForgeID)
+	msgID := msg.ForgeID
+	if msg.ClarifyRound > 0 {
+		// Clarify re-enqueue: distinct msg-id so the dedup window does not
+		// swallow the resubmission (forge-0008 §B).
+		msgID = msg.ForgeID + ":r" + strconv.Itoa(msg.ClarifyRound)
+	}
+	m.Header.Set("Nats-Msg-Id", msgID)
 	_, err = e.js.PublishMsg(ctx, m)
 	return err
 }

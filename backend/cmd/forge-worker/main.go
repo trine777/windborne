@@ -114,6 +114,8 @@ func run() error {
 			ForgeTokenBudget:     cfg.ForgeTokenBudget,
 			FreeForgeTokenBudget: cfg.FreeForgeTokenBudget,
 			MaxReforge:           cfg.MaxReforge,
+			ClarifyEnabled:       cfg.ClarifyEnabled,
+			ClarifyMaxRounds:     cfg.ClarifyMaxRounds,
 		},
 	}
 	worker := &forgeworker.Worker{

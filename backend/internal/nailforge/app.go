@@ -90,6 +90,7 @@ func Build(rt *service.Runtime, mux *http.ServeMux) ([]func(context.Context), er
 	background := []func(context.Context){
 		svc.RunWatchdog,
 		svc.RunReconcileSweeper,
+		svc.RunClarifySweeper,
 		func(ctx context.Context) {
 			if err := bus.RunConsumer(ctx, rt.NC, spec, dead, rt.Logger, svc.HandleCreditsReleased); err != nil {
 				rt.Logger.Error("credits_released consumer stopped", slog.String("error", err.Error()))

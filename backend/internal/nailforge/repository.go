@@ -80,6 +80,37 @@ type Repository interface {
 	// (priority signal), optionally filtered by status.
 	ListMaterialRequests(ctx context.Context, status string, limit int) ([]MaterialRequest, error)
 	SetMaterialRequestStatus(ctx context.Context, id, status, fulfilledBy string) (MaterialRequest, error)
+
+	// ---- intake attachments (forge-0008 §A) ----
+	InsertAttachment(ctx context.Context, a Attachment) error
+	GetAttachment(ctx context.Context, id string) (Attachment, error)
+	// ListAttachmentsByDraft returns the account's attachments for a draft
+	// (owner-scoped echo + delete pre-check).
+	ListAttachmentsByDraft(ctx context.Context, accountID, draftID string) ([]Attachment, error)
+	// ListAttachmentsByForge returns the attachments bound to a forge job
+	// (worker read; includes extracted_text).
+	ListAttachmentsByForge(ctx context.Context, forgeID string) ([]Attachment, error)
+	CountAttachmentsByDraft(ctx context.Context, accountID, draftID string) (int, error)
+	DeleteAttachment(ctx context.Context, id, accountID string) error
+	// BindAttachments binds the account's still-unbound attachments of a
+	// draft to a forge job; returns how many rows were bound.
+	BindAttachments(ctx context.Context, accountID, draftID, forgeID string) (int, error)
+
+	// ---- intake clarify turns (forge-0008 §B) ----
+	// RaiseClarify atomically inserts the pending turn and flips the job to
+	// clarifying (worker raise).
+	RaiseClarify(ctx context.Context, job ForgeJob, turn ClarifyTurn) error
+	LatestClarifyTurn(ctx context.Context, forgeID string) (ClarifyTurn, error)
+	ClarifyTurns(ctx context.Context, forgeID string) ([]ClarifyTurn, error)
+	// AnswerClarify atomically settles the turn (answered|skipped) and
+	// flips the job back to queued (owner answer).
+	AnswerClarify(ctx context.Context, turn ClarifyTurn, job ForgeJob) error
+	// ExpireClarify atomically marks the turn expired and applies the job
+	// release transition with its outbox events (clarify-timeout sweeper).
+	ExpireClarify(ctx context.Context, turn ClarifyTurn, job ForgeJob, events []bus.OutboxRow) error
+	// PendingClarifyJobs returns clarifying jobs whose latest pending turn
+	// was created before `before` (clarify-timeout sweeper input).
+	PendingClarifyJobs(ctx context.Context, before time.Time, limit int) ([]ClarifyTurn, error)
 }
 
 // newEvent builds one outbox row; event_id doubles as Nats-Msg-Id.
@@ -110,6 +141,8 @@ type MemoryRepository struct {
 	embeds    map[string][]float32     // by material id
 	chunks    map[string][]MaterialChunk // by parent material id
 	requests  map[string]MaterialRequest // by id
+	attaches  map[string]Attachment      // by attachment id
+	clarifies map[string][]ClarifyTurn   // by forge id
 	Outbox    []bus.OutboxRow
 }
 
@@ -124,6 +157,8 @@ func NewMemoryRepository() *MemoryRepository {
 		embeds:    map[string][]float32{},
 		chunks:    map[string][]MaterialChunk{},
 		requests:  map[string]MaterialRequest{},
+		attaches:  map[string]Attachment{},
+		clarifies: map[string][]ClarifyTurn{},
 	}
 }
 
@@ -602,6 +637,180 @@ func (r *MemoryRepository) SetMaterialRequestStatus(_ context.Context, id, statu
 	}
 	r.requests[id] = req
 	return req, nil
+}
+
+// ---- intake attachments (forge-0008 §A) ----
+
+func (r *MemoryRepository) InsertAttachment(_ context.Context, a Attachment) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.attaches[a.ID] = a
+	return nil
+}
+
+func (r *MemoryRepository) GetAttachment(_ context.Context, id string) (Attachment, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	a, ok := r.attaches[id]
+	if !ok {
+		return Attachment{}, ErrNotFound
+	}
+	return a, nil
+}
+
+func (r *MemoryRepository) ListAttachmentsByDraft(_ context.Context, accountID, draftID string) ([]Attachment, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []Attachment
+	for _, a := range r.attaches {
+		if a.AccountID == accountID && a.DraftID == draftID {
+			out = append(out, a)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (r *MemoryRepository) ListAttachmentsByForge(_ context.Context, forgeID string) ([]Attachment, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []Attachment
+	for _, a := range r.attaches {
+		if a.ForgeID == forgeID {
+			out = append(out, a)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (r *MemoryRepository) CountAttachmentsByDraft(_ context.Context, accountID, draftID string) (int, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	n := 0
+	for _, a := range r.attaches {
+		if a.AccountID == accountID && a.DraftID == draftID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (r *MemoryRepository) DeleteAttachment(_ context.Context, id, accountID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.attaches[id]
+	if !ok || a.AccountID != accountID || a.ForgeID != "" {
+		return ErrNotFound
+	}
+	delete(r.attaches, id)
+	return nil
+}
+
+func (r *MemoryRepository) BindAttachments(_ context.Context, accountID, draftID, forgeID string) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for id, a := range r.attaches {
+		if a.AccountID == accountID && a.DraftID == draftID && a.ForgeID == "" {
+			a.ForgeID = forgeID
+			r.attaches[id] = a
+			n++
+		}
+	}
+	return n, nil
+}
+
+// ---- intake clarify turns (forge-0008 §B) ----
+
+func (r *MemoryRepository) RaiseClarify(_ context.Context, job ForgeJob, turn ClarifyTurn) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.jobs[job.ID]; !ok {
+		return ErrNotFound
+	}
+	r.clarifies[turn.ForgeID] = append(r.clarifies[turn.ForgeID], turn)
+	r.jobs[job.ID] = job
+	return nil
+}
+
+func (r *MemoryRepository) LatestClarifyTurn(_ context.Context, forgeID string) (ClarifyTurn, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	turns := r.clarifies[forgeID]
+	if len(turns) == 0 {
+		return ClarifyTurn{}, ErrNotFound
+	}
+	latest := turns[0]
+	for _, t := range turns {
+		if t.TurnSeq > latest.TurnSeq {
+			latest = t
+		}
+	}
+	return latest, nil
+}
+
+func (r *MemoryRepository) ClarifyTurns(_ context.Context, forgeID string) ([]ClarifyTurn, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	turns := append([]ClarifyTurn(nil), r.clarifies[forgeID]...)
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].TurnSeq < turns[j].TurnSeq })
+	return turns, nil
+}
+
+func (r *MemoryRepository) updateTurnLocked(turn ClarifyTurn) {
+	turns := r.clarifies[turn.ForgeID]
+	for i, t := range turns {
+		if t.ID == turn.ID {
+			turns[i] = turn
+			return
+		}
+	}
+}
+
+func (r *MemoryRepository) AnswerClarify(_ context.Context, turn ClarifyTurn, job ForgeJob) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.jobs[job.ID]; !ok {
+		return ErrNotFound
+	}
+	r.updateTurnLocked(turn)
+	r.jobs[job.ID] = job
+	return nil
+}
+
+func (r *MemoryRepository) ExpireClarify(_ context.Context, turn ClarifyTurn, job ForgeJob, events []bus.OutboxRow) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.jobs[job.ID]; !ok {
+		return ErrNotFound
+	}
+	r.updateTurnLocked(turn)
+	r.jobs[job.ID] = job
+	r.Outbox = append(r.Outbox, events...)
+	return nil
+}
+
+func (r *MemoryRepository) PendingClarifyJobs(_ context.Context, before time.Time, limit int) ([]ClarifyTurn, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []ClarifyTurn
+	for forgeID, turns := range r.clarifies {
+		job, ok := r.jobs[forgeID]
+		if !ok || job.Status != StatusClarifying {
+			continue
+		}
+		for _, t := range turns {
+			if t.Status == ClarifyPending && t.CreatedAt.Before(before) {
+				out = append(out, t)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func excerpt(description, content string) string {

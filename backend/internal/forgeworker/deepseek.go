@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -98,6 +99,11 @@ type MockDeepSeek struct {
 	// (forge_order_loop_spec §11.4).
 	PackageBreakFirst int
 	fireCalls         atomic.Int64
+	// ClarifyNeedFirst makes the first N clarify-router verdicts request
+	// clarification (forge-0008 §B); 0 (default) always proceeds, keeping
+	// the one-shot path for tests that do not exercise clarify.
+	ClarifyNeedFirst int
+	clarifyCalls     atomic.Int64
 }
 
 func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatResponse, error) {
@@ -142,6 +148,20 @@ func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 			content = `{"audit_verdict":{"passed":false},"critique":"mock critique ` + digest + `"}`
 		} else {
 			content = `{"audit_verdict":{"passed":true}}`
+		}
+	}
+	if ContainsPhase(req, "clarify") {
+		// Content sentinel for the local e2e stack (forge-0008 §B): an intent
+		// carrying MOCK_NEEDS_CLARIFY asks for clarification exactly once --
+		// suppressed as soon as the owner's answers are folded in (the intent
+		// then carries the "Owner clarifications" block), so the answered
+		// re-run proceeds to done. Order-independent, unlike the counter.
+		sentinel := strings.Contains(prompt.String(), "MOCK_NEEDS_CLARIFY") &&
+			!strings.Contains(prompt.String(), "Owner clarifications")
+		if sentinel || int(m.clarifyCalls.Add(1)) <= m.ClarifyNeedFirst {
+			content = `{"clarify_verdict":{"need_clarification":true,"questions":["mock clarify question ` + digest + `"],"reason":"mock ambiguous intent"}}`
+		} else {
+			content = `{"clarify_verdict":{"need_clarification":false,"questions":[]}}`
 		}
 	}
 	if ContainsPhase(req, "distill") {

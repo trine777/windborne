@@ -13,7 +13,11 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
-import { abandonForge, getForgeJob } from "@/lib/api/endpoints/forge";
+import {
+  abandonForge,
+  answerForgeClarify,
+  getForgeJob,
+} from "@/lib/api/endpoints/forge";
 import { getSkill } from "@/lib/api/endpoints/skills";
 import { getWallet } from "@/lib/api/endpoints/wallet";
 import { ApiError } from "@/lib/api/client";
@@ -164,7 +168,10 @@ export default function ForgeProgressPage() {
 
   const active = activeNodeIndex(job.status, job.phase);
   const activeNode = active ? TIMELINE_NODES[active - 1] : null;
-  const abandonable = ["pending", "queued", "forging"].includes(job.status);
+  const abandonable = ["pending", "queued", "clarifying", "forging"].includes(
+    job.status,
+  );
+  const clarifying = job.status === "clarifying";
 
   return (
     <div className="ws-fade-up flex flex-col gap-8">
@@ -183,8 +190,30 @@ export default function ForgeProgressPage() {
       {/* ✅R2-4：Actions 式步骤流水（状态符 + 时戳 + 步间耗时 + 跳动计时） */}
       <StepLog job={job} />
 
+      {/* 用户附件摘要（forge-0008 §A）：作为本炉额外原料的来源标注 */}
+      {job.attachments && job.attachments.length > 0 ? (
+        <AttachmentDigest attachments={job.attachments} />
+      ) : null}
+
+      {/* 澄清问答（forge-0008 §B）：进火前补全意图，回答零扣费 */}
+      {clarifying && job.pending_clarify ? (
+        <div className="flex flex-col gap-3">
+          <ClarifyPanel
+            id={job.id}
+            turnId={job.pending_clarify.turn_id}
+            questions={job.pending_clarify.questions}
+          />
+          <div className="self-end">
+            <AbandonDialog
+              onConfirm={() => abandon.mutate()}
+              pending={abandon.isPending}
+            />
+          </div>
+        </div>
+      ) : null}
+
       {/* 进行态：当前 phase 文案 + estimated_wait + 时长预期句（M1：状态行对读屏播报） */}
-      {!TERMINAL_STATUSES.has(job.status) ? (
+      {!TERMINAL_STATUSES.has(job.status) && !clarifying ? (
         <div
           role="status"
           aria-live="polite"
@@ -330,6 +359,116 @@ function AbandonDialog({
         </AlertDialog.Content>
       </AlertDialog.Portal>
     </AlertDialog.Root>
+  );
+}
+
+/**
+ * 澄清问答面板（forge-0008 §B）：worker 判定意图模糊时停在进火前，
+ * 列出针对性问题让用户回答；回答/跳过均零扣费，回 queued 后自动续锻。
+ */
+function ClarifyPanel({
+  id,
+  turnId,
+  questions,
+}: {
+  id: string;
+  turnId: string;
+  questions: string[];
+}) {
+  const qc = useQueryClient();
+  const [answer, setAnswer] = useState("");
+
+  const submit = useMutation<ForgeJob, Error, { skip: boolean }>({
+    mutationFn: ({ skip }) =>
+      answerForgeClarify(id, {
+        turn_id: turnId,
+        answer: skip ? undefined : answer,
+        skip,
+      }),
+    onSuccess: (updated) => {
+      // 回 queued：写回缓存让轮询无缝接续（状态机 clarifying → queued → forging）
+      qc.setQueryData<ForgeJob>(qk.forgeJob(id), updated);
+    },
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "ClarifyTurnStale") {
+        toast("error", "澄清已更新，正在刷新", { dedupeKey: "clarify_stale" });
+        void qc.invalidateQueries({ queryKey: qk.forgeJob(id) });
+        return;
+      }
+      if (e instanceof ApiError && e.code === "ForgeSessionClosed") {
+        toast("error", "该锻造已不在澄清阶段", { dedupeKey: "clarify_closed" });
+        void qc.invalidateQueries({ queryKey: qk.forgeJob(id) });
+        return;
+      }
+      toast("error", errorView(e).message, { dedupeKey: "clarify_err" });
+    },
+  });
+
+  const pending = submit.isPending;
+  return (
+    <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
+      <div className="flex items-center gap-3">
+        <Chip tone="warning">需要澄清</Chip>
+        <span className="text-sm text-[var(--ws-ink-soft)]">
+          再补充一点信息，锻造会更贴合你的意图（回答前不扣费）
+        </span>
+      </div>
+      <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+        {questions.map((qn, i) => (
+          <li key={i}>{qn}</li>
+        ))}
+      </ul>
+      <textarea
+        className="ws-input min-h-[120px] resize-y"
+        placeholder="在这里回答上面的问题……"
+        value={answer}
+        onChange={(e) => setAnswer(e.target.value)}
+        disabled={pending}
+        aria-label="澄清回答"
+      />
+      <div className="flex items-center justify-end gap-3">
+        <Button
+          variant="ghost"
+          disabled={pending}
+          onClick={() => submit.mutate({ skip: true })}
+        >
+          跳过，按默认继续
+        </Button>
+        <Button
+          variant="primary"
+          loading={pending}
+          disabled={answer.trim().length === 0}
+          onClick={() => submit.mutate({ skip: false })}
+        >
+          提交并继续锻造
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** 用户附件摘要（forge-0008 §A）：展示本炉带入的额外原料及其入料方式 */
+function AttachmentDigest({
+  attachments,
+}: {
+  attachments: NonNullable<ForgeJob["attachments"]>;
+}) {
+  return (
+    <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4">
+      <p className="mb-2 text-sm text-[var(--ws-ink-soft)]">
+        本次锻造的参考附件（{attachments.length}）
+      </p>
+      <ul className="flex flex-col gap-1 text-xs">
+        {attachments.map((a) => (
+          <li key={a.id} className="flex items-center gap-2">
+            <span className="truncate">{a.filename}</span>
+            <span className="shrink-0 text-[var(--ws-ink-faint)]">
+              {a.kind === "text" ? "已作为原料喂入" : "仅作来源标注"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

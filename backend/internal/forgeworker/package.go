@@ -217,7 +217,7 @@ func packageCritique(violations []string) string {
 
 // buildManifest produces the Go-owned machine-readable package manifest
 // (§11.3). File entries follow package order, manifest/zip excluded.
-func buildManifest(name, version, forgeID, spec string, pkg *nailPackage, generatedAt time.Time) map[string]any {
+func buildManifest(name, version, forgeID, spec string, pkg *nailPackage, attachments []map[string]any, generatedAt time.Time) map[string]any {
 	files := make([]map[string]any, 0, len(pkg.files))
 	for _, f := range pkg.files {
 		sum := sha256.Sum256([]byte(f.Content))
@@ -227,7 +227,7 @@ func buildManifest(name, version, forgeID, spec string, pkg *nailPackage, genera
 			"sha256": hex.EncodeToString(sum[:]),
 		})
 	}
-	return map[string]any{
+	manifest := map[string]any{
 		"name":          name,
 		"version":       version,
 		"forge_id":      forgeID,
@@ -237,6 +237,13 @@ func buildManifest(name, version, forgeID, spec string, pkg *nailPackage, genera
 		"spec":          spec,
 		"generated_at":  generatedAt.UTC().Format(time.RFC3339),
 	}
+	// Provenance for user-brought attachments (forge-0008 §A): record the
+	// source so the nail never silently absorbs user ore. machine_read=false
+	// marks binary attachments the forge could not read.
+	if len(attachments) > 0 {
+		manifest["user_attachments"] = attachments
+	}
+	return manifest
 }
 
 // buildZip archives manifest.json plus every package file (stdlib

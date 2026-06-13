@@ -16,6 +16,7 @@ const (
 	CodeProductDelisted           = "ProductDelisted"
 	CodeIdentityConflict          = "IdentityConflict"
 	CodeForgeSessionClosed        = "ForgeSessionClosed"
+	CodeClarifyTurnStale          = "ClarifyTurnStale"
 	CodeSkillNotForged            = "SkillNotForged"
 	CodeGone                      = "Gone"
 	CodeAssetGone                 = "AssetGone"
@@ -52,7 +53,7 @@ func StatusFor(code string) int {
 		return http.StatusForbidden
 	case CodeErrNotFound, CodeProductDelisted:
 		return http.StatusNotFound
-	case CodeIdentityConflict, CodeNonceReplay, CodeForgeSessionClosed,
+	case CodeIdentityConflict, CodeNonceReplay, CodeForgeSessionClosed, CodeClarifyTurnStale,
 		CodeSkillNotForged, CodeErrUnknownRes, CodeErrResNotHeld:
 		return http.StatusConflict
 	case CodeGone, CodeAssetGone:

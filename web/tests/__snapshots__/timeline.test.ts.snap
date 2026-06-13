@@ -1,10 +1,11 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`C5 timeline 六节点映射 > fail_reason 10 值文案（R3 扩 confirm 驳回两值）+ 未知值/缺省兜底 1`] = `
+exports[`C5 timeline 六节点映射 > fail_reason 11 值文案（R3 扩 confirm 驳回两值 + forge-0008 澄清超时）+ 未知值/缺省兜底 1`] = `
 {
   "accept_timeout": "受理超时，任务未能开始",
   "artifact_upload_failed": "产物保存失败",
   "audit_failed": "质量审查未通过，本次锻造未达交付标准",
+  "clarify_timeout": "澄清问题超时未回答，本次锻造已取消——未扣费",
   "enqueue_lost": "任务投递失败",
   "escalate_abort": "锻造需要人工裁夺而中止",
   "insufficient_materials": "原料不足，本次锻造未进火——补充相关原料后可重新锻造",
@@ -17,6 +18,11 @@ exports[`C5 timeline 六节点映射 > fail_reason 10 值文案（R3 扩 confirm
 
 exports[`C5 timeline 六节点映射 > statusChip 六态快照 1`] = `
 {
+  "clarifying": {
+    "color": "var(--ws-warning)",
+    "label": "待澄清",
+    "pulse": true,
+  },
   "done": {
     "color": "var(--ws-success)",
     "label": "已锻成",
@@ -52,6 +58,61 @@ exports[`C5 timeline 六节点映射 > statusChip 六态快照 1`] = `
 
 exports[`C5 timeline 六节点映射 > status×phase → 活跃节点 index + 六节点视觉态 全矩阵快照 1`] = `
 {
+  "clarifying": {
+    "active": 2,
+    "nodes": [
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "clarifying/auditing": {
+    "active": 2,
+    "nodes": [
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "clarifying/clarifying": {
+    "active": 2,
+    "nodes": [
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "clarifying/documenting": {
+    "active": 2,
+    "nodes": [
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
+  "clarifying/forging": {
+    "active": 2,
+    "nodes": [
+      "done",
+      "active",
+      "todo",
+      "todo",
+      "todo",
+      "todo",
+    ],
+  },
   "done": {
     "active": 6,
     "nodes": [

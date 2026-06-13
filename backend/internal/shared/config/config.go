@@ -130,6 +130,14 @@ type Config struct {
 	QueueDeadline               time.Duration
 	MaxActiveSessionsPerAccount int
 
+	// Forge intake (forge-0008): attachment upload limits + intent
+	// clarification (clarify) knobs.
+	AttachmentMaxBytes int64
+	AttachmentMaxCount int
+	ClarifyEnabled     bool
+	ClarifyMaxRounds   int
+	ClarifyDeadline    time.Duration
+
 	// Forge worker.
 	DeepSeekBaseURL        string
 	DeepSeekKeys           []string
@@ -239,6 +247,11 @@ func Load(service ServiceName) (Config, error) {
 		EngraveGrace:                durationEnv("ENGRAVE_GRACE", time.Minute),
 		AcceptDeadline:              durationEnv("ACCEPT_DEADLINE", 5*time.Minute),
 		QueueDeadline:               durationEnv("QUEUE_DEADLINE", 15*time.Minute),
+		AttachmentMaxBytes:          int64(intEnv("FORGE_ATTACHMENT_MAX_BYTES", 5<<20)),
+		AttachmentMaxCount:          intEnv("FORGE_ATTACHMENT_MAX_COUNT", 5),
+		ClarifyEnabled:              boolEnv("CLARIFY_ENABLED", true),
+		ClarifyMaxRounds:            intEnv("CLARIFY_MAX_ROUNDS", 1),
+		ClarifyDeadline:             durationEnv("CLARIFY_DEADLINE", 24*time.Hour),
 		MaxActiveSessionsPerAccount: intEnv("MAX_ACTIVE_SESSIONS_PER_ACCOUNT", 3),
 
 		DeepSeekBaseURL:        env("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),

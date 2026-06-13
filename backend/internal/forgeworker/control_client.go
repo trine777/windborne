@@ -98,6 +98,28 @@ type AcceptanceResult struct {
 	MissingFlags    []string `json:"missing_flags,omitempty"`
 }
 
+// Attachment is one user-brought reference attachment bound to the forge
+// (forge-0008 §A). ExtractedText is non-empty only for text-class kinds;
+// binary (pdf/image) carries metadata only -- the LLM does not read it.
+type Attachment struct {
+	ID            string `json:"id"`
+	Filename      string `json:"filename"`
+	ContentType   string `json:"content_type"`
+	Kind          string `json:"kind"`
+	SizeBytes     int64  `json:"size_bytes"`
+	ExtractedText string `json:"extracted_text,omitempty"`
+}
+
+// ClarifyTurn is one settled/ pending intent-clarify turn (forge-0008 §B):
+// the worker reads answered turns to fold the owner's answers into the
+// forge context and to count rounds used.
+type ClarifyTurn struct {
+	TurnSeq   int      `json:"turn_seq"`
+	Questions []string `json:"questions"`
+	Answer    string   `json:"answer,omitempty"`
+	Status    string   `json:"status"`
+}
+
 type BillingState struct {
 	State         string `json:"billing_state"`
 	ReservationID string `json:"reservation_id,omitempty"`
@@ -131,6 +153,15 @@ type ControlPlane interface {
 	UpsertMaterial(ctx context.Context, m MaterialIntake) (string, error)
 	// SetMaterialRequestStatus writes back a fulfilled/dismissed ticket.
 	SetMaterialRequestStatus(ctx context.Context, requestID, status, fulfilledBy string) error
+	// Attachments returns the user-brought attachments bound to the forge
+	// (forge-0008 §A); text kinds carry their extracted body.
+	Attachments(ctx context.Context, forgeID string) ([]Attachment, error)
+	// RaiseClarify pauses the forge for owner clarification (forge-0008
+	// §B): records the question turn and flips the job to clarifying.
+	RaiseClarify(ctx context.Context, forgeID string, questions []string) error
+	// ClarifyTurns returns the forge's clarify-turn history (settled +
+	// pending) so the worker folds answers in and counts rounds.
+	ClarifyTurns(ctx context.Context, forgeID string) ([]ClarifyTurn, error)
 }
 
 // HTTPControlPlane talks to nailforge-control over NAILFORGE_URL with
@@ -206,6 +237,31 @@ func (c HTTPControlPlane) Acceptance(ctx context.Context, forgeID string) (Accep
 		return AcceptanceResult{}, err
 	}
 	return out, nil
+}
+
+func (c HTTPControlPlane) Attachments(ctx context.Context, forgeID string) ([]Attachment, error) {
+	var out struct {
+		Items []Attachment `json:"items"`
+	}
+	if err := c.client.Get(ctx, "/internal/forge/"+forgeID+"/attachments", &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+func (c HTTPControlPlane) RaiseClarify(ctx context.Context, forgeID string, questions []string) error {
+	return c.client.Post(ctx, "/internal/forge/"+forgeID+"/clarify-request",
+		map[string]any{"questions": questions}, nil)
+}
+
+func (c HTTPControlPlane) ClarifyTurns(ctx context.Context, forgeID string) ([]ClarifyTurn, error) {
+	var out struct {
+		Items []ClarifyTurn `json:"items"`
+	}
+	if err := c.client.Get(ctx, "/internal/forge/"+forgeID+"/clarify-turns", &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
 }
 
 func mapBillingError(err error) error {

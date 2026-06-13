@@ -107,7 +107,7 @@ func TestBuildZipDeterministicAndComplete(t *testing.T) {
 	pkg := newNailPackage()
 	pkg.add("SKILL.md", "nail body\n")
 	pkg.add("AGENTS.md", "agent ctx\n")
-	manifest := buildManifest("n", "1.0.0", "f-1", "spec", pkg, time.Unix(0, 0))
+	manifest := buildManifest("n", "1.0.0", "f-1", "spec", pkg, nil, time.Unix(0, 0))
 	mj, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestBuildZipDeterministicAndComplete(t *testing.T) {
 func TestBuildManifestShape(t *testing.T) {
 	pkg := newNailPackage()
 	pkg.add("SKILL.md", "body\n")
-	m := buildManifest("name", "1.0.0", "f-1", "the spec", pkg, time.Now())
+	m := buildManifest("name", "1.0.0", "f-1", "the spec", pkg, nil, time.Now())
 	if m["entry"] != PackageEntry || m["agent_context"] != PackageAgentContext {
 		t.Fatalf("manifest entries wrong: %+v", m)
 	}

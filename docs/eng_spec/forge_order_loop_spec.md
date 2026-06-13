@@ -425,3 +425,82 @@ skills/<forge_id>/            ← MinIO 前缀（= 解包后的项目文件夹�
 - 包内可执行探测脚本（参照样本 init.sh 位）v0.6 不强制——执行 agent 自带工具面，探测以 AGENTS.md 判据文本承载；真实运维回路反馈后再评估脚本化。
 - AGENTS.md 路由判据的真实质量（真 LLM 是否产出可路由判据而非套话步骤）归 TBD-B 总口。
 - 单文件旧产物与包形态长期共存策略（是否补锻迁移）待站主。
+
+## 12. 进件补全：附件上传 + 意图澄清（v0.7 增量 · 站主 2026-06-13 指令「锻造，缺少附件的上传，用户意图的澄清」· migration forge-0008）
+
+> 两项给锻造**进件**（intake）补能力，理论锚定不变：附件 = 用户带入的额外原料（转换器只转换、不凭空造，§8.1）；澄清 = 补全意图本身，与 confirm 的「原料是否充分」正交（澄清补 intent，confirm 判 yard）。
+
+### 12.1 附件上传（§A）
+
+- **存储与命名空间**：复用 §11.5 的 MinIO 对象层，前缀 `forge_attachments/<draft_id 或 forge_id>/<sanitized_filename>`；每次锻造一个附件聚合（draft）。预上传形态——用户在提交 `POST /v1/forge` **之前**经 `POST /v1/forge/attachments`（multipart）逐个上传，后端首传生成 `draft_id`，后续同 draft 聚合。
+- **限制（合理默认，可配）**：单文件 `FORGE_ATTACHMENT_MAX_BYTES`（默认 5 MiB）、每 draft `FORGE_ATTACHMENT_MAX_COUNT`（默认 5）；类型闭集——文本类（`text/*`、md/txt/json/csv/yaml/markdown 等）走 `kind=text`，二进制类（pdf/png/jpeg/webp/gif 等）走 `kind=binary`，闭集外 `400 UPLOAD_NOT_SUPPORTED`。
+- **绑定**：`POST /v1/forge` 带 `attachment_draft_id`，受理（job 落 pending/queued）后**原子绑定**该 `account_id` 该 draft 名下**未绑定**附件到本 `forge_id`（`BindAttachments`，跨账户/跨 draft 不绑）；绑定失败非致命（记日志、无附件续锻——不阻断进件）。
+- **进入流水线**（forge-worker `loadIntake`，materials 之后、confirm 之前组装 intake 上下文）：
+  - `kind=text` → 上传时抽取正文存 `forge_attachments.extracted_text`（上限 `attachmentTextCap` 截断），worker 读取后注入 **wind / materials / confirm / fire** 的 prompt 上下文（标「用户附件原料」段，供意图解析、检索词扩展、转换引用）。
+  - `kind=binary` → **不假装机读**（当前 LLM 不解析）；仅携元信息（filename/content_type/size），prompt 中登记「用户提供二进制附件 <name>（未机读）」。
+- **provenance（不无声吞掉）**：nail `manifest.json` 增 `user_attachments` 段，逐项 `{filename, content_type, kind, size_bytes, machine_read:true|false}`——`kind=text` 标 `machine_read=true`、`kind=binary` 标 `false`。fire 转换若引用附件内容，Provenance 溯源表（§8.4）记 `[source: user_attachment <filename>]`，与原料矿 `[source: material <id>]` 并列。
+- **鉴权/隔离**：附件归属上传账户；`GET/DELETE /v1/forge/attachments` 与 worker 读取均按 `account_id` 软隔离，越权统一 `404`（不泄存在性）；仅未绑定附件可删（已绑定附件随炉次留痕）。
+
+### 12.2 意图澄清（§B · 复活 OPEN_ISSUES §4 deferred 的 clarify，poll 形态）
+
+- **状态机扩位**：`forge_jobs.status` 闭集 +`clarifying`（pre-charge 等待态，位于 reserve 守卫之前的免费段，与 `pending/queued` 同属未扣费区）。phase 闭集（enum6）不扩——`clarifying` status 复用既有 `clarifying` phase 段语义。
+
+```
+wind → materials → [澄清路由 LLM 判定]
+                      ├─ need=false → confirm → reserve → fire …（一把过, 体验不变）
+                      └─ need=true  → POST /internal/forge/:id/clarify-request
+                                        → job: queued/forging → clarifying（预留不释放, 扣 0）
+                                        → ack 当前消息（worker 退出本次处理）
+                                      用户 POST /v1/forge/:id/clarify {turn_id, answer?|skip?}
+                                        → job: clarifying → queued, clarify_round++
+                                        → 以 Nats-Msg-Id=<forge_id>:r<round> 去重重投
+                                        → worker 从 wind 重跑, 折叠历史 turn 答案入上下文
+                                      超时(CLARIFY_DEADLINE, 默认 24h)未答
+                                        → clarify sweeper: 释放预留 + rejected(clarify_timeout)
+```
+
+- **触发判定**：worker 在 wind+materials 后调澄清路由 LLM，输出结构化 `clarify_verdict{need:bool, questions:[string]}`（Tier0 手册自judge，符合「LLM 是路由器」口径）。`need=true` 且未超 `CLARIFY_MAX_ROUNDS`（默认 2）才提问；意图清晰（`need=false`）直通 confirm。`CLARIFY_ENABLED=false` 全局直通。
+- **回传端点**：`POST /v1/forge/:id/clarify {turn_id, answer?, skip?}`——`turn_id` stale-turn guard（非最新 pending turn → `409 ClarifyTurnStale`）；非 `clarifying` 态/终态 → `409 ForgeSessionClosed`。回答与跳过均使 job 回 `queued`（skip = 空答案续锻）。
+- **计费纪律（零扣费）**：澄清全程在 reserve 之前的免费段——raise clarify 时**预留保持不释放**（避免用户答题期间额度被他炉抢占），但**不 commit、不计费**；超时由 sweeper 走 release（释放预留，扣 0），与零扣费驳回（plan_rejected / insufficient_materials）同纪律。澄清完成进 confirm→reserve→fire 才按现有计费扣 500（或 free quota）。
+- **JetStream 去重**：clarify 重投复用同 `forge_id`，2 分钟 dedup 窗口会吞掉重投 → `ForgeJobMessage.ClarifyRound` 拼入 `Nats-Msg-Id`（`<forge_id>:r<N>`）保证每轮重投唯一。
+- **与既有机制正交**：clarify 轮次（`clarify_round`）独立于 reforge 轮次（fire⇄earth）——前者进火前补意图，后者进火后回炼质量；acceptance flag 闭集、material-gaps 上报均不受影响。
+
+### 12.3 端点契约（增量，已同步 api_spec §5/§5.2）
+
+| 方法 | 路径 | 调用方 | 语义 |
+|---|---|---|---|
+| POST | `/v1/forge/attachments` | 前端 → nailforge | multipart 预上传附件，draft 聚合，返 `{draft_id, attachment{...}}` |
+| GET | `/v1/forge/attachments?draft_id=` | 前端 → nailforge | 列本人该 draft 附件 |
+| DELETE | `/v1/forge/attachments/:id` | 前端 → nailforge | 删未绑定附件（幂等，越权 404）|
+| POST | `/v1/forge/:id/clarify` | 前端 → nailforge | 回答/跳过澄清，job 回 queued 重投（零扣费）|
+| GET | `/internal/forge/:id/attachments` | forge-worker → nailforge | 读本炉附件（text 携 extracted_text）|
+| POST | `/internal/forge/:id/clarify-request` | forge-worker → nailforge | 落 pending turn + job→clarifying（预留不释放）|
+| GET | `/internal/forge/:id/clarify-turns` | forge-worker → nailforge | 澄清历史（折叠答案 + 计已用轮次）|
+
+### 12.4 数据结构（migration forge-0008）
+
+- `forge_attachments(id, draft_id, account_id, forge_id?, filename, content_type, size_bytes, object_key, kind, extracted_text?, created_at)`——`forge_id` NULL=未绑定 draft；`kind ∈ {text, binary}`。
+- `forge_clarify_turns(id, forge_id, turn_seq, questions jsonb, answer?, status, created_at, answered_at?)`——`status ∈ {pending, answered, skipped, expired}`，`(forge_id, turn_seq)` 单调。
+- `forge_jobs.status_check` 扩 `clarifying`。
+
+### 12.5 配置（config_reference 同步）
+
+| 键 | 默认 | 含义 |
+|---|---|---|
+| `FORGE_ATTACHMENT_MAX_BYTES` | 5 MiB | 单附件字节上限 |
+| `FORGE_ATTACHMENT_MAX_COUNT` | 5 | 每 draft 附件数上限 |
+| `CLARIFY_ENABLED` | true | 澄清路由总开关（false 直通）|
+| `CLARIFY_MAX_ROUNDS` | 2 | 单炉最大澄清轮次 |
+| `CLARIFY_DEADLINE` | 24h | 单轮未答超时（sweeper 释放+rejected）|
+
+### 12.6 前端交互（INTERACTION_SPEC 同步）
+
+- 提交页 `/forge`：`AttachmentUploader` 组件——选文件→`uploadForgeAttachment`（FormData）→列表展示（filename/size/kind）+ 删除；客户端预校验数量/大小；提交时携 `attachment_draft_id`。
+- 详情页 `/forge/[id]`：`status=clarifying` 渲染 `ClarifyPanel`（展示 `pending_clarify.questions`，文本框回答 / 跳过按钮 → `answerForgeClarify`），并可放弃（abandon 走 rejected 零扣费）；已绑定附件经 `AttachmentDigest` 展示。
+- 进度页/timeline：`clarifying` 态 chip「待澄清」（warning tone）、`activeNodeIndex` 映射 parse 节点；`clarify_timeout` 失败原因文案。
+
+### 12.7 演进 TBD（诚实登记）
+
+- SSE 推流（`GET /v1/forge/:id/stream`）仍 P1——本次 clarify 走 poll，详情页轮询 `GET /v1/forge/:id` 取 `pending_clarify`。
+- 二进制附件机读（pdf 文本层抽取 / 图片多模态）待 LLM 工具面支持，现仅元信息标注 `machine_read=false`。
+- 附件正文抽取仅纯文本/轻结构（md/json/csv）；富文档（docx/xlsx）解析未做，归类型闭集外 `UPLOAD_NOT_SUPPORTED`。

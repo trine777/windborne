@@ -106,6 +106,7 @@ export interface Profile {
 export type ForgeStatus =
   | "pending"
   | "queued"
+  | "clarifying"
   | "forging"
   | "done"
   | "failed"
@@ -130,6 +131,7 @@ export type ForgeFailReason =
   | "enqueue_lost"
   | "escalate_abort"
   | "artifact_upload_failed"
+  | "clarify_timeout"
   | (string & {});
 
 /** steps[] 项 wire 形未在 api_spec 定稿（§5.2 forge_steps），按 codegen 收口前的宽松形透传 */
@@ -139,6 +141,23 @@ export interface ForgeStep {
   state?: string;
   at?: string;
   [k: string]: unknown;
+}
+
+/** 待回答的澄清回合（forge-0008 §B）；仅 status=clarifying 时出现 */
+export interface PendingClarify {
+  turn_id: string;
+  questions: string[];
+  asked_at: string;
+}
+
+/** forge 附件摘要（forge-0008 §A）；JobView.attachments + 上传回执 */
+export interface AttachmentView {
+  id: string;
+  filename: string;
+  content_type: string;
+  /** text=正文已喂流水线；binary=仅记元信息（LLM 不机读） */
+  kind: "text" | "binary";
+  size_bytes: number;
 }
 
 export interface ForgeJob {
@@ -152,8 +171,10 @@ export interface ForgeJob {
   estimated_wait?: number;
   /** 受理时刻（JobView wire 实有；已进行计时/步骤耗时基准 ✅R2-4） */
   created_at?: string;
-  /** v0.2 忽略不渲染（范围闸：wind one-shot，INTERACTION 头注） */
-  pending_clarify?: unknown;
+  /** 待回答的澄清回合（forge-0008 §B）；status=clarifying 时驱动问答 UI */
+  pending_clarify?: PendingClarify;
+  /** 绑定到本次锻造的用户附件（forge-0008 §A） */
+  attachments?: AttachmentView[];
 }
 
 /** POST /v1/forge → 202 */
@@ -232,6 +253,24 @@ export interface Product {
   asset_ref?: string;
   grant_spec: unknown;
   purchasable: boolean;
+}
+
+/**
+ * GET /v1/recharge/preview?amount=N（commerce；后端权威报价，前端不自算折扣）：
+ * 自填充值金额 → 到账积分 + 命中折扣档 + 约可锻次数 + USDT 整数应付额。
+ * credits 按人民币金额×折扣算，不受 USDT 取整影响（PRICING §0/§1/§4）。
+ */
+export interface RechargeQuote {
+  /** 规范化人民币金额（2 位小数），如 "888.00" */
+  amount_rmb: string;
+  /** 到账积分（fen-credit） */
+  credits: number;
+  /** 命中的折扣档中文标签："原价" / "8折" / "6.5折" */
+  discount_label: string;
+  /** 约可锻次数（credits / 500） */
+  forge_times: number;
+  /** USDT 轨整数应付额 = floor(¥N / 6)；δ 尾数下单时由后端叠加 */
+  usdt_amount: number;
 }
 
 // ---------------------------------------------------------------------------

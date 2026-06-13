@@ -4,6 +4,7 @@
 import { apiFetch } from "@/lib/api/client";
 import type {
   AbandonResult,
+  AttachmentView,
   ForgeAccepted,
   ForgeJob,
   ForgeJobListItem,
@@ -16,13 +17,68 @@ import type {
  * 必带 Idempotency-Key（INTERACTION §0.3）。
  */
 export function createForge(
-  input: { intent_brief: string },
+  input: { intent_brief: string; attachment_draft_id?: string },
   idempotencyKey: string,
 ): Promise<ForgeAccepted> {
   return apiFetch<ForgeAccepted>("/v1/forge", {
     method: "POST",
     body: input,
     idempotencyKey,
+  });
+}
+
+/** 上传回执（forge-0008 §A）：draft_id 首传由后端生成，后续传同一个聚合 */
+export interface AttachmentUploadResult {
+  draft_id: string;
+  attachment: AttachmentView;
+}
+
+/**
+ * POST /v1/forge/attachments（multipart）→ 201 {draft_id, attachment}。
+ * 首次上传不带 draftId（后端生成），后续传同一 draftId 聚合到一组；
+ * 提交锻造时把 draft_id 作为 attachment_draft_id 带上即原子绑定。
+ */
+export function uploadForgeAttachment(
+  file: File,
+  draftId?: string,
+): Promise<AttachmentUploadResult> {
+  const form = new FormData();
+  form.append("file", file);
+  if (draftId) form.append("draft_id", draftId);
+  return apiFetch<AttachmentUploadResult>("/v1/forge/attachments", {
+    method: "POST",
+    formData: form,
+  });
+}
+
+/** GET /v1/forge/attachments?draft_id= → {items}（提交页回显已传附件） */
+export function listForgeAttachments(
+  draftId: string,
+): Promise<{ items: AttachmentView[] }> {
+  return apiFetch<{ items: AttachmentView[] }>(
+    `/v1/forge/attachments?draft_id=${encodeURIComponent(draftId)}`,
+  );
+}
+
+/** DELETE /v1/forge/attachments/:id → 200（仅未绑定的附件可删） */
+export function deleteForgeAttachment(id: string): Promise<{ deleted: boolean }> {
+  return apiFetch<{ deleted: boolean }>(
+    `/v1/forge/attachments/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+}
+
+/**
+ * POST /v1/forge/:id/clarify → 200 ForgeJob（澄清回答，零扣费；回 queued 续锻）。
+ * skip=true 表示跳过澄清，按已声明默认继续。
+ */
+export function answerForgeClarify(
+  id: string,
+  input: { turn_id: string; answer?: string; skip?: boolean },
+): Promise<ForgeJob> {
+  return apiFetch<ForgeJob>(`/v1/forge/${encodeURIComponent(id)}/clarify`, {
+    method: "POST",
+    body: input,
   });
 }
 

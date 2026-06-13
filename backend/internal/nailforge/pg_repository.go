@@ -140,7 +140,7 @@ func (r *PGRepository) CountActiveJobs(ctx context.Context, accountID string) (i
 	var n int
 	err := r.pool.QueryRow(ctx,
 		`SELECT count(*) FROM forge_jobs
-		  WHERE account_id = $1 AND status IN ('pending','queued','forging')`, accountID).Scan(&n)
+		  WHERE account_id = $1 AND status IN ('pending','queued','clarifying','forging')`, accountID).Scan(&n)
 	return n, err
 }
 

@@ -16,14 +16,17 @@ import (
 	"github.com/windborne/backend/internal/shared/httpapi"
 )
 
-// ForgeJob.status closed set (R1).
+// ForgeJob.status closed set (R1 + forge-0008 intake increment: clarifying
+// is the pre-charge intent-clarification wait state, see
+// docs/eng_spec/forge_intake_attachments_clarify.md §B).
 const (
-	StatusPending  = "pending"
-	StatusQueued   = "queued"
-	StatusForging  = "forging"
-	StatusDone     = "done"
-	StatusFailed   = "failed"
-	StatusRejected = "rejected"
+	StatusPending    = "pending"
+	StatusQueued     = "queued"
+	StatusClarifying = "clarifying"
+	StatusForging    = "forging"
+	StatusDone       = "done"
+	StatusFailed     = "failed"
+	StatusRejected   = "rejected"
 )
 
 // Node execution closed set (R1 9 nodes + order-loop extension
@@ -33,6 +36,7 @@ const (
 const (
 	NodeWind        = "wind"
 	NodeMaterials   = "materials"
+	NodeClarify     = "clarify"
 	NodeConfirm     = "confirm"
 	NodeReserve     = "reserve"
 	NodeFire        = "fire"
@@ -95,6 +99,10 @@ const (
 	// (forge_order_loop_spec §8.3): the confirm supervisor judged the
 	// retrieved ore insufficient to forge without inventing domain content.
 	FailInsufficientMaterials = "insufficient_materials"
+	// FailClarifyTimeout is the intake-clarify deadline reject (forge-0008
+	// §B): the job sat in clarifying past CLARIFY_DEADLINE unanswered, so
+	// the hold is released with zero billing.
+	FailClarifyTimeout = "clarify_timeout"
 )
 
 // Flag completion-field closed set (forge_order_loop_spec §3).
@@ -149,7 +157,7 @@ const (
 const PaidForgeAmount int64 = 500
 
 var validNodes = map[string]bool{
-	NodeWind: true, NodeMaterials: true, NodeConfirm: true, NodeReserve: true,
+	NodeWind: true, NodeMaterials: true, NodeClarify: true, NodeConfirm: true, NodeReserve: true,
 	NodeFire: true, NodeLint: true, NodeEarth: true, NodeEngrave: true, NodeWater: true,
 	NodeVoid: true, NodeEscalate: true, NodeFailRelease: true,
 }
@@ -193,6 +201,12 @@ var (
 	ErrSkillNotForged  = coded(httpapi.CodeSkillNotForged, "skill artifact is not ready")
 	ErrResNotHeld      = coded(httpapi.CodeErrResNotHeld, "reservation is not held")
 	ErrUnknownRes      = coded(httpapi.CodeErrUnknownRes, "unknown reservation")
+
+	// Intake-clarify guards (forge-0008 §B).
+	ErrForgeSessionClosed = coded(httpapi.CodeForgeSessionClosed, "forge session is not awaiting clarification")
+	ErrClarifyTurnStale   = coded(httpapi.CodeClarifyTurnStale, "clarify turn is stale")
+	// Attachment shape guard (api_spec §5 400 sub-code UPLOAD_NOT_SUPPORTED).
+	ErrUploadNotSupported = &Error{Code: "UPLOAD_NOT_SUPPORTED", Message: "attachment type or size is not supported", Status: http.StatusBadRequest}
 )
 
 // TokenUsage mirrors the phase-callback tokens object (api_spec §5.2).

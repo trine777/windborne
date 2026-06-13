@@ -23,10 +23,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/forge", h.createForge)
 	mux.HandleFunc("GET /v1/forge/{id}", h.getForge)
 	mux.HandleFunc("POST /v1/forge/{id}/abandon", h.abandonForge)
-	// P1-registered contracts, not routed in v0.2 (FORGE_DOMAIN_RESOLUTION
-	// R7): answered with a uniform JSON 404 instead of a bare mux miss.
-	mux.HandleFunc("POST /v1/forge/{id}/clarify", h.notRoutedP1)
+	// Intent clarification, now routed (forge-0008 §B). SSE stream stays P1.
+	mux.HandleFunc("POST /v1/forge/{id}/clarify", h.answerClarify)
 	mux.HandleFunc("GET /v1/forge/{id}/stream", h.notRoutedP1)
+	// Forge intake attachments (forge-0008 §A): upload/list/delete are
+	// keyed by draft_id and owned by the JWT subject.
+	mux.HandleFunc("POST /v1/forge/attachments", h.uploadAttachment)
+	mux.HandleFunc("GET /v1/forge/attachments", h.listDraftAttachments)
+	mux.HandleFunc("DELETE /v1/forge/attachments/{id}", h.deleteAttachment)
 	mux.HandleFunc("POST /v1/skills/{id}/publish", h.publishSkill)
 	mux.HandleFunc("POST /v1/skills/{id}/unpublish", h.unpublishSkill)
 
@@ -35,6 +39,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/forge/{id}/billing", h.billing)
 	mux.HandleFunc("GET /internal/forge/{id}/billing-state", h.billingState)
 	mux.HandleFunc("POST /internal/forge/{id}/acceptance", h.acceptance)
+	// Intake worker reads/callbacks (forge-0008): bound attachments with
+	// extracted text, raise a clarify turn, read clarify history.
+	mux.HandleFunc("GET /internal/forge/{id}/attachments", h.forgeAttachments)
+	mux.HandleFunc("POST /internal/forge/{id}/clarify-request", h.raiseClarify)
+	mux.HandleFunc("GET /internal/forge/{id}/clarify-turns", h.clarifyHistory)
 	mux.HandleFunc("GET /internal/materials/search", h.searchMaterials)
 	// Quality-source supply loop (forge_order_loop_spec §10): gap report
 	// from the confirm node (fire-and-forget on the worker side).
@@ -68,19 +77,21 @@ func (h *Handler) createForge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		IntentBrief  string `json:"intent_brief"`
-		MaterialsRef string `json:"materials_ref"`
+		IntentBrief       string `json:"intent_brief"`
+		MaterialsRef      string `json:"materials_ref"`
+		AttachmentDraftID string `json:"attachment_draft_id"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeError(w, ErrValidation)
 		return
 	}
 	res, err := h.service.CreateForge(r.Context(), CreateForgeInput{
-		AccountID:      r.Header.Get("X-Account-Id"),
-		IntentBrief:    req.IntentBrief,
-		MaterialsRef:   req.MaterialsRef,
-		IdempotencyKey: r.Header.Get("Idempotency-Key"),
-		RequestHash:    idem.HashRequest(body),
+		AccountID:         r.Header.Get("X-Account-Id"),
+		IntentBrief:       req.IntentBrief,
+		MaterialsRef:      req.MaterialsRef,
+		AttachmentDraftID: req.AttachmentDraftID,
+		IdempotencyKey:    r.Header.Get("Idempotency-Key"),
+		RequestHash:       idem.HashRequest(body),
 	})
 	if err != nil {
 		writeError(w, err)
@@ -109,6 +120,151 @@ func (h *Handler) abandonForge(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) notRoutedP1(w http.ResponseWriter, _ *http.Request) {
 	httpapi.Error(w, http.StatusNotFound, httpapi.CodeErrNotFound, "endpoint is registered for P1 and not routed in v0.2")
+}
+
+// ---- intake: attachments (forge-0008 §A) ----
+
+func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	accountID := r.Header.Get("X-Account-Id")
+	if accountID == "" {
+		writeError(w, ErrValidation)
+		return
+	}
+	// Cap the multipart parse at the configured per-file limit (+headroom
+	// for the multipart envelope) so an oversized body is rejected early.
+	maxBytes := h.service.cfg.AttachmentMaxBytes
+	if maxBytes <= 0 {
+		maxBytes = 5 << 20
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<16))
+	if err := r.ParseMultipartForm(maxBytes + (1 << 16)); err != nil {
+		writeError(w, ErrUploadNotSupported)
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, coded(httpapi.CodeValidationError, "file field is required"))
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		writeError(w, ErrUploadNotSupported)
+		return
+	}
+	contentType := header.Header.Get("Content-Type")
+	res, err := h.service.UploadAttachment(r.Context(), UploadAttachmentInput{
+		AccountID:   accountID,
+		DraftID:     r.FormValue("draft_id"),
+		Filename:    header.Filename,
+		ContentType: contentType,
+		Data:        data,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, res)
+}
+
+func (h *Handler) listDraftAttachments(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.ListDraftAttachments(r.Context(), r.Header.Get("X-Account-Id"), r.URL.Query().Get("draft_id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if items == nil {
+		items = []AttachmentView{}
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) deleteAttachment(w http.ResponseWriter, r *http.Request) {
+	if err := h.service.DeleteAttachment(r.Context(), r.Header.Get("X-Account-Id"), r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// attachmentWire is the internal worker view of a bound attachment: the
+// extracted text rides along so the worker injects user-brought ore
+// without an object-store round trip.
+type attachmentWire struct {
+	ID            string `json:"id"`
+	Filename      string `json:"filename"`
+	ContentType   string `json:"content_type"`
+	Kind          string `json:"kind"`
+	SizeBytes     int64  `json:"size_bytes"`
+	ExtractedText string `json:"extracted_text,omitempty"`
+}
+
+func (h *Handler) forgeAttachments(w http.ResponseWriter, r *http.Request) {
+	attaches, err := h.service.ForgeAttachments(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	items := make([]attachmentWire, 0, len(attaches))
+	for _, a := range attaches {
+		items = append(items, attachmentWire{
+			ID: a.ID, Filename: a.Filename, ContentType: a.ContentType,
+			Kind: a.Kind, SizeBytes: a.SizeBytes, ExtractedText: a.ExtractedText,
+		})
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// ---- intake: clarification (forge-0008 §B) ----
+
+func (h *Handler) answerClarify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		TurnID string `json:"turn_id"`
+		Answer string `json:"answer"`
+		Skip   bool   `json:"skip"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, ErrValidation)
+		return
+	}
+	view, err := h.service.AnswerClarify(r.Context(), r.Header.Get("X-Account-Id"), r.PathValue("id"), AnswerClarifyInput{
+		TurnID: req.TurnID, Answer: req.Answer, Skip: req.Skip,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, view)
+}
+
+func (h *Handler) raiseClarify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Questions []string `json:"questions"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, ErrValidation)
+		return
+	}
+	turn, err := h.service.RaiseClarify(r.Context(), r.PathValue("id"), req.Questions)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"turn_id": turn.ID, "turn_seq": turn.TurnSeq, "questions": turn.Questions, "status": turn.Status,
+	})
+}
+
+func (h *Handler) clarifyHistory(w http.ResponseWriter, r *http.Request) {
+	turns, err := h.service.ClarifyHistory(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if turns == nil {
+		turns = []ClarifyTurn{}
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"items": turns})
 }
 
 func (h *Handler) phase(w http.ResponseWriter, r *http.Request) {

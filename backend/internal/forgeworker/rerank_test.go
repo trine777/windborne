@@ -153,7 +153,7 @@ func TestParsePlanVerdictSelectedMaterials(t *testing.T) {
 
 func TestConfirmPromptCarriesRerankContract(t *testing.T) {
 	pipe, _ := newTestPipeline(newFakeControl("paid"), &MockDeepSeek{})
-	sys := pipe.confirmPrompt("i", "s", "m")[0].Content
+	sys := pipe.confirmPrompt(&run{intentBrief: "i"}, "s", "m")[0].Content
 	for _, want := range []string{"selected_materials", "Ore selection", "recall candidates"} {
 		if !strings.Contains(sys, want) {
 			t.Fatalf("confirm prompt missing %q", want)

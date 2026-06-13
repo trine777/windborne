@@ -34,6 +34,13 @@ type Settings struct {
 	QueueDeadline        time.Duration
 	EngraveGrace         time.Duration
 	SignedURLTTL         time.Duration
+
+	// Intake (forge-0008).
+	AttachmentMaxBytes int64
+	AttachmentMaxCount int
+	ClarifyEnabled     bool
+	ClarifyMaxRounds   int
+	ClarifyDeadline    time.Duration
 }
 
 func SettingsFromConfig(cfg config.Config) Settings {
@@ -48,6 +55,11 @@ func SettingsFromConfig(cfg config.Config) Settings {
 		QueueDeadline:        cfg.QueueDeadline,
 		EngraveGrace:         cfg.EngraveGrace,
 		SignedURLTTL:         cfg.SignedURLTTL,
+		AttachmentMaxBytes:   cfg.AttachmentMaxBytes,
+		AttachmentMaxCount:   cfg.AttachmentMaxCount,
+		ClarifyEnabled:       cfg.ClarifyEnabled,
+		ClarifyMaxRounds:     cfg.ClarifyMaxRounds,
+		ClarifyDeadline:      cfg.ClarifyDeadline,
 	}
 }
 
@@ -172,8 +184,11 @@ type CreateForgeInput struct {
 	AccountID      string
 	IntentBrief    string
 	MaterialsRef   string
-	IdempotencyKey string
-	RequestHash    string
+	// AttachmentDraftID binds the account's still-unbound attachments of
+	// this draft to the new forge job (forge-0008 §A).
+	AttachmentDraftID string
+	IdempotencyKey    string
+	RequestHash       string
 }
 
 type AcceptResult struct {
@@ -318,6 +333,17 @@ func (s *Service) CreateForge(ctx context.Context, input CreateForgeInput) (Acce
 		return AcceptResult{}, err
 	}
 
+	// Bind the draft's attachments to this forge job (forge-0008 §A); a
+	// failure here is non-fatal -- the forge proceeds without the extra
+	// ore rather than blocking acceptance.
+	if input.AttachmentDraftID != "" {
+		if n, berr := s.repo.BindAttachments(ctx, input.AccountID, input.AttachmentDraftID, forgeID); berr != nil {
+			s.logger.Warn("attachment bind failed", slog.String("forge_id", forgeID), slog.String("error", berr.Error()))
+		} else if n > 0 {
+			s.metrics.AttachmentsBound(n)
+		}
+	}
+
 	msgKey := input.IdempotencyKey
 	if msgKey == "" {
 		msgKey = forgeID
@@ -394,10 +420,30 @@ type JobView struct {
 	Steps           []StepView      `json:"steps"`
 	SkillID         string          `json:"skill_id,omitempty"`
 	FailReason      string          `json:"fail_reason,omitempty"`
-	Flags           map[string]bool `json:"flags"`
-	AcceptanceState string          `json:"acceptance_state"`
-	EstimatedWait   int             `json:"estimated_wait,omitempty"`
-	CreatedAt       time.Time       `json:"created_at"`
+	Flags           map[string]bool      `json:"flags"`
+	AcceptanceState string               `json:"acceptance_state"`
+	EstimatedWait   int                  `json:"estimated_wait,omitempty"`
+	PendingClarify  *PendingClarifyView  `json:"pending_clarify,omitempty"`
+	Attachments     []AttachmentView     `json:"attachments,omitempty"`
+	CreatedAt       time.Time            `json:"created_at"`
+}
+
+// PendingClarifyView is the open clarify turn awaiting the owner's answer
+// (forge-0008 §B); present only while status=clarifying.
+type PendingClarifyView struct {
+	TurnID    string    `json:"turn_id"`
+	Questions []string  `json:"questions"`
+	AskedAt   time.Time `json:"asked_at"`
+}
+
+// AttachmentView is the owner-facing attachment digest (no object key /
+// extracted text leaked into the job view).
+type AttachmentView struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Kind        string `json:"kind"`
+	SizeBytes   int64  `json:"size_bytes"`
 }
 
 // ProgressView is the owner-facing progress digest derived from the
@@ -495,6 +541,25 @@ func (s *Service) Job(ctx context.Context, accountID, id string) (JobView, error
 			view.Progress.TokensSpent += step.Tokens.Total()
 		}
 	}
+	// Pending clarify turn (forge-0008 §B): surface the open question set
+	// so the owner can answer before charged forging resumes.
+	if job.Status == StatusClarifying {
+		if turn, terr := s.repo.LatestClarifyTurn(ctx, id); terr == nil && turn.Status == ClarifyPending {
+			view.PendingClarify = &PendingClarifyView{
+				TurnID: turn.ID, Questions: turn.Questions, AskedAt: turn.CreatedAt,
+			}
+		}
+	}
+	// Attachment digest (forge-0008 §A): the user-brought ore bound to
+	// this forge job.
+	if attaches, aerr := s.repo.ListAttachmentsByForge(ctx, id); aerr == nil {
+		for _, a := range attaches {
+			view.Attachments = append(view.Attachments, AttachmentView{
+				ID: a.ID, Filename: a.Filename, ContentType: a.ContentType,
+				Kind: a.Kind, SizeBytes: a.SizeBytes,
+			})
+		}
+	}
 	return view, nil
 }
 
@@ -522,7 +587,9 @@ func (s *Service) abandonJob(ctx context.Context, job ForgeJob) (ForgeJob, error
 	}
 	var rows []bus.OutboxRow
 	switch job.Status {
-	case StatusPending, StatusQueued:
+	case StatusPending, StatusQueued, StatusClarifying:
+		// Pre-fire states: abandon is a zero-charge rejection (clarifying
+		// never reached fire, forge-0008 §B).
 		job.Status = StatusRejected
 		s.metrics.JobTerminal(StatusRejected)
 	default: // forging

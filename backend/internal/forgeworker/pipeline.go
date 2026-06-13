@@ -30,6 +30,11 @@ type PipelineConfig struct {
 	MaxReforge           int // fire<->earth loop ceiling (R5)
 	VoidEnabled          bool
 	ArtifactBucketPrefix string // defaults to "skills"
+	// ClarifyEnabled gates the intent-clarification routing (forge-0008
+	// §B); ClarifyMaxRounds caps how many times one forge may pause for
+	// the owner before it proceeds with the intent as-is.
+	ClarifyEnabled   bool
+	ClarifyMaxRounds int
 }
 
 // Pipeline executes a single forge job end-to-end. It is stateless across
@@ -57,7 +62,22 @@ type run struct {
 	tokensSpent int // raw prompt+completion sum (observability truth)
 	budgetSpent int // cache-discounted Billable() sum (R4 L1 gate)
 	costUSD     float64
+	// attachCtx is the rendered user-attachment prompt block (forge-0008
+	// §A); attachProv is the per-attachment provenance recorded in the
+	// nail manifest so user-brought ore is never silently absorbed.
+	attachCtx  string
+	attachProv []map[string]any
+	// clarifyCtx folds the owner's answered clarify turns into the forge
+	// context; clarifyRounds is how many turns were already settled.
+	clarifyCtx    string
+	clarifyRounds int
 }
+
+// clarifyRoundSeqStride is the phase_seq block reserved per clarify round
+// so re-runs after a clarify answer never collide with or fall below the
+// prior round's sequence (forge-0008 §B). A single run -- worst case a
+// full fire<->earth reforge loop -- emits well under this many steps.
+const clarifyRoundSeqStride = 1000
 
 // errJobConcluded marks paths where the job reached a terminal state and the
 // message should be acked without retry.
@@ -107,8 +127,25 @@ func (p *Pipeline) Run(ctx context.Context, msg events.ForgeJobMessage) error {
 }
 
 func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
-	// wind: one-shot intent -> forge spec (v0.2, no clarify loop).
-	windOut, err := p.llmPhase(ctx, r, "wind", "clarifying", "", p.windPrompt(r.intentBrief))
+	// Load intake context (forge-0008): user-brought attachments become an
+	// extra user-intent-class source + manifest provenance; answered
+	// clarify turns fold into the forge context. Both are best-effort
+	// reads -- an intake fetch failure must not strand a paid reservation,
+	// so the forge proceeds without them.
+	p.loadIntake(ctx, r, log)
+
+	// Phase-seq must advance monotonically ACROSS clarify re-runs: the
+	// control plane drops any phase callback whose seq is below the highest
+	// already recorded (out-of-order guard). A fresh run after a clarify
+	// answer therefore starts above the prior round's sequence, so its
+	// wind/materials/confirm callbacks (and their completion flags) are not
+	// swallowed (forge-0008 §B). Each round reserves a stride comfortably
+	// above the step count any single run -- including fire<->earth reforge
+	// loops -- can emit.
+	r.seq = r.clarifyRounds * clarifyRoundSeqStride
+
+	// wind: intent (+attachments +clarify answers) -> forge spec.
+	windOut, err := p.llmPhase(ctx, r, "wind", "clarifying", "", p.windPrompt(r))
 	if err != nil {
 		return p.fail(ctx, r, "wind", "clarifying", "wind_failed", err, log)
 	}
@@ -128,13 +165,26 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		return err
 	}
 
+	// Intent-clarify gate (forge-0008 §B): with the intent, draft spec and
+	// preliminary ore in hand, the LLM decides whether the intent is too
+	// ambiguous/incomplete to forge. If so -- and a clarify round remains
+	// -- the worker pauses the forge for the owner (reservation held, ZERO
+	// charge) and returns; the owner's answer re-enqueues from wind. A
+	// clear intent never pauses (the verdict defaults to no-clarify), so
+	// the one-shot path is preserved.
+	if paused, err := p.maybeClarify(ctx, r, windOut, materialsCtx, log); err != nil {
+		return err
+	} else if paused {
+		return errJobConcluded
+	}
+
 	// confirm: the supervisor agent (judge-only) approves the forge plan
 	// before any charged work starts (验令台·订单审核 position), judges
 	// materials sufficiency (溯料台 duty, forge_order_loop_spec §8.2) and
 	// reranks the retrieved ore (§9.6): it sees the full retrieval set and
 	// names the materials actually worth smelting -- fire/earth are then
 	// fed only the selected ore.
-	confirmOut, confirmTok, err := p.llmCall(ctx, r, "confirm", "clarifying", p.confirmPrompt(r.intentBrief, windOut, materialsCtx))
+	confirmOut, confirmTok, err := p.llmCall(ctx, r, "confirm", "clarifying", p.confirmPrompt(r, windOut, materialsCtx))
 	if err != nil {
 		return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
 	}
@@ -193,7 +243,7 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	passed := false
 	critique := ""
 	for attempt := 0; attempt <= p.Cfg.MaxReforge; attempt++ {
-		fireOut, err = p.llmPhase(ctx, r, "fire", "forging", FlagForged, p.firePrompt(r.intentBrief, windOut, materialsCtx, attempt, critique))
+		fireOut, err = p.llmPhase(ctx, r, "fire", "forging", FlagForged, p.firePrompt(r, windOut, materialsCtx, attempt, critique))
 		if err != nil {
 			return p.fail(ctx, r, "fire", "forging", "fire_failed", err, log)
 		}
@@ -595,7 +645,7 @@ func (p *Pipeline) report(ctx context.Context, r *run, rep PhaseReport) error {
 // artifact_ref points at (owner/buyer download contracts stay one URL).
 func (p *Pipeline) uploadPackage(ctx context.Context, r *run, windOut string, pkg *nailPackage) (*SkillPayload, error) {
 	name := skillName(r.intentBrief)
-	manifest := buildManifest(name, "1.0.0", r.forgeID, windOut, pkg, time.Now())
+	manifest := buildManifest(name, "1.0.0", r.forgeID, windOut, pkg, r.attachProv, time.Now())
 	artifactRef, err := p.putPackageObjects(ctx, r, manifest, pkg)
 	if err != nil {
 		return nil, err
@@ -630,7 +680,7 @@ func (p *Pipeline) addWaterDocs(ctx context.Context, r *run, windOut string, pkg
 		}
 		pkg.add(f.Path, f.Content)
 	}
-	manifest := buildManifest(payload.Name, payload.Version, r.forgeID, windOut, pkg, time.Now())
+	manifest := buildManifest(payload.Name, payload.Version, r.forgeID, windOut, pkg, r.attachProv, time.Now())
 	if _, err := p.putPackageObjects(ctx, r, manifest, pkg); err != nil {
 		return nil, err
 	}
@@ -849,7 +899,7 @@ func (p *Pipeline) systemFor(action string) string {
 // rationale) / Ω9 (audience explicit). v0.2 has no interactive channel, so
 // the mandatory-clarification list degrades to explicit declared
 // assumptions instead of questions.
-func (p *Pipeline) windPrompt(intent string) []ChatMessage {
+func (p *Pipeline) windPrompt(r *run) []ChatMessage {
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
 			"You are the wind domain: apply the cognitive atomic theory and operation manual above to clarify the user's intent into a forge spec (A1 inputs, target content plane, acceptance shape). " +
@@ -858,7 +908,7 @@ func (p *Pipeline) windPrompt(intent string) []ChatMessage {
 				"When the deliverable is a human-read medium (deck, report, page, document), the checklist MUST additionally include presentation-craft quality sources as [yard] lines: visual/design judgment rules, copy style-and-voice rules, and chart/diagram construction rules -- presentation quality is domain knowledge too, not a styling afterthought. " +
 				"(2) Delivery form and caliber declarations: delivery form (plan vs finished artifact), audience, time boundary, measurement caliber -- for each unknown, pick the manual default and declare the assumption explicitly with a one-line rationale; silent defaults are forbidden (Ω6/Ω8/Ω9). " +
 				"(3) A single line starting exactly with `material_query: ` followed by yard-search keywords derived from the [yard] checklist items. phase=wind")},
-		{Role: "user", Content: intent},
+		{Role: "user", Content: p.userIntake(r, r.intentBrief)},
 	}
 }
 
@@ -911,7 +961,8 @@ const firePackageContract = " Package output contract -- emit the nail as a MULT
 // order-review, forge_order_loop_spec §8.2) and the rerank duty (§9.6):
 // it judges plan coherence AND materials sufficiency AND names the ore
 // actually worth smelting; Go consumes only the structured verdict.
-func (p *Pipeline) confirmPrompt(intent, spec, materials string) []ChatMessage {
+func (p *Pipeline) confirmPrompt(r *run, spec, materials string) []ChatMessage {
+	intent := p.userIntake(r, r.intentBrief)
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
 			"You are the plan-confirmation supervisor: judge only, never produce. Apply the operation manual SOP above to judge three things. " +
@@ -931,8 +982,8 @@ func (p *Pipeline) confirmPrompt(intent, spec, materials string) []ChatMessage {
 // nail -- the canonical "reference the yard, then transform" procedure);
 // five-step deduction + Ω defaults (v0.3 §0.5/§0.16); fireNailContract
 // carries the per-clause anchors.
-func (p *Pipeline) firePrompt(intent, spec, materials string, attempt int, critique string) []ChatMessage {
-	user := "intent:\n" + intent + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials
+func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, critique string) []ChatMessage {
+	user := "intent:\n" + p.userIntake(r, r.intentBrief) + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials
 	if attempt > 0 && critique != "" {
 		// R5 critique reforge. The feedback rides the user turn so the
 		// Tier0+action system prefix stays byte-stable for the prompt cache.

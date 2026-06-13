@@ -296,4 +296,9 @@ type ForgeJobMessage struct {
 	IntentBrief    string `json:"intent_brief"`
 	MaterialsRef   string `json:"materials_ref,omitempty"`
 	IdempotencyKey string `json:"idempotency_key"`
+	// ClarifyRound is the re-enqueue counter for the intent-clarify loop
+	// (forge-0008 §B): 0 = initial enqueue; >0 = re-enqueue after the
+	// owner answered turn N. It disambiguates the Nats-Msg-Id so the
+	// 2-minute dedup window never swallows a clarify resubmission.
+	ClarifyRound int `json:"clarify_round,omitempty"`
 }

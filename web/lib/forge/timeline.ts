@@ -75,6 +75,9 @@ export function activeNodeIndex(
     case "pending":
     case "queued":
       return 1;
+    case "clarifying":
+      // 澄清发生在解析节点（wind 后、进火前）：停在解析节点等待用户回答。
+      return 2;
     case "forging":
       return (phase && PHASE_NODE[phase]) || 2;
     case "done":
@@ -119,6 +122,8 @@ export function statusChip(status: ForgeStatus): {
     case "pending":
     case "queued":
       return { label: "排队中", color: "var(--ws-ink-faint)", pulse: true };
+    case "clarifying":
+      return { label: "待澄清", color: "var(--ws-warning)", pulse: true };
     case "forging":
       return { label: "锻造中", color: "var(--ws-accent)", pulse: true };
     case "done":
@@ -207,6 +212,8 @@ export const FAIL_REASON_TEXT: Record<string, string> = {
   // R3 受控扩集（forge_order_loop_spec §8.3：confirm 监工驳回，均零扣费）
   insufficient_materials: "原料不足，本次锻造未进火——补充相关原料后可重新锻造",
   plan_rejected: "锻造计划未通过确认，本次未进火——调整意图后可重新锻造",
+  // forge-0008 §B：澄清超时未回答，预留已释放零扣费
+  clarify_timeout: "澄清问题超时未回答，本次锻造已取消——未扣费",
 };
 
 export const FAIL_REASON_FALLBACK = "锻造未能完成";

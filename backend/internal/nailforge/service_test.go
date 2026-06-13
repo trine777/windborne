@@ -147,6 +147,11 @@ func newFixture(t *testing.T) *fixture {
 			QueueDeadline:        5 * time.Minute,
 			EngraveGrace:         10 * time.Second,
 			SignedURLTTL:         time.Hour,
+			AttachmentMaxBytes:   1 << 20,
+			AttachmentMaxCount:   3,
+			ClarifyEnabled:       true,
+			ClarifyMaxRounds:     1,
+			ClarifyDeadline:      24 * time.Hour,
 		},
 		Now: clock.Now,
 	})

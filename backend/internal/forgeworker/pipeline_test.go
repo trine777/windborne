@@ -36,6 +36,13 @@ type fakeControl struct {
 	intakes    []MaterialIntake
 	intakeErr  error
 	ticketSets []string // "id|status|fulfilledBy"
+
+	attachments  []Attachment
+	attachErr    error
+	clarifyTurns []ClarifyTurn
+	clarifyErr   error
+	raised       [][]string // questions per RaiseClarify call
+	raiseErr     error
 }
 
 func newFakeControl(kind string) *fakeControl {
@@ -139,6 +146,34 @@ func (c *fakeControl) BillingState(_ context.Context, _ string) (BillingState, e
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.state, nil
+}
+
+func (c *fakeControl) Attachments(_ context.Context, _ string) ([]Attachment, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.attachErr != nil {
+		return nil, c.attachErr
+	}
+	return c.attachments, nil
+}
+
+func (c *fakeControl) RaiseClarify(_ context.Context, _ string, questions []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.raiseErr != nil {
+		return c.raiseErr
+	}
+	c.raised = append(c.raised, questions)
+	return nil
+}
+
+func (c *fakeControl) ClarifyTurns(_ context.Context, _ string) ([]ClarifyTurn, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.clarifyErr != nil {
+		return nil, c.clarifyErr
+	}
+	return c.clarifyTurns, nil
 }
 
 func (c *fakeControl) nodes() []string {
@@ -1036,3 +1071,9 @@ func (c controlFunc) Billing(ctx context.Context, forgeID, action, key string) (
 func (c controlFunc) BillingState(ctx context.Context, forgeID string) (BillingState, error) {
 	return c.state(ctx, forgeID)
 }
+
+func (c controlFunc) Attachments(context.Context, string) ([]Attachment, error) { return nil, nil }
+
+func (c controlFunc) RaiseClarify(context.Context, string, []string) error { return nil }
+
+func (c controlFunc) ClarifyTurns(context.Context, string) ([]ClarifyTurn, error) { return nil, nil }

@@ -31,6 +31,7 @@ import {
   intentBriefSchema,
   intentLength,
 } from "@/components/forge/IntentInput";
+import { AttachmentUploader } from "@/components/forge/AttachmentUploader";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
@@ -42,6 +43,7 @@ export default function ForgeWorkbenchPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const [intent, setIntent] = useState("");
+  const [attachmentDraftId, setAttachmentDraftId] = useState<string | undefined>();
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [dialogDismissed, setDialogDismissed] = useState(false);
   const lastSubmittedRef = useRef<string | null>(null);
@@ -58,7 +60,8 @@ export default function ForgeWorkbenchPage() {
   const available = wallet.data?.available ?? 0;
 
   const mutation = useIdempotentMutation(
-    (vars: { intent_brief: string }, key: string) => createForge(vars, key),
+    (vars: { intent_brief: string; attachment_draft_id?: string }, key: string) =>
+      createForge(vars, key),
     {
       onSuccess: (res, vars) => {
         sessionStorage.removeItem(DRAFT_KEY);
@@ -107,7 +110,7 @@ export default function ForgeWorkbenchPage() {
       }
       lastSubmittedRef.current = value;
     }
-    mutation.mutate({ intent_brief: value });
+    mutation.mutate({ intent_brief: value, attachment_draft_id: attachmentDraftId });
   }
 
   // 提交按钮报价（§2.1）：quota>0 → 免费；否则 500c；余额不足预警
@@ -184,7 +187,12 @@ export default function ForgeWorkbenchPage() {
           error={fieldError ?? (sub && sub !== "UPLOAD_NOT_SUPPORTED" ? errorView(err).message : null)}
         />
 
-        <p className="mt-2 text-xs text-[var(--ws-ink-soft)]">
+        <AttachmentUploader
+          disabled={mutation.isPending}
+          onDraftIdChange={setAttachmentDraftId}
+        />
+
+        <p className="mt-4 text-xs text-[var(--ws-ink-soft)]">
           深度锻造通常需要数分钟，提交后可随时回来查看进度
         </p>
 

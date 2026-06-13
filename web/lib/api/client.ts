@@ -66,6 +66,8 @@ function isWhitelisted(path: string): boolean {
 export interface ApiFetchOptions {
   method?: string;
   body?: unknown;
+  /** multipart 上传（附件 forge-0008 §A）：传 FormData 时不设 Content-Type，由浏览器带 boundary */
+  formData?: FormData;
   idempotencyKey?: string;
   signal?: AbortSignal;
   /** 内部标记：401 重放恰好一次（INTERACTION §0.1 硬规则 2） */
@@ -100,12 +102,15 @@ export async function apiFetchRaw(
   path: string,
   opts: ApiFetchOptions = {},
 ): Promise<Response> {
-  const { method = "GET", body, idempotencyKey, signal, _replayed = false } = opts;
+  const { method = "GET", body, formData, idempotencyKey, signal, _replayed = false } = opts;
 
   const headers: Record<string, string> = { Accept: "application/json" };
   const access = useAuthStore.getState().access;
   if (access) headers.Authorization = `Bearer ${access}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // multipart：不手设 Content-Type（浏览器自动带 multipart boundary）
+  if (body !== undefined && formData === undefined) {
+    headers["Content-Type"] = "application/json";
+  }
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 
   let res: Response;
@@ -113,7 +118,12 @@ export async function apiFetchRaw(
     res = await fetch(`${API_BASE}${path}`, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body:
+        formData !== undefined
+          ? formData
+          : body !== undefined
+            ? JSON.stringify(body)
+            : undefined,
       signal,
     });
   } catch (cause) {

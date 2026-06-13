@@ -31,6 +31,8 @@ type Metrics struct {
 	materialsSearch    *prometheus.CounterVec
 	materialGaps       *prometheus.CounterVec
 	materialReviews    *prometheus.CounterVec
+	attachments        *prometheus.CounterVec
+	clarifyTurns       *prometheus.CounterVec
 }
 
 func NewMetrics(reg *metrics.Registry) *Metrics {
@@ -68,11 +70,18 @@ func NewMetrics(reg *metrics.Registry) *Metrics {
 		materialReviews: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "forge_material_reviews_total", Help: "Owner review verdicts on yard ore.",
 		}, []string{"result"}),
+		attachments: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "forge_attachments_total", Help: "Forge intake attachments by event (uploaded/bound).",
+		}, []string{"event"}),
+		clarifyTurns: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "forge_clarify_turns_total", Help: "Intent-clarify turns by event (raised/answered/skipped/expired).",
+		}, []string{"event"}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.jobsTotal, m.jobsRejectedTotal, m.tokenGateRejected,
 			m.assetDownloads, m.skillsForgedTotal, m.skillsPublished, m.orphanCommitIntent,
-			m.acceptanceTotal, m.materialsSearch, m.materialGaps, m.materialReviews)
+			m.acceptanceTotal, m.materialsSearch, m.materialGaps, m.materialReviews,
+			m.attachments, m.clarifyTurns)
 	}
 	return m
 }
@@ -153,4 +162,25 @@ func (m *Metrics) MaterialReviewed(result string) {
 		return
 	}
 	m.materialReviews.WithLabelValues(result).Inc()
+}
+
+func (m *Metrics) AttachmentUploaded() {
+	if m == nil || m.attachments == nil {
+		return
+	}
+	m.attachments.WithLabelValues("uploaded").Inc()
+}
+
+func (m *Metrics) AttachmentsBound(n int) {
+	if m == nil || m.attachments == nil {
+		return
+	}
+	m.attachments.WithLabelValues("bound").Add(float64(n))
+}
+
+func (m *Metrics) ClarifyTurn(event string) {
+	if m == nil || m.clarifyTurns == nil {
+		return
+	}
+	m.clarifyTurns.WithLabelValues(event).Inc()
 }
