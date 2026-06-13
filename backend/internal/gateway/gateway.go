@@ -26,6 +26,7 @@ type Handler struct {
 	transport http.RoundTripper
 	limiter   *rateLimiter
 	metrics   *Metrics
+	releases  blobStore
 }
 
 func Install(mux *http.ServeMux, cfg config.Config) {
@@ -66,6 +67,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// /internal/** (incl. /internal/ops/*) is never proxied (S4).
 	if strings.HasPrefix(r.URL.Path, "/internal/") || r.URL.Path == "/internal" {
 		http.NotFound(w, r)
+		return
+	}
+	// Public self-hosted MCP binary distribution (mcp_access_spec §9):
+	// served before routeFor so it never hits a downstream proxy and is
+	// reachable without a JWT.
+	if r.URL.Path == "/v1/mcp/releases" || strings.HasPrefix(r.URL.Path, "/v1/mcp/releases/") {
+		h.serveMCPReleases(w, r)
 		return
 	}
 	if r.URL.Path == "/me" || strings.HasPrefix(r.URL.Path, "/me/") {

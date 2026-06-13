@@ -11,7 +11,25 @@ Protocol)stdio server,让 Cursor / Claude Desktop / 任意 MCP 客户端里的 a
 - 实现:`backend/internal/mcp/`(协议 `server.go` / API 客户端 `client.go` /
   工具 `tools.go` / nail 包解析 `nailpack.go`),入口 `backend/cmd/windborne-mcp`。
 
-## 构建
+## 获取二进制
+
+**推荐:直接下载预编译二进制(无需 Go 工具链)。** 登录后访问站内
+[`/me/mcp`](https://windborneos.com/me/mcp) 下载区,会自动识别你的 OS/arch 给出推荐版本;
+或直接走同源公开端点(免登录,mcp_access_spec §9):
+
+```bash
+# 自动选平台示例(macOS Apple 芯片):
+curl -fsSL -o ~/bin/windborne-mcp https://windborneos.com/v1/mcp/releases/darwin/arm64
+chmod +x ~/bin/windborne-mcp
+# macOS 首次运行被 Gatekeeper 拦截时去隔离:
+xattr -d com.apple.quarantine ~/bin/windborne-mcp 2>/dev/null || true
+```
+
+平台矩阵:`darwin/arm64`、`darwin/amd64`、`linux/amd64`、`linux/arm64`、`windows/amd64`。
+版本与 sha256 见 `https://windborneos.com/v1/mcp/releases/manifest.json` 与
+`/v1/mcp/releases/checksums.txt`(可 `shasum -a 256 -c checksums.txt` 校验)。
+
+### 兜底:从源码构建(需 Go 工具链)
 
 ```bash
 cd backend && go build -o ~/bin/windborne-mcp ./cmd/windborne-mcp

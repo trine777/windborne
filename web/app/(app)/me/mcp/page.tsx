@@ -3,7 +3,8 @@
  * agent（Cursor / Claude Desktop / 任意 MCP 客户端）接到 Windborne 锻造。
  *
  * 内容真实性纪律：工具名/参数/鉴权/默认值/计费一律以 backend/cmd/windborne-mcp/README.md
- * 与 docs/eng_spec/mcp_access_spec.md 为准，不承诺未实现的分发方式（当前 = 用户自 go build）。
+ * 与 docs/eng_spec/mcp_access_spec.md 为准。分发 = 自托管预编译二进制（同源
+ * /v1/mcp/releases/*，mcp_access_spec §9），源码构建仅作兜底。
  */
 "use client";
 
@@ -11,6 +12,7 @@ import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { CopyBlock } from "@/components/mcp/CopyBlock";
+import { DownloadPanel } from "@/components/mcp/DownloadPanel";
 
 const BUILD_CMD = `cd backend && go build -o ~/bin/windborne-mcp ./cmd/windborne-mcp`;
 
@@ -94,20 +96,34 @@ export default function McpAccessPage() {
         </p>
       </header>
 
-      {/* 1. 准备二进制 */}
+      {/* 1. 下载二进制 */}
       <section className="flex flex-col gap-3">
         <h2 className="flex items-center text-lg">
           <StepNum n={1} />
-          准备二进制
+          下载二进制
         </h2>
         <p className="text-sm text-[var(--ws-ink-soft)]">
-          windborne-mcp 是一个本机运行的 stdio 程序。当前需要你从源码自行构建（产出物随发布工具链分发的支持后续补上）：
+          windborne-mcp 是一个本机运行的 stdio 程序。直接下载对应平台的预编译二进制即可——
+          <strong className="text-[var(--ws-ink)]">无需 Git/GitHub，也无需 Go 工具链</strong>
+          ，全部托管在本站。
         </p>
-        <CopyBlock code={BUILD_CMD} label="构建（需 Go 工具链）" language="bash" />
-        <p className="text-xs text-[var(--ws-ink-faint)]">
-          构建完成后二进制位于 <span className="ws-mono">~/bin/windborne-mcp</span>，下面配置里的{" "}
-          <span className="ws-mono">command</span> 字段填它的绝对路径。
-        </p>
+        <DownloadPanel />
+
+        <details className="mt-1">
+          <summary className="cursor-pointer text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
+            或从源码构建（需 Go 工具链）
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <p className="text-xs text-[var(--ws-ink-faint)]">
+              已装 Go 的开发者可自行构建，产物与上面下载的二进制等价：
+            </p>
+            <CopyBlock code={BUILD_CMD} label="构建（需 Go 工具链）" language="bash" />
+            <p className="text-xs text-[var(--ws-ink-faint)]">
+              构建完成后二进制位于 <span className="ws-mono">~/bin/windborne-mcp</span>，下面配置里的{" "}
+              <span className="ws-mono">command</span> 字段填它的绝对路径。
+            </p>
+          </div>
+        </details>
       </section>
 
       {/* 2. 配置 mcp.json */}

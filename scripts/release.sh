@@ -89,4 +89,15 @@ for svc in $SERVICES; do
 done
 step_ok verify "all services healthy"
 
+# --- 7 mcp_release (best-effort) --------------------------------------------
+# Cross-compile + publish the windborne-mcp client binaries to MinIO so the
+# gateway can serve them at /v1/mcp/releases/* (mcp_access_spec §9). This is
+# self-hosted distribution, not a service-health gate: a hiccup here logs a
+# warning but never fails an otherwise-healthy rollout.
+if scripts/build_mcp_release.sh "$TAG" dist/mcp && scripts/publish_mcp_release.sh dist/mcp; then
+  step_ok mcp_release "binaries published to mcp-releases/current"
+else
+  echo "OPS_STEP mcp_release WARN build/publish failed - rerun scripts/{build,publish}_mcp_release.sh"
+fi
+
 echo "OPS_RESULT OK tag=$TAG prev=$OLD_TAG"

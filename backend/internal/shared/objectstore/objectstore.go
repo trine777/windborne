@@ -5,7 +5,9 @@ package objectstore
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 	"sync"
@@ -15,6 +17,11 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
+// ErrObjectNotFound is returned by Open when the key has no blob, so
+// callers (e.g. the gateway MCP-release route) can map it to a 404
+// distinct from a transient store failure.
+var ErrObjectNotFound = errors.New("objectstore: object not found")
+
 type Store interface {
 	// SignGetURL returns a presigned download URL for key.
 	SignGetURL(ctx context.Context, key string, ttl time.Duration) (string, error)
@@ -22,6 +29,15 @@ type Store interface {
 	Put(ctx context.Context, key string, data []byte, contentType string) error
 	// Head reports whether the blob exists.
 	Head(ctx context.Context, key string) (bool, error)
+}
+
+// Blob is a streaming read handle over a stored object plus the
+// metadata a caller needs to relay it (Content-Type / Content-Length).
+// Callers must Close it.
+type Blob struct {
+	io.ReadCloser
+	ContentType string
+	Size        int64
 }
 
 // MinIO implements Store against a MinIO/S3 endpoint.
@@ -102,6 +118,28 @@ func (m *MinIO) Put(ctx context.Context, key string, data []byte, contentType st
 	return err
 }
 
+// Open streams the blob at key. It returns ErrObjectNotFound when the
+// key is absent so the caller can answer 404 vs 502. The returned Blob
+// must be closed by the caller.
+func (m *MinIO) Open(ctx context.Context, key string) (*Blob, error) {
+	obj, err := m.client.GetObject(ctx, m.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	// GetObject is lazy; Stat triggers the request and surfaces the
+	// not-found / transport error before we hand back a reader.
+	info, err := obj.Stat()
+	if err != nil {
+		_ = obj.Close()
+		resp := minio.ToErrorResponse(err)
+		if resp.Code == "NoSuchKey" || resp.Code == "NoSuchBucket" || resp.StatusCode == 404 {
+			return nil, ErrObjectNotFound
+		}
+		return nil, err
+	}
+	return &Blob{ReadCloser: obj, ContentType: info.ContentType, Size: info.Size}, nil
+}
+
 func (m *MinIO) Head(ctx context.Context, key string) (bool, error) {
 	_, err := m.client.StatObject(ctx, m.bucket, key, minio.StatObjectOptions{})
 	if err != nil {
@@ -153,4 +191,14 @@ func (m *Memory) Get(key string) ([]byte, bool) {
 	defer m.mu.RUnlock()
 	b, ok := m.blobs[key]
 	return b, ok
+}
+
+func (m *Memory) Open(_ context.Context, key string) (*Blob, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	b, ok := m.blobs[key]
+	if !ok {
+		return nil, ErrObjectNotFound
+	}
+	return &Blob{ReadCloser: io.NopCloser(bytes.NewReader(b)), Size: int64(len(b))}, nil
 }

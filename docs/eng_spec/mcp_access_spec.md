@@ -97,7 +97,9 @@ fire⇄earth 审查驳回后的回炼轮次(MAX_REFORGE 顶格则 `escalate_abor
 - gateway 限流 100 req/min/IP(S6):README 要求轮询间隔 ≥5s;`RateLimited` 有 advice。
 - MCP server 与 web 前端共享同一账号体系与配额——`TooManyActiveSessions`(429)
   对 agent 并发多炉是预期挡板。
-- 生产二进制分发:当前 = 用户自 `go build`(README);打包进 release 工具链留 P1。
+- 生产二进制分发:**自托管预编译二进制**(§9 落地,2026-06-13)——发布管线交叉编译
+  多平台二进制上传 MinIO,gateway 公开端点 `GET /v1/mcp/releases/*` 同源分发;
+  `go build` 退居源码兜底。
 
 ## 8. Web 接入说明页(站点前端落地)
 
@@ -111,8 +113,9 @@ fire⇄earth 审查驳回后的回炼轮次(MAX_REFORGE 顶格则 `escalate_abor
 - **内容**(全部以本 spec 与 `backend/cmd/windborne-mcp/README.md` 为权威,真实性纪律
   下不编造未实现的功能/分发):MCP 一句话定位 + 5 工具能做什么;一键复制的 mcp.json
   配置块(Cursor `~/.cursor/mcp.json` 与 Claude Desktop,含 `WINDBORNE_BASE_URL`
-  默认 + 凭证占位);二进制获取以 README 现状为准(用户自 `go build`,未承诺 release
-  分发);鉴权双通道(邮箱+密码推荐 / JWT 短会话)+ 凭证只写本机 mcp.json 安全提示;
+  默认 + 凭证占位);二进制获取 = **预编译下载区为主路径**(§9:自动识别 OS/arch
+  高亮推荐、列全平台直链 + sha256 + 版本 + 赋权/去隔离指引),「从源码构建」折叠兜底;
+  鉴权双通道(邮箱+密码推荐 / JWT 短会话)+ 凭证只写本机 mcp.json 安全提示;
   工具清单表;计费提示(一炉 500 credits / 首免 / 轮询 ≥5s)+ 钱包充值入口链接;常见
   错误人话说明(`ErrInsufficient` / `insufficient_materials` / `TooManyActiveSessions`)。
 - **复用组件**:新增 `web/components/mcp/CopyBlock.tsx`(复制即 toast,复用站点
@@ -120,3 +123,72 @@ fire⇄earth 审查驳回后的回炼轮次(MAX_REFORGE 顶格则 `escalate_abor
   layout 加一个菜单项,未触后端、未触 forge/wallet/pricing/payment 在途文件。
 - **质量门**:web typecheck + vitest(72) + `next build`(`/me/mcp` 预渲染静态)全绿;
   本地 mock 栈浏览器实测页面渲染与一键复制正常。
+
+## 9. 预编译二进制自托管分发(站主裁决:仅凭网站即可下到可运行二进制)
+
+> 2026-06-13 落地。站主追加约束:面向「只有网站访问、没有 Git/GitHub、也没有 Go
+> 工具链」的普通用户——必须仅凭 windborneos.com 就能下到能直接运行的二进制。
+
+### 9.1 机制选型:自托管(MinIO + gateway 公开路由),非 GitHub Release
+
+候选 B(GitHub Release assets)**作废**:本仓库为 GitHub Free **私库**,release 资产
+下载需 GitHub 鉴权,普通访客拉不到——与「仅凭网站即可下载」直接冲突。
+
+选 **A · 自托管**,理由 = 完全复用既有基建,改动小、运维稳:
+
+- 栈内已有 MinIO(`deploy/docker-compose.yml`)+ 既有 artifact 分发先例(skills/assets
+  签名下载,OPEN_ISSUES §7.5);
+- gateway 已是 Go 反向代理且支持 `public`(免 JWT)路由,加一条公开下载路由零新组件;
+- 产物**流式经 gateway 回源**(非 302 跳 storage 子域),下载链路始终在 apex
+  `windborneos.com` 同源上,既不暴露对象存储、也不被 `/me/*` 鉴权拦截。
+
+### 9.2 下载端点(gateway,公开,免 JWT)
+
+`backend/internal/gateway/releases.go`,在 `ServeHTTP` 中先于 `routeFor` / `/me/*` 命中:
+
+| 路由 | 产物 | Content-Type | 说明 |
+|---|---|---|---|
+| `GET /v1/mcp/releases`(或 `/manifest.json`) | manifest.json | `application/json` | 版本 + 平台矩阵 + 各平台 sha256/size |
+| `GET /v1/mcp/releases/checksums.txt` | checksums.txt | `text/plain` | 标准 `<sha256>  <filename>`,可 `shasum -a 256 -c` |
+| `GET /v1/mcp/releases/{os}/{arch}` | 二进制 | `application/octet-stream` | `Content-Disposition: attachment`,文件名 `windborne-mcp_<os>_<arch>[.exe]` |
+
+- 平台 allow-list = `darwin/{arm64,amd64}` / `linux/{amd64,arm64}` / `windows/amd64`;
+  非清单平台 404,allow-list 同时杜绝路径穿越/任意对象读取。
+- 对象键**无版本、`mcp-releases/current/` 前缀就地覆盖**:gateway 不需知道版本串即可
+  服务「最新」,版本只活在 manifest.json / checksums.txt 内容里。键 = `<os>_<arch>`
+  /`manifest.json`/`checksums.txt`。
+- gateway 通过 `objectstore.(*MinIO).Open`(新增,流式 `GetObject`+`Stat`)读 MinIO 内网
+  端点;缺对象 → `ErrObjectNotFound` → 404(区分发布在途 vs 故障 502)。无 MinIO 凭证
+  (dev)退化为内存 store,端点 404 至发布。`Cache-Control: public, max-age=300`。
+
+### 9.3 发布管线(交叉编译 + 上传)
+
+- `scripts/build_mcp_release.sh [VERSION] [OUT_DIR]`:对矩阵 `GOOS/GOARCH go build
+  -trimpath -ldflags "-s -w -X main.version=<tag>"`,产物 `windborne-mcp_<os>_<arch>[.exe]`
+  + `checksums.txt` + `manifest.json`(`{version, built_at, platforms[]{os,arch,
+  filename,sha256,size}}`)。优先用宿主 `go`,缺失则用 `golang:1.25-alpine` 容器(对齐
+  `backend/Dockerfile`),发布机只需 Docker。产物落 `dist/mcp`(已 gitignore,二进制不入 git)。
+- `scripts/publish_mcp_release.sh [OUT_DIR]`:用 `minio/mc` 容器**共享 minio 容器网络
+  命名空间**(`--network container:<minio_cid>`)免去网络名耦合,凭 `.env` 的
+  `MINIO_*` 上传到 `mcp-releases/current/`(版本无关键)。
+- 集成点:`scripts/release.sh` 末尾新增 best-effort 步 `mcp_release`(verify 之后,
+  失败仅告警不拖垮已健康的发布);`make mcp-release` 供手动重跑。
+
+### 9.4 Web 下载区(§8 页面 §1 改造)
+
+`web/components/mcp/DownloadPanel.tsx`(client):挂载拉 manifest → **自动识别 OS/arch**
+(navigator.userAgent/platform;Mac UA 常伪报 Intel,故 darwin 默认推 arm64 并提示 Intel
+选 amd64)高亮推荐项 + 大号下载按钮 → 列全平台直链(`<a download>`,同源)+ size +
+可点击复制的 sha256 + 版本 + checksums.txt 链接 → 「下载后(赋权 chmod +x / macOS
+去隔离 `xattr -d com.apple.quarantine` / 放固定路径填 command 绝对路径)」`CopyBlock`
+指引。manifest 未发布(404)静默降级,由折叠的「从源码构建」兜底。复用既有 `CopyBlock`
+与 `--ws-*` token,与原页观感一致。
+
+### 9.5 发布后验证清单(CD 真正产出二进制后)
+
+1. `curl -fsS https://windborneos.com/v1/mcp/releases/manifest.json | jq .version` 出当次 tag;
+2. `curl -fsSL -o /tmp/wbmcp https://windborneos.com/v1/mcp/releases/darwin/arm64` 且
+   `shasum -a 256 /tmp/wbmcp` 与 manifest/checksums 对得上;
+3. 任挑一 linux 产物 `chmod +x` 后跑(无凭证应打印 WARN 并停在 stdio,即二进制可执行);
+4. 浏览器开 `/me/mcp`:下载区显示版本、推荐项高亮、各平台直链 200、sha256 复制可用;
+5. 确认下载全程同源 `windborneos.com`、未登录也可拉(免 JWT)。

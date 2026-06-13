@@ -84,9 +84,9 @@
 
 | 键 | 默认值 | 必填? | 属主服务 | 说明 | 来源 |
 |---|---|---|---|---|---|
-| `MINIO_ENDPOINT` | `http://minio:9000` | | nailforge、entitlement、forge-worker | S3 兼容**内部操作**端点（put/get/head/ensure-bucket）；artifact blob（skill bundle + nail_pack）单 bucket | SC§2.2 + O1 推导 |
+| `MINIO_ENDPOINT` | `http://minio:9000` | | nailforge、entitlement、forge-worker、**gateway（MCP 二进制只读流式回源，mcp_access_spec §9）** | S3 兼容**内部操作**端点（put/get/head/ensure-bucket）；artifact blob（skill bundle + nail_pack + `mcp-releases/current/*`）单 bucket | SC§2.2 + O1 推导 |
 | `MINIO_PUBLIC_ENDPOINT` | 空（=回退 `MINIO_ENDPOINT`） | ✓(生产) | nailforge、entitlement（presign 方）；forge-worker 仅透传 | **presign 专用公网端点**（SigV4 签名含 host，浏览器侧 host 必须与签名一致，事后改写不可行）；生产=`https://$STORAGE_HOST`（Caddy storage 站点反代 minio:9000，path/query/Host 原样透传）；空值回退内网端点（dev/test 单端点兼容）。只许 `scheme://host[:port]` 无 path（minio-go 无 base-path 支持，启动校验拒绝） | OPEN_ISSUES §7.5 |
-| `MINIO_ACCESS_KEY` | — | ✓ | 同上 | 签发凭证与热钱包私钥同级保护；最小权限（worker: Put；签 URL 方: Get/Head） | SC§2.2 + SD 水域 6 |
+| `MINIO_ACCESS_KEY` | — | ✓ | 同上（gateway **可选**：缺失则退内存 store，`/v1/mcp/releases/*` 404 至配置，不 fail-fast） | 签发凭证与热钱包私钥同级保护；最小权限（worker: Put；签 URL 方: Get/Head；gateway: Get/Head） | SC§2.2 + SD 水域 6 |
 | `MINIO_SECRET_KEY` | — | ✓ | 同上 | 同上 | SC§2.2 |
 | `MINIO_BUCKET` | `windborne-artifacts` | | 同上 | 逻辑 key 不含 bucket/region/provider（可整体迁移） | SD 水域 1 + O1 推导 |
 | `SIGNED_URL_TTL` | `10m` | | entitlement（buyer）、nailforge（owner） | 下载签名 URL 短窗；过期前端静默重签 | NF§7.1 |
@@ -99,6 +99,10 @@
 | `GATEWAY_JWT_PUBLIC_KEYS` | — | ✓ | gateway | Ed25519 验签公钥列表（PEM，最多 2 把并存供轮换；JWT header `kid` 选钥）。编码=`<kid>:<base64(PEM)>` 逗号分隔（本表裁定，站主可改） | S1/S7 |
 | `RATE_LIMIT_GLOBAL` | `100` | | gateway | req/min/IP 全局限流（D0），429+Retry-After | S6 |
 | `RATE_LIMIT_LOGIN` | `5` | | gateway | req/min/IP 登录族端点限流 | S6 |
+
+> gateway 另读 `MINIO_*`（§4，**可选**）以服务公开自托管的 windborne-mcp 二进制下载
+> （`GET /v1/mcp/releases/*`，免 JWT、同源流式回源，mcp_access_spec §9）。无凭证时该路由
+> 404，不影响 gateway 启动。
 
 ## 6. account（:8081）
 

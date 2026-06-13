@@ -723,10 +723,65 @@ const assetHandlers = [
   }),
 ];
 
+// ---------------------------------------------------------------------------
+// windborne-mcp 自托管二进制分发（mcp_access_spec §9）：公开端点，无需鉴权。
+// ---------------------------------------------------------------------------
+
+const MCP_PLATFORMS = [
+  { os: "darwin", arch: "arm64", filename: "windborne-mcp_darwin_arm64" },
+  { os: "darwin", arch: "amd64", filename: "windborne-mcp_darwin_amd64" },
+  { os: "linux", arch: "amd64", filename: "windborne-mcp_linux_amd64" },
+  { os: "linux", arch: "arm64", filename: "windborne-mcp_linux_arm64" },
+  { os: "windows", arch: "amd64", filename: "windborne-mcp_windows_amd64.exe" },
+] as const;
+
+function mockSha(seed: string): string {
+  let h = 0;
+  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h.toString(16).padStart(8, "0").repeat(8).slice(0, 64);
+}
+
+const mcpHandlers = [
+  http.get("/v1/mcp/releases/manifest.json", async () => {
+    await delay(LATENCY_MS);
+    return HttpResponse.json({
+      version: "mock-0001",
+      built_at: new Date().toISOString(),
+      platforms: MCP_PLATFORMS.map((p) => ({
+        ...p,
+        sha256: mockSha(p.filename),
+        size: 6_000_000 + p.filename.length * 1000,
+      })),
+    });
+  }),
+
+  http.get("/v1/mcp/releases/checksums.txt", async () => {
+    await delay(LATENCY_MS);
+    const body = MCP_PLATFORMS.map((p) => `${mockSha(p.filename)}  ${p.filename}`).join("\n") + "\n";
+    return new HttpResponse(body, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }),
+
+  http.get("/v1/mcp/releases/:os/:arch", async ({ params }) => {
+    await delay(LATENCY_MS);
+    const os = String(params.os);
+    const arch = String(params.arch);
+    const known = MCP_PLATFORMS.some((p) => p.os === os && p.arch === arch);
+    if (!known) return err("ErrNotFound", "unsupported platform", 404);
+    const filename = `windborne-mcp_${os}_${arch}${os === "windows" ? ".exe" : ""}`;
+    return new HttpResponse(`mock-binary:${filename}`, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+      },
+    });
+  }),
+];
+
 export const handlers = [
   ...authHandlers,
   ...meHandlers,
   ...forgeHandlers,
   ...commerceHandlers,
   ...assetHandlers,
+  ...mcpHandlers,
 ];

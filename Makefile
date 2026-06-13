@@ -6,7 +6,7 @@ COMPOSE := docker compose --env-file .env -f deploy/docker-compose.yml -f deploy
 SERVICES := gateway account commerce payment entitlement nailforge forge-worker admin
 DBS := account_db commerce_db payment_db entitlement_db forge_db forge_worker_db admin_db
 
-.PHONY: up down release ci backup test e2e migrate-% build-%
+.PHONY: up down release ci backup test e2e migrate-% build-% mcp-release
 
 up:
 	$(COMPOSE) up -d
@@ -24,6 +24,13 @@ release:
 
 build-%:
 	docker build --build-arg SERVICE=$* -t windborne/$*:$(TAG) backend/
+
+# Cross-compile windborne-mcp for all platforms and publish to MinIO so the
+# gateway serves them at /v1/mcp/releases/* (mcp_access_spec §9). Requires
+# the stack (MinIO) running; release.sh runs this as best-effort step 7.
+mcp-release:
+	scripts/build_mcp_release.sh $(TAG) dist/mcp
+	scripts/publish_mcp_release.sh dist/mcp
 
 # Manual rollback helper only -- migrate down never runs automatically
 # (ops_and_deploy §2.1). Usage: make migrate-payment DIRECTION=down N=1

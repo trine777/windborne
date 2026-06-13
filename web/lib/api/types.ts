@@ -386,3 +386,22 @@ export interface Dashboard {
   recent_orders?: OrderListItem[];
   library_count?: number;
 }
+
+// ---------------------------------------------------------------------------
+// windborne-mcp 自托管二进制分发（mcp_access_spec §9）
+// GET /v1/mcp/releases/manifest.json — 公开、同源，发布管线产物
+// ---------------------------------------------------------------------------
+
+export interface McpReleasePlatform {
+  os: string;
+  arch: string;
+  filename: string;
+  sha256: string;
+  size: number;
+}
+
+export interface McpReleaseManifest {
+  version: string;
+  built_at: string;
+  platforms: McpReleasePlatform[];
+}

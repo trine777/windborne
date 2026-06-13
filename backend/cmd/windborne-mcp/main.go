@@ -21,6 +21,11 @@ import (
 	"github.com/windborne/backend/internal/mcp"
 )
 
+// version is stamped at release build time via
+// -ldflags "-X main.version=<tag>" (scripts/build_mcp_release.sh);
+// "dev" for plain `go build` / source builds.
+var version = "dev"
+
 func main() {
 	// stdout is the protocol channel: all logging goes to stderr.
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -40,7 +45,7 @@ func main() {
 	}
 
 	server := &mcp.Server{Tools: mcp.NewTools(client), Log: logger}
-	logger.Info("windborne-mcp listening on stdio", "base_url", baseURL)
+	logger.Info("windborne-mcp listening on stdio", "version", version, "base_url", baseURL)
 	if err := server.Run(context.Background(), os.Stdin, os.Stdout); err != nil {
 		logger.Error("server stopped", "err", err)
 		os.Exit(1)
