@@ -1,9 +1,27 @@
 # front-proxy route whitelist (ops_and_deploy §1.1):
 # only /, /v1/*, /me/*, /webhooks/* are reachable from the public edge.
 # /internal/** and /metrics are NOT routed -> unreachable from the internet.
+#
+# /me/* is BOTH a gateway BFF namespace (api_spec §7.1) and a SPA page
+# namespace (/me/wallet, /me/orders ...). They collide on path, so we split
+# on the Accept header exactly like next.config.ts dev rewrites: apiFetch
+# always sends `Accept: application/json` -> gateway; browser navigations and
+# Next RSC fetches (text/html, text/x-component, */*) -> web. Without this an
+# in-browser refresh/direct-load of /me/wallet hit the gateway with no Bearer
+# token and rendered the raw {"error":{"code":"AuthFailed"}} JSON to the user.
 {$PUBLIC_HOST:localhost} {
-	@api path /v1/* /me/* /webhooks/*
+	# /v1 and /webhooks never collide with page routes -> always gateway.
+	@api path /v1/* /webhooks/*
 	handle @api {
+		reverse_proxy gateway:8080
+	}
+	# /me/* only goes to the gateway for JSON API calls; HTML/RSC navigations
+	# fall through to the web app (AuthGuard then handles login redirect).
+	@me_api {
+		path /me/*
+		header Accept *application/json*
+	}
+	handle @me_api {
 		reverse_proxy gateway:8080
 	}
 	handle {

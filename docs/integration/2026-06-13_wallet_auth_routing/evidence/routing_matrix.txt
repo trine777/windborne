@@ -1,0 +1,30 @@
+# /me/* edge routing - before/after
+# Stub gateway mimics gateway.serveMe: unauth /me/* -> 401 bare AuthFailed JSON.
+# Stub web mimics Next SPA shell (AuthGuard redirects to /login client-side).
+# 'text/html' Accept = browser navigation/refresh; 'json' = apiFetch XHR; 'rsc' = Next RSC fetch.
+# Generated 2026-06-13T07:37:39Z
+
+===== BEFORE FIX (path-only @api /v1/* /me/* /webhooks/*) -> /me/wallet text/html LEAKS bare AuthFailed JSON =====
+  GET /me/wallet                             [text/html] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/wallet                             [json     ] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/wallet                             [rsc      ] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/orders                             [text/html] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/settings                           [text/html] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/feedback                           [text/html] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/skills                             [text/html] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/profile/ident.                     [json     ] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/wallet/ledger                      [json     ] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /v1/products                           [text/html] -> HTTP 200 | GATEWAY /v1/products
+
+===== AFTER FIX (real deploy/Caddyfile: /me/* split on Accept) -> text/html lands on web SPA =====
+  GET /me/wallet                             [text/html] -> HTTP 200 | WEB-SPA-SHELL /me/wallet (AuthGuard -> /login client-side)
+  GET /me/wallet                             [json     ] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/wallet                             [rsc      ] -> HTTP 200 | WEB-SPA-SHELL /me/wallet (AuthGuard -> /login client-side)
+  GET /me/orders                             [text/html] -> HTTP 200 | WEB-SPA-SHELL /me/orders (AuthGuard -> /login client-side)
+  GET /me/settings                           [text/html] -> HTTP 200 | WEB-SPA-SHELL /me/settings (AuthGuard -> /login client-side)
+  GET /me/feedback                           [text/html] -> HTTP 200 | WEB-SPA-SHELL /me/feedback (AuthGuard -> /login client-side)
+  GET /me/skills                             [text/html] -> HTTP 200 | WEB-SPA-SHELL /me/skills (AuthGuard -> /login client-side)
+  GET /me/profile/ident.                     [json     ] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /me/wallet/ledger                      [json     ] -> HTTP 401 | {"error":{"code":"AuthFailed","message":"authentication required"}}
+  GET /v1/products                           [text/html] -> HTTP 200 | GATEWAY /v1/products
+
