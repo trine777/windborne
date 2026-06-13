@@ -1,0 +1,40 @@
+生产线上复验 —— /me/* 边缘路由按 Accept 分流（2026-06-13）
+main commit 748d12e；front-proxy=caddy:2（deploy-front-proxy-1）。
+
+# 发布路径（纯边缘配置，未重建业务镜像）
+- main 已拿到提交 748d12e（deploy/Caddyfile + deploy/fly/edge/Caddyfile + 本目录 + OPEN_ISSUES §7.27 + SOP 心跳）。
+- 生产 /home/ops/windborne/deploy/Caddyfile 由 `git show HEAD:deploy/Caddyfile` 同步（旧文件备份 Caddyfile.bak.*）。
+
+# 关键坑：caddy reload 不足，需重建容器（inode pinning）
+- front-proxy 以单文件 bind-mount `./Caddyfile:/etc/caddy/Caddyfile:ro`。
+- Docker 在容器启动时把 bind-mount 钉到源文件 inode。上一次 CD（rsync）以「写临时文件+rename」
+  方式替换 Caddyfile → 源 inode 变更，但运行中的容器仍钉旧 inode。
+- 因此 `caddy reload --config /etc/caddy/Caddyfile` 读到的是容器内被钉住的旧 inode（旧配置）：
+  reload 退出 0、validate 通过，但实际仍是旧路由（实测 html-nav 仍 401 裸 JSON）。
+  对比：host inode=4197893（新内容） vs 容器可见 inode=4249847（旧内容）。
+- 修复 = `docker compose ... up -d --force-recreate front-proxy`，容器重挂当前 host inode。
+  重建后容器可见 inode=4197893，新配置生效。
+- 运维结论：bind-mount 单文件 + rsync rename 会让 reload 失效；改 front-proxy 配置后
+  必须 `up -d --force-recreate front-proxy`（或 restart 重建挂载），不能只 reload。
+
+# 路由矩阵（直连 front-proxy，--resolve 127.0.0.1，绕过 CF）
+/me/wallet    html-nav (Accept: text/html)        -> 200 HTML-SPA(OK)
+/me/orders    html-nav                             -> 200 HTML-SPA(OK)
+/me/feedback  html-nav                             -> 200 HTML-SPA(OK)
+/me/settings  html-nav                             -> 200 HTML-SPA(OK)
+/me/skills    html-nav                             -> 200 HTML-SPA(OK)
+/me/wallet    json-xhr (Accept: application/json)  -> 401 {"error":{"code":"AuthFailed",...}}  (正确：gateway，无 token)
+/me/wallet    rsc-nav  (Accept: text/x-component)  -> 200 web(OK)
+
+# 路由矩阵（经 Cloudflare 公网）
+/me/wallet    html-nav -> 200 HTML-SPA(OK)  cf-cache-status=DYNAMIC（未缓存旧 401）
+/me/orders    html-nav -> 200 HTML-SPA(OK)  DYNAMIC
+/me/feedback  html-nav -> 200 HTML-SPA(OK)  DYNAMIC
+/me/settings  html-nav -> 200 HTML-SPA(OK)  DYNAMIC
+/me/skills    html-nav -> 200 HTML-SPA(OK)  DYNAMIC
+/me/wallet    json-xhr -> 401 AuthFailed（正确）
+
+# 结论
+- 浏览器导航/刷新任意 /me/* 账户页：不再吐裸 AuthFailed JSON，落 web SPA（由 AuthGuard 处理登录跳转）。
+- JSON API（apiFetch，Accept: application/json）仍走 gateway，含钱包绑定 /me/profile/identities。
+- 未做：带真实登录态的浏览器渲染需站主在浏览器内复验（curl 无 token 时 SPA 客户端 AuthGuard 会跳 /login?next=）。

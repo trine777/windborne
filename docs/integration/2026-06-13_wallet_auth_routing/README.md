@@ -74,7 +74,20 @@ docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.pr
 ```
 
 最轻量路径（推荐，避免整轮 release 重建+staging 金线）：把新 `deploy/Caddyfile` 同步到生产机后，
-仅执行上面的 `caddy reload`。若走完整 cd-deploy，也务必在其后补一次 `caddy reload`。
+重建 front-proxy 容器使其重挂当前文件。
+
+> **2026-06-13 实战修正（重要）**：`caddy reload` **不足以**让本次改动生效。front-proxy 以
+> 单文件 `./Caddyfile:/etc/caddy/Caddyfile:ro` bind-mount，Docker 在容器启动时把挂载钉死到源文件
+> **inode**；上一次 CD 的 `rsync` 以「写临时文件 + rename」替换了 `Caddyfile`，源 inode 已变，
+> 运行中的容器仍钉旧 inode。于是 `caddy reload` 读到的是容器内被钉住的旧文件——reload 退出 0、
+> `caddy validate` 通过，但路由仍是旧的（实测直连 front-proxy `Accept: text/html` 仍 401 裸 JSON；
+> host inode=4197893 新内容 vs 容器可见 inode=4249847 旧内容）。**正确做法 = 同步新文件后
+> `docker compose ... up -d --force-recreate front-proxy`**（重建容器→重挂当前 inode），随后
+> 容器可见新配置、路由生效。即：改 front-proxy bind-mount 配置后必须 force-recreate（或 restart
+> 重建挂载），不能只 `reload`。证据见 `evidence/live_verification_prod.txt`。
+
+本次生产实际生效路径 = 同步 `deploy/Caddyfile` → `up -d --force-recreate front-proxy` → 直连 + 经 CF
+路由矩阵复验通过（见 `evidence/live_verification_prod.txt`）。
 
 ## 站主验证（部署+reload 后）
 
