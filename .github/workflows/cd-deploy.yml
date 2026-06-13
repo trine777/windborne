@@ -49,6 +49,8 @@ jobs:
     environment: production
     timeout-minutes: 90
     steps:
+      - uses: actions/checkout@v4
+
       # Free 私库无 required reviewers——确认输入即替代闸，误触发零成本失败
       - name: confirm gate
         run: |
@@ -70,6 +72,20 @@ jobs:
             echo "STRICT_OPT=accept-new" >> "$GITHUB_ENV"
           fi
 
+      - name: sync workspace to production host
+        run: |
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=$STRICT_OPT -o ServerAliveInterval=30 -o ServerAliveCountMax=10" \
+            --exclude '.git/' \
+            --exclude '.env' \
+            --exclude '.env.*' \
+            --exclude 'data/' \
+            --exclude 'backups/' \
+            --exclude 'node_modules/' \
+            --exclude 'web/.next/' \
+            --exclude '*.pptx' \
+            ./ "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}:${{ secrets.PROD_APP_DIR }}/"
+
       - name: release on production host
         run: |
           FLAGS=""
@@ -81,9 +97,4 @@ jobs:
               "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
               "set -euo pipefail
                cd '${{ secrets.PROD_APP_DIR }}'
-               if [ -n \"\$(git status --porcelain)\" ]; then
-                 git stash push --include-untracked -m \"pre-cd-deploy-\$(date -u +%Y%m%dT%H%M%SZ)\"
-               fi
-               git fetch origin '${{ inputs.ref }}'
-               git checkout --detach FETCH_HEAD
-               scripts/release.sh $FLAGS"
+               scripts/release.sh '${{ github.sha }}' $FLAGS --allow-dirty"
