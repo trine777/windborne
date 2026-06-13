@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,10 @@ type fakeControl struct {
 	materials    []MaterialHit
 	materialsErr error
 	searches     []string
+	// targetedMaterials, when non-nil, is returned for category-filtered
+	// searches (the auto-adjust gap-targeted lever, §8.3.2); a nil value
+	// falls back to materials so existing doubles are unaffected.
+	targetedMaterials []MaterialHit
 
 	acceptCalls int
 	acceptErr   error
@@ -58,6 +63,9 @@ func (c *fakeControl) SearchMaterials(_ context.Context, query, category string,
 	c.searches = append(c.searches, query)
 	if c.materialsErr != nil {
 		return nil, c.materialsErr
+	}
+	if category != "" && c.targetedMaterials != nil {
+		return c.targetedMaterials, nil
 	}
 	return c.materials, nil
 }
@@ -926,6 +934,147 @@ func TestPipelineNoAttachmentInsufficientStillRejects(t *testing.T) {
 	}
 	if flags := control.flags(); flags[FlagPlanConfirmed] {
 		t.Fatalf("plan_confirmed must not be set on the floor reject")
+	}
+}
+
+// ---- auto-adjust inner loop (forge_order_loop_spec §8.3.2) ----
+
+// TestPipelineAutoAdjustRecoversInsufficient pins the phase-0 win: a first
+// confirm round that judges the yard ore insufficient does NOT immediately
+// reject. The worker re-tries materials->confirm with gap-targeted,
+// category-aware retrieval (still pre-charge), the wider ore set flips the
+// next confirm to sufficient, and the forge proceeds to commit. Zero charge
+// is risked only after the loop, at reserve, which it now reaches.
+func TestPipelineAutoAdjustRecoversInsufficient(t *testing.T) {
+	control := newFakeControl("paid")
+	control.materials = []MaterialHit{{ID: "m1", Source: "seed", Title: "base ore", Content: "narrow recall hit"}}
+	// The gap-targeted, category-filtered searches surface extra ore the
+	// narrow first query missed.
+	control.targetedMaterials = []MaterialHit{
+		{ID: "m2", Source: "seed", Title: "caliber rules", Category: "quality_source", Content: "domain caliber judgment rules"},
+	}
+	llm := &countingLLM{inner: &MockDeepSeek{InsufficientFirst: 1}}
+	pipe, _ := newTestPipeline(control, llm)
+	pipe.Cfg.AutoAdjustMax = 2
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("auto-adjust recovery must commit, bills = %v", got)
+	}
+	if fail := control.terminalFail(); fail != nil {
+		t.Fatalf("must not fail after auto-adjust recovery, got %+v", fail)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if !strings.Contains(trace, "fire/ok") || !strings.Contains(trace, "engrave/ok") {
+		t.Fatalf("forge must reach fire/engrave after recovery: %s", trace)
+	}
+	// confirm ran twice (round 0 insufficient, round 1 sufficient).
+	if n := strings.Count(trace, "confirm/ok"); n != 2 {
+		t.Fatalf("confirm must run twice (initial + one auto-adjust), got %d: %s", n, trace)
+	}
+	// A category-targeted search happened (the gap lever).
+	targeted := false
+	for _, s := range control.searches {
+		if strings.HasPrefix(s, "quality_source:") || strings.HasPrefix(s, "domain_reference:") {
+			targeted = true
+		}
+	}
+	if !targeted {
+		t.Fatalf("auto-adjust must run category-targeted searches, searches = %v", control.searches)
+	}
+	// The auto-adjust materials report unioned the new ore (m2) and tagged
+	// the round; the floor judgement was never relaxed -- confirm flipped on
+	// its own once the ore widened.
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	adjusted := false
+	for _, p := range control.phases {
+		if p.Node == "materials" && p.State == "ok" && p.Summary != nil {
+			if a, ok := p.Summary["auto_adjust_attempt"].(int); ok && a == 1 {
+				ids, _ := p.Summary["material_ids"].([]string)
+				if slices.Contains(ids, "m1") && slices.Contains(ids, "m2") {
+					adjusted = true
+				}
+			}
+		}
+	}
+	if !adjusted {
+		t.Fatal("auto-adjust materials report must union the new ore (m1+m2) and tag the round")
+	}
+}
+
+// TestPipelineAutoAdjustExhaustedStillRejects is the floor regression
+// ("矿很重要，不能凭空生产"): when every confirm round still judges the yard
+// insufficient and the user brought no readable ore, the auto-adjust loop
+// exhausts AUTO_ADJUST_MAX and the forge fail_releases with ZERO charged --
+// the loop only widened retrieval effort, it never relaxed the sufficiency
+// judgement into a false approval.
+func TestPipelineAutoAdjustExhaustedStillRejects(t *testing.T) {
+	control := newFakeControl("paid")
+	control.targetedMaterials = []MaterialHit{
+		{ID: "m9", Source: "seed", Title: "off-topic", Content: "still not what the smith needs"},
+	}
+	llm := &countingLLM{inner: &MockDeepSeek{InsufficientFirst: 100}}
+	pipe, _ := newTestPipeline(control, llm)
+	pipe.Cfg.AutoAdjustMax = 2
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "release" {
+		t.Fatalf("exhausted auto-adjust must release with 0 charged, bills = %v", got)
+	}
+	fail := control.terminalFail()
+	if fail == nil || fail.FailReason != "insufficient_materials" {
+		t.Fatalf("terminal fail = %+v, want insufficient_materials", fail)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if strings.Contains(trace, "fire/") {
+		t.Fatalf("fire must not run on exhausted auto-adjust: %s", trace)
+	}
+	// confirm ran AutoAdjustMax+1 = 3 times (initial + 2 auto-adjust rounds).
+	if n := strings.Count(trace, "confirm/ok"); n != 3 {
+		t.Fatalf("confirm must run AutoAdjustMax+1 times, got %d: %s", n, trace)
+	}
+	if flags := control.flags(); flags[FlagPlanConfirmed] {
+		t.Fatalf("plan_confirmed must not be set when auto-adjust exhausts")
+	}
+}
+
+// TestPipelineAttachmentExemptionSkipsAutoAdjust pins the priority order:
+// the upgrade-with-attachment exemption (§8.3 route 2) clears the false
+// insufficient on the FIRST confirm round, so the forge proceeds without
+// burning any auto-adjust retrieval round even when AUTO_ADJUST_MAX > 0.
+func TestPipelineAttachmentExemptionSkipsAutoAdjust(t *testing.T) {
+	control := newFakeControl("paid")
+	control.attachments = []Attachment{
+		{ID: "att-1", Filename: "mother_nail.md", ContentType: "text/markdown", Kind: "text",
+			SizeBytes: 64, ExtractedText: "# Mother nail SKILL.md\nupgrade this skill."},
+	}
+	llm := &countingLLM{inner: &MockDeepSeek{InsufficientFirst: 100}}
+	pipe, _ := newTestPipeline(control, llm)
+	pipe.Cfg.AutoAdjustMax = 2
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("attachment exemption must commit, bills = %v", got)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if n := strings.Count(trace, "confirm/ok"); n != 1 {
+		t.Fatalf("exemption must short-circuit before any auto-adjust, confirm ran %d times: %s", n, trace)
+	}
+	// No category-targeted search (auto-adjust never engaged).
+	for _, s := range control.searches {
+		if strings.HasPrefix(s, "quality_source:") || strings.HasPrefix(s, "domain_reference:") {
+			t.Fatalf("attachment-exempt forge must not run auto-adjust searches, searches = %v", control.searches)
+		}
+	}
+	if len(control.searches) != 1 {
+		t.Fatalf("exempt path runs exactly the one base retrieval, searches = %v", control.searches)
 	}
 }
 

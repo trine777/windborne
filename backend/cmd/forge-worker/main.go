@@ -20,8 +20,8 @@ import (
 	"github.com/windborne/backend/internal/shared/config"
 	"github.com/windborne/backend/internal/shared/internalclient"
 	"github.com/windborne/backend/internal/shared/metrics"
-	"github.com/windborne/backend/internal/shared/obs"
 	"github.com/windborne/backend/internal/shared/objectstore"
+	"github.com/windborne/backend/internal/shared/obs"
 	"github.com/windborne/backend/internal/shared/service"
 )
 
@@ -116,6 +116,8 @@ func run() error {
 			MaxReforge:           cfg.MaxReforge,
 			ClarifyEnabled:       cfg.ClarifyEnabled,
 			ClarifyMaxRounds:     cfg.ClarifyMaxRounds,
+			MaterialLimit:        cfg.MaterialLimit,
+			AutoAdjustMax:        cfg.AutoAdjustMax,
 		},
 	}
 	worker := &forgeworker.Worker{

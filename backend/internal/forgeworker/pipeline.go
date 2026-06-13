@@ -35,6 +35,16 @@ type PipelineConfig struct {
 	// the owner before it proceeds with the intent as-is.
 	ClarifyEnabled   bool
 	ClarifyMaxRounds int
+	// MaterialLimit is the per-query yard retrieval depth (top-N after RRF
+	// fusion; the service caps it at 20). 0 -> defaultMaterialLimit.
+	MaterialLimit int
+	// AutoAdjustMax caps the pre-charge auto-retrieval-adjust inner loop
+	// (forge_order_loop_spec §8.3.2): when confirm judges the yard ore
+	// insufficient, the worker re-tries materials->confirm with more
+	// effortful retrieval up to this many extra rounds before it
+	// fail_releases at zero charge. 0 (default in unit doubles) keeps the
+	// historical one-shot behavior.
+	AutoAdjustMax int
 }
 
 // Pipeline executes a single forge job end-to-end. It is stateless across
@@ -186,63 +196,110 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		return errJobConcluded
 	}
 
-	// confirm: the supervisor agent (judge-only) approves the forge plan
-	// before any charged work starts (验令台·订单审核 position), judges
-	// materials sufficiency (溯料台 duty, forge_order_loop_spec §8.2) and
-	// reranks the retrieved ore (§9.6): it sees the full retrieval set and
-	// names the materials actually worth smelting -- fire/earth are then
-	// fed only the selected ore.
-	confirmOut, confirmTok, err := p.llmCall(ctx, r, "confirm", "clarifying", p.confirmPrompt(r, windOut, materialsCtx))
-	if err != nil {
-		return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
+	// confirm + auto-adjust inner loop (forge_order_loop_spec §8.3.2): the
+	// supervisor agent (judge-only) approves the forge plan before any
+	// charged work starts (验令台·订单审核 position), judges materials
+	// sufficiency (溯料台 duty, §8.2) and reranks the retrieved ore (§9.6).
+	// When it judges the yard ore insufficient -- and the attachment
+	// exemption does not apply -- the worker does NOT immediately reject:
+	// still pre-charge (reservation held, ZERO billing), it re-tries the
+	// materials->confirm pair with more effortful retrieval (a wider top-N
+	// and gap-targeted, category-aware searches unioned into the ore set)
+	// up to AutoAdjustMax extra rounds. This only widens retrieval EFFORT;
+	// it never relaxes the materials_sufficient judgement -- exhausting the
+	// loop while still insufficient (and with no readable attachment) holds
+	// the floor and fail_releases at zero charge. The whole loop runs
+	// before reserve, so no extra billing is possible; it adds retrieval
+	// round-trips, never new LLM calls beyond the re-confirm itself, so it
+	// cannot prematurely trip the post-fire token-budget gate.
+	var verdict planVerdict
+	var materialsSufficient, attachmentExempt bool
+	var selected []MaterialHit
+	var selectionApplied bool
+	for attempt := 0; ; attempt++ {
+		confirmOut, confirmTok, err := p.llmCall(ctx, r, "confirm", "clarifying", p.confirmPrompt(r, windOut, materialsCtx))
+		if err != nil {
+			return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
+		}
+		verdict = parsePlanVerdict(confirmOut)
+		// Upgrade-with-attachment exemption (forge_order_loop_spec §8.3
+		// route 2): a substantive user attachment IS supplied ore -- in the
+		// upgrade case it carries the mother nail itself. When the
+		// supervisor judges the YARD ore insufficient but the user brought
+		// readable ore of their own, the request is not forging from thin
+		// air, so do not hard-reject it as insufficient_materials (this also
+		// absorbs the mother nail's dangling self-references to material ids
+		// absent from THIS yard -- a historical provenance note, not a
+		// current gap). The plan-coherence verdict (confirmed) is NOT
+		// exempted, and with no readable attachment the floor holds: no
+		// supplied ore + insufficient yard = still reject. The exemption is
+		// checked BEFORE auto-adjust so a user-supplied-ore upgrade never
+		// burns retrieval rounds it does not need.
+		materialsSufficient = verdict.MaterialsSufficient
+		attachmentExempt = false
+		if !materialsSufficient && r.suppliedOre {
+			materialsSufficient = true
+			attachmentExempt = true
+			log.Info("insufficient-materials reject exempted: user brought readable ore (upgrade-with-attachment, §8.3 route 2)",
+				slog.Int("yard_gaps", len(verdict.MissingMaterials)))
+		}
+		confirmFlag := ""
+		if verdict.Confirmed && materialsSufficient {
+			confirmFlag = FlagPlanConfirmed
+		}
+		// Rerank (lenient): inject only the supervisor-selected ore
+		// downstream; a missing/empty/unmatched selection keeps the full
+		// retrieval set so older verdict shapes keep flowing (§9.6).
+		selected, selectionApplied = selectHits(hits, verdict.SelectedMaterials)
+		summary := map[string]any{"confirmed": verdict.Confirmed,
+			"materials_sufficient": materialsSufficient}
+		if attempt > 0 {
+			summary["auto_adjust_attempt"] = attempt
+			summary["material_hits"] = len(hits)
+		}
+		if attachmentExempt {
+			// Surface the override for ops trace: the supervisor said the
+			// yard was short but the user-supplied ore covered it.
+			summary["yard_materials_sufficient"] = verdict.MaterialsSufficient
+			summary["attachment_ore_exempt"] = true
+		}
+		if len(verdict.MissingMaterials) > 0 {
+			summary["missing_materials"] = verdict.MissingMaterials
+		}
+		if len(verdict.MaterialGaps) > 0 {
+			summary["material_gaps"] = len(verdict.MaterialGaps)
+		}
+		if selectionApplied {
+			summary["selected_material_ids"] = hitIDs(selected)
+		}
+		if err := p.okAndGate(ctx, r, "confirm", "clarifying", confirmFlag, confirmTok, summary); err != nil {
+			return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
+		}
+		if materialsSufficient || attempt >= p.Cfg.AutoAdjustMax {
+			break
+		}
+		// Auto-adjust round: widen retrieval EFFORT for the named gaps and
+		// union the new ore into the set, then re-confirm. A round that
+		// finds no new ore still re-confirms (the verdict shape is the
+		// router's call), bounded by AutoAdjustMax.
+		more := p.retrieveForGaps(ctx, r, verdict, log)
+		var added int
+		hits, added = mergeHits(hits, more)
+		materialsCtx = renderMaterials(hits)
+		if err := p.report(ctx, r, PhaseReport{Phase: "clarifying", Node: "materials", State: "ok",
+			Flag: FlagMaterialsRetrieved, Summary: map[string]any{
+				"hits": len(hits), "material_ids": hitIDs(hits),
+				"auto_adjust_attempt": attempt + 1, "auto_adjust_new_ore": added,
+				"lever": "gap_targeted_recall", "material_limit": p.materialLimit()}}); err != nil {
+			return err
+		}
+		log.Info("confirm judged ore insufficient; auto-adjusting retrieval before charge",
+			slog.Int("auto_adjust_attempt", attempt+1), slog.Int("new_ore", added),
+			slog.Int("total_ore", len(hits)))
 	}
-	verdict := parsePlanVerdict(confirmOut)
-	// Upgrade-with-attachment exemption (forge_order_loop_spec §8.3 route
-	// 2): a substantive user attachment IS supplied ore -- in the upgrade
-	// case it carries the mother nail itself. When the supervisor judges
-	// the YARD ore insufficient but the user brought readable ore of their
-	// own, the request is not forging from thin air, so do not hard-reject
-	// it as insufficient_materials (this also absorbs the mother nail's
-	// dangling self-references to material ids absent from THIS yard -- a
-	// historical provenance note, not a current gap). The plan-coherence
-	// verdict (confirmed) is NOT exempted, and with no readable attachment
-	// the floor holds: no supplied ore + insufficient yard = still reject.
-	materialsSufficient := verdict.MaterialsSufficient
-	attachmentExempt := false
-	if !materialsSufficient && r.suppliedOre {
-		materialsSufficient = true
-		attachmentExempt = true
-		log.Info("insufficient-materials reject exempted: user brought readable ore (upgrade-with-attachment, §8.3 route 2)",
-			slog.Int("yard_gaps", len(verdict.MissingMaterials)))
-	}
-	confirmFlag := ""
-	if verdict.Confirmed && materialsSufficient {
-		confirmFlag = FlagPlanConfirmed
-	}
-	// Rerank (lenient): inject only the supervisor-selected ore downstream;
-	// a missing/empty/unmatched selection keeps the full retrieval set so
-	// older verdict shapes keep flowing (§9.6).
-	selected, selectionApplied := selectHits(hits, verdict.SelectedMaterials)
-	summary := map[string]any{"confirmed": verdict.Confirmed,
-		"materials_sufficient": materialsSufficient}
-	if attachmentExempt {
-		// Surface the override for ops trace: the supervisor said the yard
-		// was short but the user-supplied ore covered it.
-		summary["yard_materials_sufficient"] = verdict.MaterialsSufficient
-		summary["attachment_ore_exempt"] = true
-	}
-	if len(verdict.MissingMaterials) > 0 {
-		summary["missing_materials"] = verdict.MissingMaterials
-	}
-	if len(verdict.MaterialGaps) > 0 {
-		summary["material_gaps"] = len(verdict.MaterialGaps)
-	}
+	// Downstream fire/earth see only the supervisor-selected ore (§9.6).
 	if selectionApplied {
-		summary["selected_material_ids"] = hitIDs(selected)
 		materialsCtx = renderMaterials(selected)
-	}
-	if err := p.okAndGate(ctx, r, "confirm", "clarifying", confirmFlag, confirmTok, summary); err != nil {
-		return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
 	}
 	// Quality-source supply loop (forge_order_loop_spec §10.2): land the
 	// supervisor's gap report -- on BOTH paths (approved forges name the
@@ -250,13 +307,14 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	// into the same ticket pool). Fire-and-forget: failures WARN only.
 	p.reportMaterialGaps(ctx, r, verdict, log)
 	// Insufficient ore outranks a plan reject (§8.3: re-ore before
-	// re-planning); both paths release with 0 charged. The exemption above
-	// has already cleared the upgrade-with-attachment false negative, so a
-	// reject here means the yard was short AND the user brought no readable
-	// ore -- a genuine from-thin-air request (the "矿很重要，不能凭空生产" floor).
+	// re-planning); both paths release with 0 charged. The exemption and
+	// auto-adjust loop above have already cleared the false-negative cases,
+	// so a reject here means the yard was short, auto-adjust could not close
+	// the gap AND the user brought no readable ore -- a genuine
+	// from-thin-air request (the "矿很重要，不能凭空生产" floor).
 	if !materialsSufficient {
 		return p.fail(ctx, r, "confirm", "clarifying", "insufficient_materials",
-			fmt.Errorf("supervisor judged the yard ore insufficient to forge; missing: %s",
+			fmt.Errorf("supervisor judged the yard ore insufficient to forge after auto-adjust; missing: %s",
 				strings.Join(verdict.MissingMaterials, "; ")), log)
 	}
 	if !verdict.Confirmed {
@@ -428,10 +486,112 @@ func materialQuery(windOut, intent string) string {
 	return query
 }
 
+// Auto-adjust retrieval constants (forge_order_loop_spec §8.3.2). The
+// targeted categories are the §8.4 closed-set quality/reference grades the
+// confirm supervisor's gaps map onto; defaultMaterialLimit matches the
+// service-side cap (nailforge materialsMaxLimit).
+const (
+	defaultMaterialLimit    = 20
+	autoAdjustMaxGaps       = 4
+	categoryQualitySource   = "quality_source"
+	categoryDomainReference = "domain_reference"
+)
+
+// autoAdjustCategories is the targeted-retrieval category sweep: a confirm
+// gap is most often a missing quality source, and an insufficiency reject
+// names missing domain reference ore -- both grades are searched.
+var autoAdjustCategories = []string{categoryQualitySource, categoryDomainReference}
+
+func (p *Pipeline) materialLimit() int {
+	if p.Cfg.MaterialLimit > 0 {
+		return p.Cfg.MaterialLimit
+	}
+	return defaultMaterialLimit
+}
+
 // retrieveMaterials queries the materials yard (hybrid retrieval lives in
-// the control plane, forge_order_loop_spec §9.4).
+// the control plane, forge_order_loop_spec §9.4). The top-N depth is the
+// configured FORGE_MATERIAL_LIMIT (default 20); widening recall here is the
+// cheapest first lever against an over-narrow short-intent retrieval.
 func (p *Pipeline) retrieveMaterials(ctx context.Context, query string) ([]MaterialHit, error) {
-	return p.Control.SearchMaterials(ctx, query, "", 5)
+	return p.Control.SearchMaterials(ctx, query, "", p.materialLimit())
+}
+
+// retrieveForGaps is the auto-adjust targeted lever (forge_order_loop_spec
+// §8.3.2): given the confirm supervisor's structured gaps it runs
+// category-aware searches (quality_source / domain_reference) keyed on each
+// gap's domain+phrase and returns the union of new ore. This adds retrieval
+// round-trips only -- never an LLM call -- so it cannot consume the forge
+// token budget. A nil/empty return means the yard had nothing more to give.
+func (p *Pipeline) retrieveForGaps(ctx context.Context, r *run, verdict planVerdict, log *slog.Logger) []MaterialHit {
+	queries := gapQueries(verdict)
+	if len(queries) == 0 {
+		return nil
+	}
+	var out []MaterialHit
+	for _, q := range queries {
+		for _, cat := range autoAdjustCategories {
+			hits, err := p.Control.SearchMaterials(ctx, q, cat, p.materialLimit())
+			if err != nil {
+				// Best-effort: a targeted search failure degrades the
+				// auto-adjust round, never strands the reservation -- the
+				// loop still re-confirms with whatever ore it has.
+				log.Warn("auto-adjust targeted search failed (skipped)",
+					slog.String("category", cat), slog.String("error", err.Error()))
+				continue
+			}
+			out = append(out, hits...)
+		}
+	}
+	return out
+}
+
+// gapQueries builds the targeted yard-search queries from the confirm
+// verdict's gaps, capped at autoAdjustMaxGaps. material_gaps (which carry a
+// domain) win; an older insufficiency verdict that only filled
+// missing_materials falls back to those phrases.
+func gapQueries(verdict planVerdict) []string {
+	var queries []string
+	seen := map[string]bool{}
+	add := func(q string) {
+		q = strings.TrimSpace(q)
+		if runes := []rune(q); len(runes) > 200 {
+			q = string(runes[:200])
+		}
+		if q == "" || seen[q] || len(queries) >= autoAdjustMaxGaps {
+			return
+		}
+		seen[q] = true
+		queries = append(queries, q)
+	}
+	for _, gap := range verdict.MaterialGaps {
+		add(strings.TrimSpace(gap.Domain + " " + gap.Gap))
+	}
+	for _, missing := range verdict.MissingMaterials {
+		add(missing)
+	}
+	return queries
+}
+
+// mergeHits unions newer hits into the existing retrieval set, deduped by
+// material id (existing order preserved, new ids appended); it returns the
+// merged set and how many ids were genuinely new.
+func mergeHits(existing, more []MaterialHit) ([]MaterialHit, int) {
+	seen := make(map[string]bool, len(existing)+len(more))
+	for _, h := range existing {
+		seen[h.ID] = true
+	}
+	merged := existing
+	added := 0
+	for _, h := range more {
+		if h.ID == "" || seen[h.ID] {
+			continue
+		}
+		seen[h.ID] = true
+		merged = append(merged, h)
+		added++
+	}
+	return merged, added
 }
 
 // reportMaterialGaps lands the confirm supervisor's quality-source gap

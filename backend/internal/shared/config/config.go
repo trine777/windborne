@@ -125,6 +125,8 @@ type Config struct {
 	TokenGateInputFactor        int
 	IntentMaxChars              int
 	MaxReforge                  int
+	MaterialLimit               int
+	AutoAdjustMax               int
 	EngraveGrace                time.Duration
 	AcceptDeadline              time.Duration
 	QueueDeadline               time.Duration
@@ -244,6 +246,8 @@ func Load(service ServiceName) (Config, error) {
 		TokenGateInputFactor:        intEnv("TOKEN_GATE_INPUT_FACTOR", 50),
 		IntentMaxChars:              intEnv("INTENT_MAX_CHARS", 4000),
 		MaxReforge:                  intEnv("MAX_REFORGE", 3),
+		MaterialLimit:               intEnv("FORGE_MATERIAL_LIMIT", 20),
+		AutoAdjustMax:               intEnv("AUTO_ADJUST_MAX", 2),
 		EngraveGrace:                durationEnv("ENGRAVE_GRACE", time.Minute),
 		AcceptDeadline:              durationEnv("ACCEPT_DEADLINE", 5*time.Minute),
 		QueueDeadline:               durationEnv("QUEUE_DEADLINE", 15*time.Minute),

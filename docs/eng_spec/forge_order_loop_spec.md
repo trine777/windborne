@@ -26,7 +26,10 @@ POST /v1/forge（订单创建: ForgeJob + reserve billing hold ← 现有, 复�
      wind(铁匠·意图澄清, spec 含所需原料类型清单+交付形态/口径假设登记, §8)
        → materials(确定性·RAG 检索原料场, material_id 结构化注入, flag=materials_retrieved)
        → confirm(监工·确认锻造流程+判原料充分度: spec+原料 → plan_verdict, flag=plan_confirmed)
-            ├─ materials_sufficient=false → fail_release(insufficient_materials)  # 缺料驳回提示补矿, 扣 0 (§8.3)
+            ├─ materials_sufficient=false → 自动检索调整内循环(≤AUTO_ADJUST_MAX, 进火前扣 0, §8.3.2)
+            │     ├─ 提宽召回(limit→FORGE_MATERIAL_LIMIT) + 按缺口类目感知定向检索 → 并集去重 → 重走 materials→confirm
+            │     ├─ 够了 → 继续 reserve（仅扩检索努力, 绝不放宽充分度判据）
+            │     └─ 耗尽仍不足 ∧ 无可机读附件 → fail_release(insufficient_materials)  # 缺料驳回, 扣 0 (§8.3)
             ├─ confirmed=false → fail_release(plan_rejected)   # 进火前, release 扣 0
        → reserve(守卫·现有)
        → fire ⇄ earth(现有重锻循环 ≤MAX_REFORGE; earth pass → flag=forged+audited)
@@ -89,7 +92,7 @@ materials(id uuid PK, source text, external_id text, title text, description tex
 
 | 失败点 | 语义 | 计费 |
 |---|---|---|
-| confirm 判 materials_sufficient=false | fail_release(`insufficient_materials`)，缺料清单在 confirm step summary（`missing_materials`）与 fail cause 上报——需补矿后新订单重锻（§8.3） | release, 扣 0 |
+| confirm 判 materials_sufficient=false | 先走自动检索调整内循环（≤`AUTO_ADJUST_MAX`，§8.3.2，进火前扣 0）；自调后仍缺料且无可机读附件 → fail_release(`insufficient_materials`)，缺料清单在 confirm step summary（`missing_materials`）与 fail cause 上报——需补矿后新订单重锻（§8.3） | release, 扣 0 |
 | confirm 判 confirmed=false | fail_release(`plan_rejected`)，job=failed；重锻 = 新 forge_id 新订单 | release, 扣 0 |
 | materials 检索接口错误 | 检索是流程必备（矿不能凭空），接口错 → redeliver 重试，重试耗尽 → DLQ（现有 worker 语义） | 未扣 |
 | commit 前 flag 缺失 | 控制面拒绝 commit → worker fail_release(`flags_incomplete`) | release, 扣 0 |
@@ -142,7 +145,7 @@ nail（领域断言全部可溯源至注入原料或用户 intent；凭空领域
 
 | 节点 | 路由结论（LLM 输出，JSON） | Go 硬性流转 |
 |---|---|---|
-| confirm | `{"plan_verdict":{"confirmed":bool,"materials_sufficient":bool,"missing_materials":[string],"reason":string}}` | `materials_sufficient=false` → fail_release(`insufficient_materials`)，缺料清单入 step summary 上报（提示需补矿）；`confirmed=false` → fail_release(`plan_rejected`)；双 false 时缺料优先（先补料再谈计划） |
+| confirm | `{"plan_verdict":{"confirmed":bool,"materials_sufficient":bool,"missing_materials":[string],"reason":string}}` | `materials_sufficient=false` → 先进自动检索调整内循环（≤`AUTO_ADJUST_MAX`，§8.3.2，扣 0）；自调后仍缺料且无可机读附件 → fail_release(`insufficient_materials`)，缺料清单入 step summary 上报（提示需补矿）；`confirmed=false` → fail_release(`plan_rejected`)；双 false 时缺料优先（先补料再谈计划） |
 | earth | `{"audit_verdict":{"passed":bool,"critique":string}}`（critique 须含溯源抽查结论） | 不变：fail → 带 critique 回炼 ≤ MAX_REFORGE |
 | wind / fire | 自由 markdown（spec / nail），契约约束节内容 | Go 不解析业务语义，仅透传下游 prompt（wind 的 `material_query:` 行例外——供 materials 节点优化检索词，缺失则回退 intent） |
 
@@ -158,6 +161,20 @@ nail（领域断言全部可溯源至注入原料或用户 intent；凭空领域
 - **Go 兜底豁免（确定性、可单测）**：worker `loadIntake` 记 `run.suppliedOre`（存在至少一条 `kind=text` 且抽取正文非空的可机读附件即真；二进制附件不算——铁匠读不了的内容不能当原料）。confirm 解析后：`materials_sufficient=false && suppliedOre` → 豁免（视为充分，置 `plan_confirmed`，confirm summary 记 `attachment_ore_exempt=true` + `yard_materials_sufficient=false` 供 ops 溯源），**料场缺口仍按 §10.2 上报为质量信号**（不丢补矿需求）。`confirmed=false`（计划不连贯）**不豁免**——监工不形同虚设。
 - **底线不破（"矿很重要，不能凭空生产"）**：无可机读附件 + 料场无对口命中 → `suppliedOre=false` → 豁免不触发，仍 `fail_release(insufficient_materials)` 扣 0。即「真凭空」定义 = 无附件 ∧ 料场无命中，与站主底线一致。
 - 回归单测（forgeworker/pipeline_test.go）：`TestPipelineAttachmentOreExemptsInsufficientReject`（带附件母本+监工恒判缺料→放行 commit）、`TestPipelineDanglingMotherNailRefNotInsufficient`（附件含悬空引用→不驳料、缺口仍上报）、`TestPipelineNoAttachmentInsufficientStillRejects`（无附件+空料场→仍 insufficient 驳回扣 0、不进火）。
+
+#### 8.3.2 confirm 判缺料后的自动检索调整（阶段0·失败驱动自修正，2026-06-14）
+
+> 病根（短意图召回过窄）：`materials` 节点单 query、`limit=5` 硬编码，短/泛意图常召回过窄，confirm 据此判 `materials_sufficient=false` 误驳回——其实料场有料，只是没检索到。原流程一次 confirm 判缺即 `fail_release`，无任何重试。
+
+阶段0 在「confirm 判 insufficient（且 §8.3.1 附件豁免未命中）」与「fail_release」之间插入一个**自动检索调整内循环**——不打扰用户、全程在 reserve 之前（**扣 0**），只加大检索努力、绝不放宽判据：
+
+- **提宽召回（最便宜的一招）**：`retrieveMaterials` 的 top-N 从 5 提到 `FORGE_MATERIAL_LIMIT`（默认 20，service 端上限本就是 20，§9.4）。配置化、不破坏 `retrieveMaterials` 签名（其它调用方不受影响）。
+- **类目感知定向召回**：confirm 的 `plan_verdict` 带 `missing_materials` 与（新形态）`material_gaps[].domain`。自调每轮对每个缺口（上限 `autoAdjustMaxGaps=4`）按 `domain + gap` 组 query，分别在 `category=quality_source` 与 `domain_reference`（§8.4 闭集）上调 `SearchMaterials(query, category, limit)`，把命中与原命中**按 material id 并集去重**后重渲染喂回 confirm。
+- **内循环**：`forge()` 把「materials→confirm」从直线一次改成最多 `AUTO_ADJUST_MAX`（默认 2）次额外循环。每个自调轮在 trace 上仍只报 `materials`/`confirm` 节点（**不新增物理节点**），materials step summary 记 `auto_adjust_attempt`、`auto_adjust_new_ore`、`lever=gap_targeted_recall`、`material_limit`；confirm step summary 自调轮记 `auto_adjust_attempt`。够了退出循环继续 reserve/fire。
+- **守底线（关键）**：自调**只改检索努力**（query/limit/category/并集），**绝不放宽** confirm 的 `materialsSufficient` 判据——不允许「自调 N 次还不够就当够了放行」。自调耗尽仍 insufficient ∧ 无可机读附件 → 维持 `fail_release(insufficient_materials)` 扣 0（§8.3.1 底线不变）。
+- **计费/预算纪律**：整个自调发生在 reserve 之前，**绝不计费**；自调只新增 RAG 检索往返（非 LLM 调用），唯一的额外 LLM 是重走的 confirm 本身——不引入新类型 LLM 调用，不会误触发进火后的 `ForgeTokenBudget` 闸把炉子提前 reject。LLM 扩写/重路由留阶段2。
+- **优先级**：§8.3.1 附件豁免在每轮 confirm 解析后、自调判定前生效——自带充足原料的升级请求第一轮即放行，**不空耗自调轮**。
+- 回归单测（forgeworker/pipeline_test.go）：`TestPipelineAutoAdjustRecoversInsufficient`（首轮缺料→提宽+类目定向并集新料→次轮充分→放行 commit）、`TestPipelineAutoAdjustExhaustedStillRejects`（自调耗尽仍缺料→扣 0 fail_release、不进火、`plan_confirmed` 不置位——底线回归）、`TestPipelineAttachmentExemptionSkipsAutoAdjust`（附件豁免首轮即放行、不触发任何自调检索）。
 
 ### 8.4 materials 表治理增量（forge/0004）
 
@@ -227,7 +244,7 @@ CREATE INDEX ix_materials_parent ON materials (parent_id) WHERE parent_id IS NOT
 
 ### 9.4 L3 · 混合召回流程（服务层）
 
-1. 入参：`q`（必填）、`limit`（默认 5 上限 20）、`category?`（闭集校验，预过滤）；`ip_grade='commercial'` 恒过滤（§8.4 不变）。
+1. 入参：`q`（必填）、`limit`（端点默认 5、上限 20；worker 锻造路径恒传 `FORGE_MATERIAL_LIMIT`，默认 20，§8.3.2）、`category?`（闭集校验，预过滤）；`ip_grade='commercial'` 恒过滤（§8.4 不变）。
 2. FTS 通道：现有三级瀑布（websearch AND → OR-token → ILIKE）加 `parent_id IS NULL` 与 category 过滤，取 top-50。
 3. 向量通道（embedder 可用时）：query embed → `embedding <=> $vec` HNSW 余弦近邻 top-50（父+块行同查，`COALESCE(parent_id,id)` 归并父矿、取每父最优距离；块命中返回父矿 id/title/content）。HNSW 过滤为后过滤（ef_search 默认 40，数万行规模 + 50 倍超采样足够；不够时 pgvector 0.8 `hnsw.iterative_scan` 是登记的调优旋钮）。
 4. RRF 融合：`score(d) = Σ_channel 1/(60 + rank_channel(d))`，按融合分降序取 top-N。响应外形不变（score 字段语义从 ts_rank 变为 RRF 融合分——纯排序用途，下游无人消费绝对值）。

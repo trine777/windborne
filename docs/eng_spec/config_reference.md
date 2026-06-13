@@ -183,6 +183,8 @@
 | `INTENT_MAX_CHARS` | `4000` | | nailforge | D2 形态闸，超 → 400 INTENT_TOO_LONG | R4 |
 | `FREE_FORGE_TOKEN_BUDGET` | `400000` | | nailforge + forge-worker | 首免线累计上限（≤ 付费线；v0.2 同值） | R4 |
 | `MAX_REFORGE` | `3` | | forge-worker | fire⇄earth 质量回炼上限；==上限 → escalate | R4/R5 |
+| `FORGE_MATERIAL_LIMIT` | `20` | | forge-worker | materials 节点单 query 召回 top-N（service 端上限 20）；提宽缓解短意图召回过窄 | forge_order_loop_spec §8.3.2/§9.4 |
+| `AUTO_ADJUST_MAX` | `2` | | forge-worker | confirm 判缺料后的自动检索调整内循环最大额外轮次（进火前扣 0；只扩检索努力、不放宽充分度判据）；用尽仍缺料且无可机读附件 → fail_release(insufficient_materials) | forge_order_loop_spec §8.3.2 |
 | `ENGRAVE_GRACE` | `60s` | | nailforge | reconcile-sweeper 补偿宽限（skills_landed=false 扫描谓词） | R3 |
 | `ACCEPT_DEADLINE` | `5m` | | nailforge | 受理看门狗：pending 超时 → billing-state 回查 → rejected/release | R3 |
 | `QUEUE_DEADLINE` | `15m` | | nailforge | 受理看门狗：queued 超时（enqueue 丢失）→ failed(enqueue_lost) | R3 |
@@ -193,7 +195,7 @@
 | `FORGE_ATTACHMENT_MAX_BYTES` | `5242880`（5 MiB） | | nailforge | 单个进件附件字节上限；超 → 400 UPLOAD_NOT_SUPPORTED | forge_order_loop_spec §12 |
 | `FORGE_ATTACHMENT_MAX_COUNT` | `5` | | nailforge | 每 draft 附件数上限；超 → 400 | forge_order_loop_spec §12 |
 | `CLARIFY_ENABLED` | `true` | | nailforge + forge-worker | 意图澄清总开关；false → 路由直通不提问（「一把过」） | forge_order_loop_spec §12 |
-| `CLARIFY_MAX_ROUNDS` | `2` | | nailforge + forge-worker | 单炉最大澄清轮次；用尽 → 直通 confirm | forge_order_loop_spec §12 |
+| `CLARIFY_MAX_ROUNDS` | `2`〔口径待统一〕 | | nailforge + forge-worker | 单炉最大澄清轮次；用尽 → 直通 confirm。**口径不一致登记**：本表/§12 历来记 2，但当前代码 `config.go` 默认 1（`intEnv("CLARIFY_MAX_ROUNDS", 1)`）。阶段0 仅登记不强改默认；待阶段1（交互式缺料澄清）统一为 3（站主口径） | forge_order_loop_spec §12 |
 | `CLARIFY_DEADLINE` | `24h` | | nailforge | 单轮澄清未答超时；clarify sweeper 释放预留 + rejected(clarify_timeout)，零扣费 | forge_order_loop_spec §12 |
 
 ## 10. forge-worker
