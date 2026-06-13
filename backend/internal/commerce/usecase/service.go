@@ -12,6 +12,7 @@ import (
 
 	"github.com/windborne/backend/internal/commerce/domain"
 	"github.com/windborne/backend/internal/commerce/repository"
+	"github.com/windborne/backend/internal/shared/pricing"
 )
 
 // IntentResult is what payment POST /internal/intents 201 carries back.
@@ -70,6 +71,22 @@ type CreateOrderInput struct {
 	AccountID string
 	ProductID string
 	Provider  string
+	// Amount is an optional user-chosen recharge amount (decimal RMB
+	// string). It is honoured only for credits_pack products: the order
+	// is priced at this amount instead of the product's fixed price, and
+	// the settle-time credit ladder (shared/pricing) computes credits
+	// authoritatively from it. Empty = use the product's fixed price
+	// (backward-compatible with the fixed-tier SKUs). For any non
+	// credits_pack product a non-empty Amount is rejected (tamper guard).
+	Amount string
+}
+
+// PreviewRecharge returns the authoritative quote (credits, discount
+// label, forge count) for a custom recharge amount without placing an
+// order. It is the single source the wallet UI reads so the discount
+// economics never live in two places.
+func (s *Service) PreviewRecharge(amountRMB string) (pricing.Quote, error) {
+	return pricing.PreviewRecharge(amountRMB)
 }
 
 func (s *Service) Product(ctx context.Context, id string) (domain.Product, error) {
@@ -99,6 +116,21 @@ func (s *Service) CreateOrder(ctx context.Context, input CreateOrderInput) (doma
 	if err != nil {
 		return domain.Order{}, err
 	}
+	// Resolve the order amount: a custom amount is allowed only for the
+	// credits_pack recharge SKU and is server-validated against the
+	// pricing bounds. The discount/credits are never client-supplied —
+	// they are derived from this amount at settle time (shared/pricing).
+	amount := domain.NormalizeAmount(product.Price)
+	if input.Amount != "" {
+		if product.Kind != domain.ProductKindCreditsPack {
+			return domain.Order{}, domain.ErrValidation
+		}
+		fen, verr := pricing.ValidateRechargeAmountFen(input.Amount)
+		if verr != nil {
+			return domain.Order{}, domain.ErrValidation
+		}
+		amount = domain.NormalizeAmount(fmt.Sprintf("%d.%02d", fen/100, fen%100))
+	}
 	now := s.now().UTC()
 	order := domain.Order{
 		OrderNo:   domain.NewOrderNo(),
@@ -106,7 +138,7 @@ func (s *Service) CreateOrder(ctx context.Context, input CreateOrderInput) (doma
 		ProductID: product.ID,
 		Kind:      product.Kind,
 		Status:    domain.OrderStatusPlaced,
-		Amount:    domain.NormalizeAmount(product.Price),
+		Amount:    amount,
 		Currency:  product.Currency,
 		Snapshot:  product,
 		CreatedAt: now,

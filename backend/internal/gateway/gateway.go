@@ -120,6 +120,11 @@ func (h *Handler) routeFor(path string) (route, bool) {
 		// purchase page / SSG fetch). Commerce only exposes GET here;
 		// order creation below stays jwt-gated.
 		return h.mustRoute(h.cfg.CommerceURL, true)
+	case path == "/v1/recharge/preview" || strings.HasPrefix(path, "/v1/recharge/"):
+		// Recharge quote is pure pricing math (no PII); public like
+		// product reads so the wallet UI previews credits/discount from
+		// the one authoritative ladder.
+		return h.mustRoute(h.cfg.CommerceURL, true)
 	case path == "/v1/orders" || strings.HasPrefix(path, "/v1/orders/"):
 		return h.mustRoute(h.cfg.CommerceURL, false)
 	case path == "/v1/payout" || strings.HasPrefix(path, "/v1/payout/"):

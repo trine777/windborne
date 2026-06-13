@@ -33,4 +33,5 @@ export const qk = {
   skill: (id: string) => ["skills", id] as const,
   product: (id: string) => ["products", id] as const,
   feedbackItem: (id: string) => ["feedback", id] as const,
+  rechargePreview: (amount: string) => ["recharge", "preview", amount] as const,
 };

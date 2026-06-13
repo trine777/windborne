@@ -12,8 +12,10 @@
 | 锻造单价 | **¥5/次** | base;首锻免费 |
 | DeepSeek 单次执行成本 | **¥0.5/次** | **保守假设**·毛利核算基线;真实成本以 `forge_steps.detail` 累计为准(见 §8 #8 注) |
 | **首锻免费** | 每账号 1 次 | 成功才消耗,失败复原 |
-| **充值折扣**(按单次充值额 N) | `N<600` 原价 · `600≤N<1000` **8折** · `N≥1000` **6.5折** | 边界含下限(恰好 600=8折,恰好 1000=6.5折) |
+| **充值金额** | **用户自填**(最低 **¥5**=500c=1锻 · 最高 **¥50000** · 最多 2 位小数) | ✅站主裁决 2026-06-13:固定三档(¥100/¥600/¥1000)→ 自填金额,保留阶梯优惠。权威校验+计算单源 = `backend/internal/shared/pricing`;前端只读 `/v1/recharge/preview`,不自算折扣(防篡改) |
+| **充值折扣**(按单次充值额 N) | `5≤N<600` 原价 · `600≤N<1000` **8折** · `N≥1000` **6.5折** | 边界含下限(恰好 600=8折,恰好 1000=6.5折)。锚定原三点经济性不变;表为 `pricing.Ladder`,改档只动这一处。可选更深档(如 ¥2000+ 6折)留口未启用 |
 | **USDT 汇率** | **固定 1 USDT = 6 元** | 常量配置,无预言机;接受汇率漂移风险。**多链同率**(2026-06-13):TRON(BTCPay 轨)与 BSC(自建轨,BEP-20)均按 1:6,δ 尾数共用同一 amount_locks 池,见 payment_integration_spec §2A |
+| **USDT 金额取整**(✅站主裁决 2026-06-13) | **USDT 应付 = `floor(人民币金额 / 6)` U(整数)** | 整数 U 对加密支付友好;向下取整=略让利。`¥5000/6=833.33→833 U` ✓。**仅整数基数**,并发唯一性 δ 尾数(1..999µU)叠加在整数上(833.000δ),amount_locks/δ 纪律不变(§4)。小额 floor=0 时夹到 **1 U 下限**(仅 ¥5–¥5.99 命中)。**积分仍按人民币×折扣算,不受 USDT 取整影响**。微信轨仍按人民币原额。权威单源 = `pricing.USDTPayableU` |
 | ¥5000 文件包 / 课程 | **不退款** | 退款走邮件人工,不入系统 |
 | 课程 | **第三方平台** | 不在本系统(entitlement 无 course 型) |
 | credit 内部单位 | **fen(¥0.01)** | 避免精度损失;展示按元;1 次锻造 = 500 fen-credit = ¥5 |
@@ -22,17 +24,21 @@
 
 - **credit 定义**:1 credit = ¥0.01(内部以 fen 记账,展示折算成元)。
 - **充值换算**:充 ¥N → 折扣档 `d`(1.0 / 0.8 / 0.65)→ `credits = floor(N×100 / d)` fen-credit。
-  - 即"打折=同样钱拿更多 credit"。
+  - 即"打折=同样钱拿更多 credit"。N 为用户自填金额(¥5–¥50000),折扣按金额自动取档。
+- **USDT 应付**:`usdt = floor(N / 6)` U(整数,向下取整;最低 1 U);下单时再叠加 δ 尾数做唯一匹配。**credits 不受 USDT 取整影响**(按人民币 N 算)。
 - **锻造扣费**:一次标准锻造扣 **500 fen-credit(¥5)**;首锻扣 **0**。
 - **锻造成本**:当前 DeepSeek 单次执行成本按 **¥0.5/次** 计入毛利核算。
 - **等效每次单价 / 充值能锻次数**:
 
-| 充值额 N | 折扣 d | 到账 credit(fen) | 等效单价 | 可锻次数 | USDT 应付(N/6) |
+> 下表为锚点示例(自填金额按同一曲线连续取档);USDT 应付列为 `floor(N/6)` U 整数(下单再叠 δ)。
+
+| 充值额 N | 折扣 d | 到账 credit(fen) | 等效单价 | 可锻次数 | USDT 应付 floor(N/6) |
 |---|---|---|---|---|---|
-| ¥100 | 1.0 | 10,000 | ¥5.00 | 20 | 16.666667 |
-| **¥600** | **0.8** | 75,000 | **¥4.00** | **150** | 100.000000 |
-| **¥1000** | **0.65** | 153,846 | **¥3.25** | **307** | 166.666667 |
-| (¥5000 文件包) | — | — | 一次性 | — | 833.333333 |
+| ¥5(下限) | 1.0 | 500 | ¥5.00 | 1 | 1 (floor=0→夹 1U) |
+| ¥100 | 1.0 | 10,000 | ¥5.00 | 20 | 16 |
+| **¥600** | **0.8** | 75,000 | **¥4.00** | **150** | 100 |
+| **¥1000** | **0.65** | 153,846 | **¥3.25** | **307** | 166 |
+| (¥5000 文件包) | — | — | 一次性 | — | **833** |
 
 ## 2. 充值 → credits(原子流程)
 
@@ -40,7 +46,7 @@
 flowchart TD
   A["用户发起充值 amount_rmb=N"] --> B{"选支付轨"}
   B -->|"微信 V免签"| W1["createOrder 传业务原价 N · V免签服务端自动±0.01错位 · 登记 expected=reallyPrice 并展示给用户"]
-  B -->|"USDT BTCPay"| U1["base_usdt = round(N/6, 6dp)"]
+  B -->|"USDT BTCPay"| U1["base_usdt = floor(N/6) U 整数 (夹 1U 下限)"]
   U1 --> U2["从 amount_locks 取唯一尾数 δ (未占用)"]
   U2 --> U3["应收 expected = base_usdt + δ · 写 amount_lock(account,invoice,ttl)"]
   W1 --> P["PaymentIntent 待支付"]
@@ -94,7 +100,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A["需 USDT 收款 · price_rmb"] --> B["base = round(price_rmb / 6, 6dp)"]
+  A["需 USDT 收款 · price_rmb"] --> B["base = floor(price_rmb / 6) U 整数 (夹 1U 下限) · 渲染 6dp 供 δ 叠加"]
   B --> C["取唯一尾数 δ ∈ 0.000001..0.000999 (amount_locks 未占用 · released 槽 24h 宽限内不复用)"]
   C --> D["expected = base + δ · 锁 amount_lock(currency=USDT, ttl)"]
   D --> E["BTCPay 开票 currency=USD · amount=expected · expirationMinutes=30 → 展示 checkoutLink(独占 T 地址 + expected USDT)"]
@@ -106,7 +112,7 @@ flowchart TD
 ```
 
 > ✅已裁决(X8/X9,指针 [payment_integration_spec](eng_spec/payment_integration_spec.md) §2/§5):旧「poll TronGrid 监听入账」叙事**废弃**——payment 不直连 TronGrid 监听入账(payout 轨除外);USDT 入账统一走 BTCPay invoice **webhook + 30s poller 双路汇聚**;确认数判定信 BTCPay speedPolicy(Settled 即达标),payment 不自查链;webhook payload 不含金额,实付一律回查 invoice `paidAmount`。
-> **为什么要尾数 δ**:固定汇率下同价订单 USDT 金额相同(如两笔 ¥600 都是 100.000000),无法用金额对账。给每单加唯一微尾数 → "金额即键"成立。✅语义更新(P1/P2):在线匹配键已改为 **invoiceId 精确反查**(provider_ref),金额降级为 settle 前校验 + 人工对账/迟到支付的取证键——故 δ 仍由我方分配,且 released 槽 24h 宽限期内不复用(payment_integration_spec §4.1)。
+> **为什么要尾数 δ**:固定汇率下同价订单 USDT 金额相同(如两笔 ¥600 都是 100.000000),无法用金额对账。给每单加唯一微尾数 → "金额即键"成立。**整数取整(2026-06-13)后基数变整数 U,更多不同 ¥ 金额会落到同一整数基数(如 ¥4998/¥4999/¥5000 都→833 U)→ 碰撞更多,但 δ 机制本就为同基数并发设计,每基数 999 个槽足够;基数仍为整数,δ 仅占 µU 小数位(833.000δ),消歧与 amount_locks 池纪律完全不变。** credits 按各自人民币额取档,基数相同不影响到账积分。✅语义更新(P1/P2):在线匹配键已改为 **invoiceId 精确反查**(provider_ref),金额降级为 settle 前校验 + 人工对账/迟到支付的取证键——故 δ 仍由我方分配,且 released 槽 24h 宽限期内不复用(payment_integration_spec §4.1)。
 > ✅多链增补(2026-06-13,payment_integration_spec §2A):**USDT-BSC 自建轨**(`usdt_bsc`)与 TRON 轨并行——同 1:6 汇率、同 δ 纪律、同一 USDT amount_locks 池(两轨金额全局互斥);BSC 轨无 BTCPay,入账 = 静态地址池(独占分配)+ watcher 轮询 BEP-20 USDT Transfer 事件(**18 decimals**,15 块确认),settle 汇聚点与 PaymentSettled 链路零改动。前端 BSC 收银台支持 MetaMask/币安钱包 EIP-1193 一键直付(自动切链 0x38 + 合约 transfer 精确金额)。
 > **δ 池耗尽**(同 base 并发过多):暂拒该 base 新单或扩尾数位,记 log,不静默(spec: `ErrAmountSlotExhausted` → 503 busy)。
 
@@ -117,7 +123,7 @@ flowchart TD
   A["点 购买 nail 文件包 ¥5000"] --> B["创建订单 order_no · 金额=5000 · 商品=nail_pack"]
   B --> C{"支付轨"}
   C -->|"微信"| W["收款 ¥5000"]
-  C -->|"USDT"| U["expected = round(5000/6,6dp)+δ = 833.333333 + δ"]
+  C -->|"USDT"| U["expected = floor(5000/6)+δ = 833 + δ (整数基数 833 U + 微尾数)"]
   W --> P["待结算"]
   U --> P
   P --> S{"settled?"}
@@ -150,7 +156,10 @@ flowchart TD
 
 | 场景 | 处置 |
 |---|---|
+| 充值额 < ¥5 / > ¥50000 / >2 位小数 | 后端 ValidationError 400(人话错误);前端输入框同口径预校验 |
 | 充值额恰好 600 / 1000 | 含下限 → 8折 / 6.5折 |
+| 自填额 USDT floor=0(¥5–¥5.99) | 夹到 1 U 下限(保证可开票);积分仍按人民币额算 |
+| 前端传 amount 给 nail_pack 等非 credits_pack | 拒绝(ValidationError);固定价不可改(防篡改) |
 | credits 除不尽(¥1000/0.65) | 内部 fen 记账 → floor,损失 < ¥0.01,忽略 |
 | 首锻失败 | release_free → 免费额度**不消耗**(下次仍免费) |
 | 首锻 token 超闸 | 仍受单次 token 上限约束(防免费滥用) |

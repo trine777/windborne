@@ -73,6 +73,67 @@ func TestCreateOrderInvalidProviderReturnsValidationError(t *testing.T) {
 	}
 }
 
+func TestRechargePreviewReturnsAuthoritativeQuote(t *testing.T) {
+	mux := testMux(t)
+	req := httptest.NewRequest(http.MethodGet, "/v1/recharge/preview?amount=1000", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var q struct {
+		AmountRMB     string `json:"amount_rmb"`
+		Credits       int64  `json:"credits"`
+		DiscountLabel string `json:"discount_label"`
+		ForgeTimes    int64  `json:"forge_times"`
+		USDTAmount    int64  `json:"usdt_amount"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &q); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if q.Credits != 153_846 || q.DiscountLabel != "6.5折" || q.ForgeTimes != 307 || q.USDTAmount != 166 {
+		t.Fatalf("quote = %#v", q)
+	}
+}
+
+func TestRechargePreviewRejectsTooSmall(t *testing.T) {
+	mux := testMux(t)
+	req := httptest.NewRequest(http.MethodGet, "/v1/recharge/preview?amount=4", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestCreateOrderCustomAmountAccepted(t *testing.T) {
+	mux := testMux(t)
+	rec := postOrder(t, mux, `{"product_id":"`+usecase.SeedCreditsPack100ID+`","provider":"wechat_vmq","amount":"888"}`, "idem-custom")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Amount  string `json:"amount"`
+		PayInfo struct {
+			PayAmount string `json:"pay_amount"`
+		} `json:"pay_info"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if created.Amount != "888.00" || created.PayInfo.PayAmount != "888.00" {
+		t.Fatalf("created = %#v", created)
+	}
+}
+
+func TestCreateOrderCustomAmountTooSmallRejected(t *testing.T) {
+	mux := testMux(t)
+	rec := postOrder(t, mux, `{"product_id":"`+usecase.SeedCreditsPack100ID+`","provider":"wechat_vmq","amount":"4.99"}`, "idem-small")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
 func TestCreateOrderRequiresIdempotencyKey(t *testing.T) {
 	mux := testMux(t)
 	rec := postOrder(t, mux, `{"product_id":"`+usecase.SeedCreditsPackID+`","provider":"wechat_vmq"}`, "")

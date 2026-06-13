@@ -39,14 +39,25 @@ func TestMoneyHelpers(t *testing.T) {
 		t.Fatal("AmountCmp sign mismatch")
 	}
 
+	// Integer-U rule (locked 2026-06-13): base = floor(rmb/fx), 6dp.
 	base, err := USDTBase("600", 6)
 	if err != nil || base != "100.000000" {
 		t.Fatalf("USDTBase(600,6) = %q, %v", base, err)
 	}
-	// round half up at 6dp: 10 / 6 = 1.6666666... -> 1.666667
+	// ¥5000 / 6 = 833.33… → floor → 833 U (the locked nail-pack price).
+	base, err = USDTBase("5000.00", 6)
+	if err != nil || base != "833.000000" {
+		t.Fatalf("USDTBase(5000,6) = %q, %v", base, err)
+	}
+	// floor: 10 / 6 = 1.6666… → 1 U.
 	base, err = USDTBase("10", 6)
-	if err != nil || base != "1.666667" {
+	if err != nil || base != "1.000000" {
 		t.Fatalf("USDTBase(10,6) = %q, %v", base, err)
+	}
+	// Clamp: ¥5 / 6 = 0.83… → floored 0 → clamped to the 1 U minimum.
+	base, err = USDTBase("5.00", 6)
+	if err != nil || base != "1.000000" {
+		t.Fatalf("USDTBase(5,6) = %q, %v", base, err)
 	}
 
 	slot, err := AddDelta("100.000000", 999)

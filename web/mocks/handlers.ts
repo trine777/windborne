@@ -85,6 +85,39 @@ function reallyPrice(amount: string, seq: number): string {
   return (cents / 100).toFixed(2);
 }
 
+/**
+ * 自填充值报价（镜像后端 shared/pricing；权威仍在后端）：阶梯折扣 + USDT 整数取整。
+ * 返回 {amount_rmb, credits, discount_label, forge_times, usdt_amount} 或 {error}。
+ */
+function rechargeQuoteOrError(
+  raw: string,
+):
+  | { amount_rmb: string; credits: number; discount_label: string; forge_times: number; usdt_amount: number }
+  | { error: string } {
+  const t = String(raw).trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return { error: "金额格式无效，请输入最多两位小数的数字" };
+  const fen = Math.round(parseFloat(t) * 100);
+  if (fen < 500) return { error: "充值金额最低 ¥5" };
+  if (fen > 5_000_000) return { error: "单次充值金额超过上限 ¥50000" };
+  // 阶梯：N>=1000 → 0.65（×20/13）；600<=N<1000 → 0.8（×5/4）；else 原价。
+  let credits = fen;
+  let label = "原价";
+  if (fen >= 100_000) {
+    credits = Math.floor((fen * 20) / 13);
+    label = "6.5折";
+  } else if (fen >= 60_000) {
+    credits = Math.floor((fen * 5) / 4);
+    label = "8折";
+  }
+  return {
+    amount_rmb: (fen / 100).toFixed(2),
+    credits,
+    discount_label: label,
+    forge_times: Math.floor(credits / 500),
+    usdt_amount: Math.max(1, Math.floor(fen / 600)), // floor(¥N / 6)
+  };
+}
+
 /** CNY → USDT 6dp（base+δ） */
 function usdtAmount(amountCny: string, seq: number): { base: string; pay: string } {
   const base = parseFloat(amountCny) / 7.2;
@@ -552,18 +585,39 @@ const commerceHandlers = [
     return HttpResponse.json(p);
   }),
 
+  // GET /v1/recharge/preview?amount=N（public）：后端权威折扣报价
+  http.get("/v1/recharge/preview", async ({ request }) => {
+    await delay(LATENCY_MS);
+    const amount = new URL(request.url).searchParams.get("amount") ?? "";
+    if (amount.trim() === "")
+      return err("ValidationError", "amount query parameter is required", 400);
+    const q = rechargeQuoteOrError(amount);
+    if ("error" in q) return err("ValidationError", q.error, 400);
+    return HttpResponse.json(q);
+  }),
+
   // POST /v1/orders → 201 Order；provider 必传校验（O5）+ 场景 503 分支
   http.post("/v1/orders", async ({ request }) => {
     await delay(LATENCY_MS);
     const guard = authGuard(request);
     if (guard) return guard;
-    const body = (await request.json()) as { product_id?: string; provider?: string };
+    const body = (await request.json()) as { product_id?: string; provider?: string; amount?: string };
     if (body.provider !== "wechat_vmq" && body.provider !== "usdt_btcpay") {
       return err("ValidationError", "provider is required and must be one of wechat_vmq | usdt_btcpay", 400);
     }
     const product = productsFixture[body.product_id ?? ""];
     if (!product) return err("ValidationError", "unknown product_id", 400);
     if (!product.purchasable) return err("ProductDelisted", "product delisted", 404);
+    // 自填金额充值（credits_pack）：用自填额定价，后端权威校验 ¥5–¥50000 边界。
+    let price = product.price;
+    if (body.amount !== undefined && body.amount !== "") {
+      if (product.kind !== "credits_pack") {
+        return err("ValidationError", "amount only applies to credits_pack", 400);
+      }
+      const r = rechargeQuoteOrError(body.amount);
+      if ("error" in r) return err("ValidationError", r.error, 400);
+      price = r.amount_rmb;
+    }
     const s = getScenario();
     if (s.order_create === "provider") {
       return err("ProviderUnavailable", "payment provider unavailable", 503);
@@ -578,7 +632,7 @@ const commerceHandlers = [
     }
     const seq = nextSeq();
     const orderNo = `ord_m${String(seq).padStart(4, "0")}`;
-    const built = buildPayInfo(body.provider, product.price, orderNo, seq);
+    const built = buildPayInfo(body.provider, price, orderNo, seq);
     const order: MockOrder = {
       order_no: orderNo,
       product_id: product.id,

@@ -56,6 +56,28 @@ export function libraryItemView(assetRef: string): LibraryItemView {
   return { title: title || assetRef, isNailPack: false };
 }
 
+/**
+ * 自填金额充值（站主裁决 2026-06-13：固定三档 → 用户自填金额，保留阶梯优惠）。
+ * 充值复用 credits_pack 基础 SKU（= ¥100 档 product_id，后端按自填 amount 定价），
+ * 折扣与到账积分一律后端 /v1/recharge/preview + 下单时权威计算（PRICING §0/§1）。
+ * 这里只放展示常量；真值（折扣表/积分换算/USDT 取整）全部在后端单源。
+ */
+export const RECHARGE_PRODUCT_ID = "3c8e5b2a-1f64-4d7e-8b93-5a1c7e4f9d03";
+export const RECHARGE_MIN_YUAN = 5;
+export const RECHARGE_MAX_YUAN = 50_000;
+/** 1 次锻造 = 500c = ¥5（PRICING §0；仅前端展示用，权威在后端） */
+export const FORGE_COST_CREDITS = 500;
+
+/** 折扣阶梯展示表（说明性；权威折扣计算在后端 shared/pricing） */
+export const RECHARGE_DISCOUNT_LADDER: ReadonlyArray<{
+  range: string;
+  label: string;
+}> = [
+  { range: "¥5 – ¥599", label: "原价" },
+  { range: "¥600 – ¥999", label: "8 折" },
+  { range: "¥1000 及以上", label: "6.5 折" },
+] as const;
+
 export const RECHARGE_TIERS: readonly RechargeTier[] = [
   {
     product_id: "3c8e5b2a-1f64-4d7e-8b93-5a1c7e4f9d03",

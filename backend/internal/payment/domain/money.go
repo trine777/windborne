@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+
+	"github.com/windborne/backend/internal/shared/pricing"
 )
 
 // Money is decimal strings end to end (no float). Comparison and the
@@ -65,18 +67,19 @@ func FormatRat(r *big.Rat, dp int) string {
 	return out
 }
 
-// USDTBase converts a CNY amount to the 6dp USDT base:
-// round(rmb / fx, 6dp) (payment_integration_spec §4.1).
+// USDTBase converts a CNY amount to the integer-U USDT base, rendered at
+// 6dp so the δ tail can be added (payment_integration_spec §4.1; integer
+// rule locked 2026-06-13). The rounding rule itself is the single source
+// in shared/pricing: base = floor(rmb / fx) U (e.g. ¥5000/6 = 833.33 →
+// "833.000000"), clamped to a 1 U minimum. The δ slot (1..999 µU) is
+// added on top of this integer by AddDelta, preserving the concurrent
+// same-base uniqueness matching exactly as before.
 func USDTBase(rmb string, fx int) (string, error) {
-	if fx <= 0 {
-		return "", fmt.Errorf("invalid fx rate %d", fx)
+	u, err := pricing.USDTPayableU(rmb, fx)
+	if err != nil {
+		return "", err
 	}
-	r, ok := ParseDecimal(rmb)
-	if !ok {
-		return "", fmt.Errorf("invalid amount %q", rmb)
-	}
-	r.Quo(r, new(big.Rat).SetInt64(int64(fx)))
-	return FormatRat(r, 6), nil
+	return FormatRat(new(big.Rat).SetInt64(u), 6), nil
 }
 
 // AddDelta returns base + n*0.000001 at 6dp (δ slot n ∈ 1..999).

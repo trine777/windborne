@@ -16,6 +16,7 @@ import (
 	"github.com/windborne/backend/internal/commerce/usecase"
 	"github.com/windborne/backend/internal/shared/httpapi"
 	"github.com/windborne/backend/internal/shared/idem"
+	"github.com/windborne/backend/internal/shared/pricing"
 )
 
 // IdemStore is the Idempotency-Key dedup floor (shared idem.Store on
@@ -43,6 +44,7 @@ func New(service *usecase.Service, idemStore IdemStore, outboxStats OutboxStats,
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/products/{id}", h.getProduct)
+	mux.HandleFunc("GET /v1/recharge/preview", h.rechargePreview)
 	mux.HandleFunc("POST /v1/orders", h.createOrder)
 	mux.HandleFunc("GET /v1/orders/{order_no}", h.getOrder)
 	mux.HandleFunc("POST /internal/orders/{order_no}/mark-paid", h.markPaid)
@@ -59,6 +61,37 @@ func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.JSON(w, http.StatusOK, product)
+}
+
+// rechargePreview answers GET /v1/recharge/preview?amount=N with the
+// authoritative quote (credits, discount label, forge count). Pure
+// pricing math, no PII — exposed public like product reads. The wallet UI
+// reads this so the discount ladder is never duplicated client-side.
+func (h *Handler) rechargePreview(w http.ResponseWriter, r *http.Request) {
+	amount := strings.TrimSpace(r.URL.Query().Get("amount"))
+	if amount == "" {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "amount query parameter is required")
+		return
+	}
+	quote, err := h.service.PreviewRecharge(amount)
+	if err != nil {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, rechargeAmountMessage(err))
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, quote)
+}
+
+// rechargeAmountMessage turns a pricing validation error into a plain
+// user-facing Chinese message (the wallet UI surfaces it verbatim).
+func rechargeAmountMessage(err error) string {
+	switch {
+	case errors.Is(err, pricing.ErrAmountTooSmall):
+		return "充值金额最低 ¥5"
+	case errors.Is(err, pricing.ErrAmountTooLarge):
+		return "单次充值金额超过上限 ¥50000"
+	default:
+		return "金额格式无效，请输入最多两位小数的数字"
+	}
 }
 
 func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +113,9 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProductID string `json:"product_id"`
 		Provider  string `json:"provider"`
+		// Optional custom recharge amount (decimal RMB). Honoured only for
+		// credits_pack; credits/discount are derived server-side, never sent.
+		Amount string `json:"amount,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		httpapi.ErrorCode(w, httpapi.CodeValidationError, "request body is not valid JSON")
@@ -88,6 +124,14 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	if req.ProductID == "" || !domain.ValidProvider(req.Provider) {
 		httpapi.ErrorCode(w, httpapi.CodeValidationError, "product_id and provider in {wechat_vmq, usdt_btcpay, usdt_bsc} are required")
 		return
+	}
+	// Validate a custom amount up front for a precise message (the service
+	// re-validates as the authority; this is just better UX on the error).
+	if req.Amount != "" {
+		if _, verr := pricing.ValidateRechargeAmountFen(req.Amount); verr != nil {
+			httpapi.ErrorCode(w, httpapi.CodeValidationError, rechargeAmountMessage(verr))
+			return
+		}
 	}
 
 	requestHash := idem.HashRequest(append([]byte(accountID+"\x00"), raw...))
@@ -116,6 +160,7 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 		AccountID: accountID,
 		ProductID: req.ProductID,
 		Provider:  req.Provider,
+		Amount:    req.Amount,
 	})
 	if err != nil {
 		// Release the key so the client can retry the same order intent.

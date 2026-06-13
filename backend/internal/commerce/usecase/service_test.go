@@ -179,6 +179,83 @@ func TestCreditsPackFulfilWithAmountRMB(t *testing.T) {
 	}
 }
 
+func TestCreateOrderCustomAmountPricesAndCredits(t *testing.T) {
+	payments := &fakePayments{}
+	svc, repo := newTestService(t, payments)
+
+	// A custom ¥888 recharge against the credits_pack base SKU: the order
+	// is priced at the custom amount, and the settle-time fulfilment
+	// carries that amount so the ladder credits 8折 (floor(88800*5/4)).
+	order, err := svc.CreateOrder(context.Background(), CreateOrderInput{
+		AccountID: "acct-1",
+		ProductID: SeedCreditsPack100ID,
+		Provider:  domain.ProviderWechatVMQ,
+		Amount:    "888",
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if order.Amount != "888.00" {
+		t.Fatalf("order.Amount = %q, want 888.00", order.Amount)
+	}
+	if order.PayInfo == nil || order.PayInfo.PayAmount != "888.00" {
+		t.Fatalf("pay_info = %#v, want pay_amount 888.00", order.PayInfo)
+	}
+	if _, err := svc.MarkPaid(context.Background(), order.OrderNo, "888.00"); err != nil {
+		t.Fatalf("MarkPaid: %v", err)
+	}
+	fulfilled := repo.EventsOfType(events.EventOrderFulfilled)
+	if len(fulfilled) != 1 {
+		t.Fatalf("OrderFulfilled events = %d", len(fulfilled))
+	}
+	var payload events.OrderFulfilled
+	if err := json.Unmarshal(fulfilled[0].Payload, &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload.AmountRMB == nil || *payload.AmountRMB != "888.00" {
+		t.Fatalf("amount_rmb = %#v, want 888.00 (credits derived server-side)", payload.AmountRMB)
+	}
+}
+
+func TestCreateOrderRejectsTooSmallCustomAmount(t *testing.T) {
+	svc, _ := newTestService(t, &fakePayments{})
+	_, err := svc.CreateOrder(context.Background(), CreateOrderInput{
+		AccountID: "acct-1",
+		ProductID: SeedCreditsPack100ID,
+		Provider:  domain.ProviderWechatVMQ,
+		Amount:    "4.99",
+	})
+	if !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("err = %v, want validation", err)
+	}
+}
+
+func TestCreateOrderRejectsCustomAmountOnNailPack(t *testing.T) {
+	svc, _ := newTestService(t, &fakePayments{})
+	// Tamper guard: a custom amount on a non credits_pack product is
+	// rejected (the ¥5000 nail pack price is fixed).
+	_, err := svc.CreateOrder(context.Background(), CreateOrderInput{
+		AccountID: "acct-1",
+		ProductID: SeedNailPackID,
+		Provider:  domain.ProviderWechatVMQ,
+		Amount:    "10",
+	})
+	if !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("err = %v, want validation", err)
+	}
+}
+
+func TestPreviewRechargeQuote(t *testing.T) {
+	svc, _ := newTestService(t, &fakePayments{})
+	q, err := svc.PreviewRecharge("600")
+	if err != nil {
+		t.Fatalf("PreviewRecharge: %v", err)
+	}
+	if q.Credits != 75_000 || q.DiscountLabel != "8折" || q.ForgeTimes != 150 {
+		t.Fatalf("quote = %#v", q)
+	}
+}
+
 func TestExpireOnlyFlipsPlacedOrders(t *testing.T) {
 	svc, _ := newTestService(t, &fakePayments{})
 	order, err := svc.CreateOrder(context.Background(), CreateOrderInput{
