@@ -8,9 +8,9 @@
 ## §0 地位声明
 
 - **本文是 windborne 全站埋点（metrics）/ 日志（logs）/ 链路（trace）语义的唯一权威**：打什么点、指标名、label 闭集、日志必含字段与 PII 红线、trace 规则、告警表达式——一切以本文为准。
-- **与 `ops_and_deploy.md §3` 的分工**：彼文管**栈部署**（Prometheus scrape 表、Alertmanager Telegram 路由、规则文件归档位置、日志 driver 落点）；本文管**打什么点**。原 ops_and_deploy **§3.4 指标命名收口表已并入本文 §1.6**，该节改为指针。
+- **与 `ops_and_deploy.md §3` 的分工**：彼文管**栈部署**（Prometheus scrape 表、Alertmanager Discord 路由、规则文件归档位置、日志 driver 落点）；本文管**打什么点**。原 ops_and_deploy **§3.4 指标命名收口表已并入本文 §1.6**，该节改为指针。
 - 与既有文档关系：`backend_eng_spec.md §5` 的观测节、`MICROSERVICE_BACKEND_SCOPE.md §7`、六份 `services/*/tech_design.md §7.x` 可观测节、`FORGE_RUNTIME.md §8.3`——凡与本文不一致处**以本文为准**（回写指针已逐处标注 ✅observability_spec）。
-- 不变的上游裁决本文**继承不重裁**：通道=Telegram page/ticket（ops §3.2）、`vmq_monitor_state` 探针（payment_integration_spec §1.4 X4）、四组命名裁决（原 ops §3.4）、`forge_token_gate_rejected_total{gate=l0|l1}`（FORGE_DOMAIN_RESOLUTION R4）、outbox/dead_events 指标（event_wire_spec §3/§4.5）、provider_poll_* 全套（payment_integration_spec §5.6）。
+- 不变的上游裁决本文**继承不重裁**：通道=Discord page/ticket（ops §3.2；2026-06-12 站主改裁 Discord，Telegram 作废）、`vmq_monitor_state` 探针（payment_integration_spec §1.4 X4）、四组命名裁决（原 ops §3.4）、`forge_token_gate_rejected_total{gate=l0|l1}`（FORGE_DOMAIN_RESOLUTION R4）、outbox/dead_events 指标（event_wire_spec §3/§4.5）、provider_poll_* 全套（payment_integration_spec §5.6）。
 - CI 闸 `o11y_config_validate`（backend_eng_spec §6.3 / ops_and_deploy §6.5）的校验对象 = **本文 §1 注册表 + §4 告警索引**。
 
 ---
@@ -111,6 +111,9 @@
 | `skills_forged_total` | counter | — | engrave 落 skills 行 | — |
 | `skills_published_total` | counter | — | publish 成功（v0.2 UI 禁用，端点存在即埋） | — |
 | ★新增 `forge_orphan_commit_intents` | gauge | — | engrave reconcile-sweeper 每轮置未落地 intent 数（R3；告警名 `orphan_commit_intent` 的数据面） | A27 |
+| ★新增 `embed_requests_total` | counter | `outcome=ok\|error\|breaker_open\|cache_hit` | embedclient Resilient 装饰器每次 Embed 调用（2026-06-12 鲁棒性收口：熔断+查询向量缓存） | — |
+| ★新增 `embed_breaker_state` | gauge | —（值 0=closed/1=open/2=half-open） | embedding 熔断器状态翻转时置位（连续 3 失败跳闸，30s 冷却半开探测） | — |
+| ★新增 `embed_cache_hits_total` / `embed_cache_misses_total` | counter | — | 查询向量进程内 LRU（key=sha256(model\|text)，容量 1024，仅单文本请求参与） | — |
 
 ### 1.7 forge-worker（Python · prometheus_client，:8090）
 
@@ -243,43 +246,43 @@ timestamp, level, trace_id, span_id, service, endpoint, account_id_hash, latency
 
 ## §4 告警索引（全站唯一合并表）
 
-> 通道裁决：severity `page` → Telegram 站主私聊（`TELEGRAM_PAGE_CHAT_ID`），`ticket` → Telegram 低优频道（`TELEGRAM_TICKET_CHAT_ID`）（ops §3.2）。**pagerduty / slack / `up{job=...}` 话术全站作废**。规则文件部署归档 = ops_and_deploy §3.3。expr 中阈值常数为规则文件可调项。
+> 通道裁决（2026-06-12 站主改裁 **Discord**，Telegram 作废）：page/ticket 均经 Alertmanager 原生 `discord_configs` 推送站主 Discord 频道（单键 `DISCORD_WEBHOOK_URL`，消息 title 前缀 `[prod][PAGE]` / `[prod][ticket]` 区分；ops §3.2）。**pagerduty / slack / telegram / `up{job=...}` 话术全站作废**。规则文件部署归档 = ops_and_deploy §3.3。expr 中阈值常数为规则文件可调项。
 
 | id | 告警名 | expr（PromQL） | severity | channel | runbook | 来源 |
 |---|---|---|---|---|---|---|
-| A1 | `http_5xx_rate` | `rate(http_requests_total{status_code=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.01`（for 5m） | page | Telegram page | runbooks/http_5xx.md | backend_eng_spec §5.4 |
-| A2 | `http_p99_latency` | `histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m])) > 0.5`（for 30m） | ticket | Telegram ticket | runbooks/latency.md | backend_eng_spec §5.4 |
-| A3 | `outbox_lag` | `outbox_unsent_rows > 100`（for 10m） | ticket | Telegram ticket | runbooks/outbox.md | event_wire_spec §4.5 |
-| A4 | `outbox_stuck` | `outbox_oldest_unsent_age_seconds > 300` | ticket | Telegram ticket | runbooks/outbox.md | SCOPE §7.2 |
-| A5 | `dead_events_pending` | `dead_events_total > 0` | ticket | Telegram ticket | runbooks/dead_events.md | event_wire_spec §4.5 |
-| A6 | ★`job_silent_death` | `time() - job_last_run_timestamp_seconds > 10 * <job 周期>`（按 job 分行展开） | ticket | Telegram ticket | runbooks/daemons.md | SYSTEM_DESIGN 哨兵 |
-| A7 | `ttl_release_spike` | `increase(wallet_releases_total{cause="ttl_sweep"}[30m]) > 3` | ticket | Telegram ticket | runbooks/reservations.md | SCOPE §7.2 |
-| A8 | `late_commit_rejected` | `increase(late_commit_rejected_total[10m]) > 0` | ticket | Telegram ticket | runbooks/late_commit.md | backend_eng_spec §5.4 |
-| A9 | `refresh_reuse` | `increase(refresh_reuse_total[10m]) > 0` | ticket | Telegram ticket | runbooks/refresh_reuse.md | account L3（S2） |
-| A10 | `ledger_invariant_violation` | `ledger_invariant_violations > 0` | **page** | Telegram page | runbooks/ledger_invariant.md | account L3 / ops §5.4（G-20） |
-| A11 | `fulfill_saga_stuck` | `histogram_quantile(0.99, rate(fulfill_lag_seconds_bucket[30m])) > 300` 或 paid-未-fulfilled 行存在（语义兜底，commerce L3） | ticket | Telegram ticket | runbooks/fulfill_saga.md | commerce L3 §7.3 |
-| A12 | `payment_quarantine` | `increase(payment_quarantine_total[15m]) > 0` | page | Telegram page | runbooks/amount_quarantine.md | backend_eng_spec §5.4 + SCOPE §7.2 |
-| A13 | `failed_provision_surge` | `increase(payments_intent_failed_provision_total[15m]) > 5` | page | Telegram page | runbooks/provider_outage.md | payment_integration_spec §5.6 |
-| A14 | `provider_poll_settled` | `increase(provider_poll_settled_total[1h]) > 3` | ticket | Telegram ticket | runbooks/webhook_chain.md | payment_integration_spec §5.6 |
-| A15 | `provider_poll_errors` | `increase(provider_poll_error_total[15m]) > 10` | ticket | Telegram ticket | runbooks/provider_poll.md | payment_integration_spec §5.6 |
-| A16 | `provider_poll_slow` | `provider_poll_lag_seconds > 30` | ticket | Telegram ticket | runbooks/provider_poll.md | payment_integration_spec §5.6 |
-| A17 | `vmq_monitor_down` | `vmq_monitor_state != 1`（for 2m） | page | Telegram page | runbooks/vmq_watchdog.md | payment_integration_spec §1.4（X4；旧 `up{job="vmq_monitor"}` 作废） |
-| A18 | `webhook_sig_invalid` | `increase(webhook_sig_invalid_total[10m]) > 5` | ticket | Telegram ticket | runbooks/webhook_sig.md | payment L3 §7.2（BTCPay/VMQ 验签失败面，覆盖 SCOPE「BTCPay webhook failures」） |
-| A19 | `payout_failed` | `increase(payouts_total{state="failed"}[15m]) > 0`（P1） | page | Telegram page | runbooks/payout.md | backend_eng_spec §5.4 |
-| A20 | `payout_frozen` | `increase(payouts_total{state="frozen"}[15m]) > 0`（P1） | page | Telegram page | runbooks/payout.md | payment L3 §7.2 + SCOPE §7.2 |
-| A21 | `hot_wallet_low` | `hot_wallet_balance_usdt < <threshold>`（for 5m，P1） | page | Telegram page | runbooks/hot_wallet.md | backend_eng_spec §5.4 |
-| A22 | `download_202_ratio_high` | `rate(asset_downloads_total{path="buyer",result="pending_202"}[15m]) / rate(asset_downloads_total{path="buyer"}[15m]) > 0.2`（for 15m） | ticket | Telegram ticket | runbooks/grant_lag.md | entitlement L3 §7.3 |
-| A23 | `sign_url_errors` | `increase(entitlement_sign_url_errors_total[10m]) > 3` | page | Telegram page | runbooks/object_store.md | entitlement L3 §7.3（交付中断） |
-| A24 | `ip_boundary_block` | `increase(entitlement_ip_boundary_block_total[5m]) > 0` | **page** | Telegram page | runbooks/ip_boundary.md | entitlement L3 §7.3（critical→page 收口） |
-| A25 | `forge_success_drop` | `rate(forge_jobs_total{result="done"}[1h]) / rate(forge_jobs_total[1h]) < <threshold>`（for 1h） | ticket | Telegram ticket | runbooks/forge_fail.md | SCOPE §7.2（=nailforge L3 `forge_failed_rate`） |
-| A26 | `forge_token_gate_spike` | `increase(forge_token_gate_rejected_total[1h]) > <threshold>` | ticket | Telegram ticket | runbooks/token_gate.md | nailforge L3 §7.2 + R4 |
-| A27 | `orphan_commit_intent` | `forge_orphan_commit_intents > 0`（for 5m） | ticket | Telegram ticket | runbooks/engrave_reconcile.md | nailforge L3 §7.1 / SYSTEM_DESIGN |
-| A28 | `forge_cost_spike` | `histogram_quantile(0.95, rate(forge_cost_per_forge_usd_bucket[1h])) > <USD 阈>`（¥0.5 基线 × 倍数 ÷ 汇率，规则文件换算常数） | page | Telegram page | runbooks/forge_cost.md | SCOPE §7.2（毛利侵蚀） |
-| A29 | `forge_escalate_rate_high` | `rate(forge_escalate_total[1h]) / rate(forge_jobs_total[1h]) > <threshold>` | ticket | Telegram ticket | runbooks/escalate.md | FORGE_RUNTIME §8.3（escalate 率） |
-| A30 | `void_isolation_failed` | `increase(void_isolation_assert_failed_total[5m]) > 0` | **page** | Telegram page | runbooks/void_isolation.md | SYSTEM_DESIGN 空域（潜在串账号 bug） |
-| A31 | `relay_key_removed` | `increase(relay_requests_total{code=~"401\|402"}[5m]) > 0` | **page** | Telegram page | runbooks/relay_keys.md | payment_integration_spec §3.5（401 key 失效 / 402 欠费 → 摘除，需立即人工处置：换 key / 充值） |
-| A32 | `relay_429_sustained` | `increase(relay_requests_total{code="429"}[15m]) > <threshold>` | ticket | Telegram ticket | runbooks/relay_capacity.md | payment_integration_spec §3.5 决策表（429 频发 → 加异源 key） |
-| A33 | `relay_sem_wait_high` | `histogram_quantile(0.95, rate(relay_sem_wait_seconds_bucket[15m])) > <threshold>`（for 15m） | ticket | Telegram ticket | runbooks/relay_capacity.md | payment_integration_spec §3.5 决策表（sem_wait 高 + 429≈0 → 加 worker） |
+| A1 | `http_5xx_rate` | `rate(http_requests_total{status_code=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.01`（for 5m） | page | Discord page | runbooks/http_5xx.md | backend_eng_spec §5.4 |
+| A2 | `http_p99_latency` | `histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m])) > 0.5`（for 30m） | ticket | Discord ticket | runbooks/latency.md | backend_eng_spec §5.4 |
+| A3 | `outbox_lag` | `outbox_unsent_rows > 100`（for 10m） | ticket | Discord ticket | runbooks/outbox.md | event_wire_spec §4.5 |
+| A4 | `outbox_stuck` | `outbox_oldest_unsent_age_seconds > 300` | ticket | Discord ticket | runbooks/outbox.md | SCOPE §7.2 |
+| A5 | `dead_events_pending` | `dead_events_total > 0` | ticket | Discord ticket | runbooks/dead_events.md | event_wire_spec §4.5 |
+| A6 | ★`job_silent_death` | `time() - job_last_run_timestamp_seconds > 10 * <job 周期>`（按 job 分行展开） | ticket | Discord ticket | runbooks/daemons.md | SYSTEM_DESIGN 哨兵 |
+| A7 | `ttl_release_spike` | `increase(wallet_releases_total{cause="ttl_sweep"}[30m]) > 3` | ticket | Discord ticket | runbooks/reservations.md | SCOPE §7.2 |
+| A8 | `late_commit_rejected` | `increase(late_commit_rejected_total[10m]) > 0` | ticket | Discord ticket | runbooks/late_commit.md | backend_eng_spec §5.4 |
+| A9 | `refresh_reuse` | `increase(refresh_reuse_total[10m]) > 0` | ticket | Discord ticket | runbooks/refresh_reuse.md | account L3（S2） |
+| A10 | `ledger_invariant_violation` | `ledger_invariant_violations > 0` | **page** | Discord page | runbooks/ledger_invariant.md | account L3 / ops §5.4（G-20） |
+| A11 | `fulfill_saga_stuck` | `histogram_quantile(0.99, rate(fulfill_lag_seconds_bucket[30m])) > 300` 或 paid-未-fulfilled 行存在（语义兜底，commerce L3） | ticket | Discord ticket | runbooks/fulfill_saga.md | commerce L3 §7.3 |
+| A12 | `payment_quarantine` | `increase(payment_quarantine_total[15m]) > 0` | page | Discord page | runbooks/amount_quarantine.md | backend_eng_spec §5.4 + SCOPE §7.2 |
+| A13 | `failed_provision_surge` | `increase(payments_intent_failed_provision_total[15m]) > 5` | page | Discord page | runbooks/provider_outage.md | payment_integration_spec §5.6 |
+| A14 | `provider_poll_settled` | `increase(provider_poll_settled_total[1h]) > 3` | ticket | Discord ticket | runbooks/webhook_chain.md | payment_integration_spec §5.6 |
+| A15 | `provider_poll_errors` | `increase(provider_poll_error_total[15m]) > 10` | ticket | Discord ticket | runbooks/provider_poll.md | payment_integration_spec §5.6 |
+| A16 | `provider_poll_slow` | `provider_poll_lag_seconds > 30` | ticket | Discord ticket | runbooks/provider_poll.md | payment_integration_spec §5.6 |
+| A17 | `vmq_monitor_down` | `vmq_monitor_state != 1`（for 2m） | page | Discord page | runbooks/vmq_watchdog.md | payment_integration_spec §1.4（X4；旧 `up{job="vmq_monitor"}` 作废） |
+| A18 | `webhook_sig_invalid` | `increase(webhook_sig_invalid_total[10m]) > 5` | ticket | Discord ticket | runbooks/webhook_sig.md | payment L3 §7.2（BTCPay/VMQ 验签失败面，覆盖 SCOPE「BTCPay webhook failures」） |
+| A19 | `payout_failed` | `increase(payouts_total{state="failed"}[15m]) > 0`（P1） | page | Discord page | runbooks/payout.md | backend_eng_spec §5.4 |
+| A20 | `payout_frozen` | `increase(payouts_total{state="frozen"}[15m]) > 0`（P1） | page | Discord page | runbooks/payout.md | payment L3 §7.2 + SCOPE §7.2 |
+| A21 | `hot_wallet_low` | `hot_wallet_balance_usdt < <threshold>`（for 5m，P1） | page | Discord page | runbooks/hot_wallet.md | backend_eng_spec §5.4 |
+| A22 | `download_202_ratio_high` | `rate(asset_downloads_total{path="buyer",result="pending_202"}[15m]) / rate(asset_downloads_total{path="buyer"}[15m]) > 0.2`（for 15m） | ticket | Discord ticket | runbooks/grant_lag.md | entitlement L3 §7.3 |
+| A23 | `sign_url_errors` | `increase(entitlement_sign_url_errors_total[10m]) > 3` | page | Discord page | runbooks/object_store.md | entitlement L3 §7.3（交付中断） |
+| A24 | `ip_boundary_block` | `increase(entitlement_ip_boundary_block_total[5m]) > 0` | **page** | Discord page | runbooks/ip_boundary.md | entitlement L3 §7.3（critical→page 收口） |
+| A25 | `forge_success_drop` | `rate(forge_jobs_total{result="done"}[1h]) / rate(forge_jobs_total[1h]) < <threshold>`（for 1h） | ticket | Discord ticket | runbooks/forge_fail.md | SCOPE §7.2（=nailforge L3 `forge_failed_rate`） |
+| A26 | `forge_token_gate_spike` | `increase(forge_token_gate_rejected_total[1h]) > <threshold>` | ticket | Discord ticket | runbooks/token_gate.md | nailforge L3 §7.2 + R4 |
+| A27 | `orphan_commit_intent` | `forge_orphan_commit_intents > 0`（for 5m） | ticket | Discord ticket | runbooks/engrave_reconcile.md | nailforge L3 §7.1 / SYSTEM_DESIGN |
+| A28 | `forge_cost_spike` | `histogram_quantile(0.95, rate(forge_cost_per_forge_usd_bucket[1h])) > <USD 阈>`（¥0.5 基线 × 倍数 ÷ 汇率，规则文件换算常数） | page | Discord page | runbooks/forge_cost.md | SCOPE §7.2（毛利侵蚀） |
+| A29 | `forge_escalate_rate_high` | `rate(forge_escalate_total[1h]) / rate(forge_jobs_total[1h]) > <threshold>` | ticket | Discord ticket | runbooks/escalate.md | FORGE_RUNTIME §8.3（escalate 率） |
+| A30 | `void_isolation_failed` | `increase(void_isolation_assert_failed_total[5m]) > 0` | **page** | Discord page | runbooks/void_isolation.md | SYSTEM_DESIGN 空域（潜在串账号 bug） |
+| A31 | `relay_key_removed` | `increase(relay_requests_total{code=~"401\|402"}[5m]) > 0` | **page** | Discord page | runbooks/relay_keys.md | payment_integration_spec §3.5（401 key 失效 / 402 欠费 → 摘除，需立即人工处置：换 key / 充值） |
+| A32 | `relay_429_sustained` | `increase(relay_requests_total{code="429"}[15m]) > <threshold>` | ticket | Discord ticket | runbooks/relay_capacity.md | payment_integration_spec §3.5 决策表（429 频发 → 加异源 key） |
+| A33 | `relay_sem_wait_high` | `histogram_quantile(0.95, rate(relay_sem_wait_seconds_bucket[15m])) > <threshold>`（for 15m） | ticket | Discord ticket | runbooks/relay_capacity.md | payment_integration_spec §3.5 决策表（sem_wait 高 + 429≈0 → 加 worker） |
 
 > 核对声明：本表全部 expr 中的指标名与 §1 注册表**逐字一致**（含 label）；§1 中无对应行的指标名不得出现在任何规则文件。SLO 维持 backend_eng_spec §5.4：availability ≥ 99.5%/30d、p99 < 500ms(read) / < 2s(forge submit)、error budget 0.5%。
 

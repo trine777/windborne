@@ -49,7 +49,14 @@ func Build(rt *service.Runtime, mux *http.ServeMux) ([]func(context.Context), er
 	// degrade per search and never block forging.
 	var embedder embedclient.Client
 	if rt.Cfg.EmbeddingURL != "" {
-		embedder = embedclient.NewHTTP(rt.Cfg.EmbeddingURL, rt.Cfg.EmbeddingModel, rt.Cfg.EmbeddingDim)
+		// Resilient decorator (robustness review 2026-06-12): circuit
+		// breaker keeps the FTS fallback instantaneous when the service
+		// is down, the query-vector LRU spares repeat embeds.
+		resilient := embedclient.NewResilient(
+			embedclient.NewHTTP(rt.Cfg.EmbeddingURL, rt.Cfg.EmbeddingModel, rt.Cfg.EmbeddingDim),
+			embedclient.ResilientOpts{})
+		rt.Metrics.MustRegister(resilient.Collectors()...)
+		embedder = resilient
 		rt.Logger.Info("materials semantic channel enabled",
 			slog.String("embedding_url", rt.Cfg.EmbeddingURL),
 			slog.String("model", rt.Cfg.EmbeddingModel),
