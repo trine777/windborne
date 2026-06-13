@@ -272,8 +272,12 @@ services:
       - /bin/sh
       - -c
       - >
-        sed -e "s|__DISCORD_WEBHOOK_URL__|$$DISCORD_WEBHOOK_URL|g"
-        /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
+        if [ -n "$$DISCORD_WEBHOOK_URL" ]; then
+          sed -e "s|__DISCORD_WEBHOOK_URL__|$$DISCORD_WEBHOOK_URL|g"
+          /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml;
+        else
+          printf 'route:\n  receiver: noop\nreceivers:\n  - name: noop\n' > /tmp/alertmanager.yml;
+        fi
         && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
     volumes:
       - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.tmpl.yml:ro
