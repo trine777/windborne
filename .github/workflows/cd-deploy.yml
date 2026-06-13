@@ -88,7 +88,7 @@ jobs:
 
       - name: release on production host
         run: |
-          FLAGS=""
+          FLAGS="--skip-ci"
           [ "${{ inputs.skip_staging }}" = "true" ] && FLAGS="$FLAGS --skip-staging"
           [ "${{ inputs.first_deploy }}" = "true" ] && FLAGS="$FLAGS --first-deploy"
           ssh -i ~/.ssh/deploy_key \

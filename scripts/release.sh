@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scripted release (ops_and_deploy §0.1 five steps; runbook docs/ops/runbooks/release.md).
-# Usage: scripts/release.sh [TAG] [--skip-staging] [--allow-dirty] [--first-deploy]
+# Usage: scripts/release.sh [TAG] [--skip-ci] [--skip-staging] [--allow-dirty] [--first-deploy]
 #   TAG defaults to `git rev-parse --short HEAD`.
 # Agent contract: OPS_STEP <name> OK|FAIL|SKIP lines, final OPS_RESULT OK|FAIL.
 # Exit: 0 ok / 1 step failed / 2 usage or precondition (no side effects).
@@ -9,10 +9,12 @@ cd "$(dirname "$0")/.."
 
 TAG=""
 SKIP_STAGING=0
+SKIP_CI=0
 ALLOW_DIRTY=0
 FIRST_DEPLOY=0
 for arg in "$@"; do
   case "$arg" in
+    --skip-ci)      SKIP_CI=1 ;;
     --skip-staging) SKIP_STAGING=1 ;;
     --allow-dirty)  ALLOW_DIRTY=1 ;;
     --first-deploy) FIRST_DEPLOY=1 ;;
@@ -40,7 +42,11 @@ if [ "$FIRST_DEPLOY" != "1" ]; then
 fi
 
 # --- 1 ci --------------------------------------------------------------------
-make ci && step_ok ci || step_fail ci "make ci nonzero"
+if [ "$SKIP_CI" = "1" ]; then
+  echo "OPS_STEP ci SKIP explicitly skipped (GitHub ci workflow is the release gate)"
+else
+  make ci && step_ok ci || step_fail ci "make ci nonzero"
+fi
 
 # --- 2 build -----------------------------------------------------------------
 make release TAG="$TAG" && step_ok build "tag=$TAG" || step_fail build "make release nonzero"
