@@ -1,5 +1,4 @@
 DROP TABLE IF EXISTS dead_events;
-DROP TABLE IF EXISTS email_verification_challenges;
 DROP TABLE IF EXISTS one_time_tokens;
 DROP TABLE IF EXISTS idempotency_keys;
 DROP TABLE IF EXISTS refresh_tokens;
