@@ -5,6 +5,7 @@
  */
 import Link from "next/link";
 import type { Product } from "@/lib/api/types";
+import { NAIL_PACK_CONTENTS, NAIL_PACK_POSITIONING } from "@/lib/catalog";
 import { BuyClient } from "./buy-client";
 
 async function fetchProduct(productId: string): Promise<Product | null> {
@@ -49,17 +50,22 @@ export default async function BuyPage({
           成套包 · 详情稍后
         </p>
       )}
+      <p className="mt-1 text-sm text-[var(--ws-ink-soft)]">
+        {NAIL_PACK_POSITIONING}
+      </p>
       <p className="mt-1 text-xs text-[var(--ws-ink-soft)]">
         一次买断 · 永久可重下 · 不退款（退款走邮件人工）
       </p>
 
-      {/* 内容物清单（IP 边界：theory_formal/ 与 warehouse/ 均不入包，不出现在清单——PRICING §5）
-          ✅站主澄清 2026-06-11: 包内容物=认知原子论 md 文档集 */}
+      {/* 内容物清单（catalog 单源 NAIL_PACK_CONTENTS——与资产库共用；
+          IP 边界：theory_formal/ 与 warehouse/ 均不入包——PRICING §5；
+          ✅站主澄清 2026-06-12: 包 = 独立工坊理论，一次性买断内容商品 */}
       <div className="mt-6 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4">
         <h2 className="mb-3 text-base">内容物清单</h2>
         <ul className="ws-mono flex flex-col gap-1 text-sm text-[var(--ws-ink-soft)]">
-          <li>认知原子论文档集（数份 md）</li>
-          <li>manifest.json</li>
+          {NAIL_PACK_CONTENTS.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
         </ul>
         {product?.grant_spec !== undefined && product?.grant_spec !== null ? (
           <details className="mt-3 border-t border-[var(--ws-line)] pt-3">

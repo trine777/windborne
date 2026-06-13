@@ -38,6 +38,16 @@ func TestCreateIntentCNYHappyPath(t *testing.T) {
 	if intent.State != domain.IntentStateProcessing || intent.ProviderRef == "" || intent.ProviderOrderID == "" {
 		t.Fatalf("intent = %#v", intent)
 	}
+	// CNY payId doubles as the official-rail out_trade_no: 6-32 chars,
+	// charset [0-9A-Za-z_\-|*] (Native下单 API constraint).
+	if n := len(intent.ProviderRef); n < 6 || n > 32 {
+		t.Fatalf("payId %q is %d chars, want 6-32", intent.ProviderRef, n)
+	}
+	for _, r := range intent.ProviderRef {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r == '-' || r == '|' || r == '*') {
+			t.Fatalf("payId %q contains invalid out_trade_no char %q", intent.ProviderRef, r)
+		}
+	}
 	if intent.PayInfo == nil || intent.PayInfo.PayAmount != "8.50" || intent.PayInfo.QR == "" {
 		t.Fatalf("pay_info = %#v", intent.PayInfo)
 	}

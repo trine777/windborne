@@ -13,7 +13,7 @@
 | DeepSeek 单次执行成本 | **¥0.5/次** | **保守假设**·毛利核算基线;真实成本以 `forge_steps.detail` 累计为准(见 §8 #8 注) |
 | **首锻免费** | 每账号 1 次 | 成功才消耗,失败复原 |
 | **充值折扣**(按单次充值额 N) | `N<600` 原价 · `600≤N<1000` **8折** · `N≥1000` **6.5折** | 边界含下限(恰好 600=8折,恰好 1000=6.5折) |
-| **USDT 汇率** | **固定 1 USDT = 6 元** | 常量配置,无预言机;接受汇率漂移风险 |
+| **USDT 汇率** | **固定 1 USDT = 6 元** | 常量配置,无预言机;接受汇率漂移风险。**多链同率**(2026-06-13):TRON(BTCPay 轨)与 BSC(自建轨,BEP-20)均按 1:6,δ 尾数共用同一 amount_locks 池,见 payment_integration_spec §2A |
 | ¥5000 文件包 / 课程 | **不退款** | 退款走邮件人工,不入系统 |
 | 课程 | **第三方平台** | 不在本系统(entitlement 无 course 型) |
 | credit 内部单位 | **fen(¥0.01)** | 避免精度损失;展示按元;1 次锻造 = 500 fen-credit = ¥5 |
@@ -63,6 +63,8 @@ flowchart TD
 ```
 
 > ✅已裁决(P1/X10,指针 [payment_integration_spec](eng_spec/payment_integration_spec.md) §0.1/§1):微信轨**商户不预分配尾数**——createOrder 传业务原价 N,并发同价 ±0.01 错位由 V免签服务端 tmp_price 表自动完成,响应 `reallyPrice` 即**用户实付金额(可能≠N)**,登记为 `expected_amount`;settle 条件 = `reallyPrice == expected_amount`(decimal 比对),旧「金额=N」表述作废。**折扣档与 credits 换算仍按业务额 N 取档**(±0.01 错位不影响档位)。USDT 轨尾数 δ 仍由我方分配(§4)。
+>
+> **2026-06-13 更新·微信轨双适配器**:站主已持微信支付商户资质,微信轨新增**官方微信支付 APIv3 Native 适配器**并列为**首选**(V免签降为兜底,WECHATPAY_* 凭证配齐即自动切换,wire 名 `wechat_vmq` 与上图流程不变)。官方轨差异:① 下单 = `POST /v3/pay/transactions/native` 传业务原价 N(分),返回 `code_url` 渲染二维码,**金额内嵌、精确无 ±0.01 尾差**,`expected = N`;② settle = 官方 notify(`TRANSACTION.SUCCESS` 验签+解密)或查单兜底,`amount.total == expected` 恒成立(微信保证全额),quarantine 实际仅剩理论路径;③ 信用卡支持(小微商户限额:信用卡单日 ¥1000/单月 ¥10000,商品 ¥5000 文件包**信用卡买不了**,需储蓄卡/零钱);④ 退款走官方 `POST /v3/refund/domestic/refunds`(适配器骨架已实现,v0.2 仍人工触发,无自动退款)。费率:小微商户 0.38%~0.6%(V免签为 0% 但合规风险高)。
 
 ## 3. 锻造扣费(原子流程 · 首免 + 预留/提交/释放)
 
@@ -105,6 +107,7 @@ flowchart TD
 
 > ✅已裁决(X8/X9,指针 [payment_integration_spec](eng_spec/payment_integration_spec.md) §2/§5):旧「poll TronGrid 监听入账」叙事**废弃**——payment 不直连 TronGrid 监听入账(payout 轨除外);USDT 入账统一走 BTCPay invoice **webhook + 30s poller 双路汇聚**;确认数判定信 BTCPay speedPolicy(Settled 即达标),payment 不自查链;webhook payload 不含金额,实付一律回查 invoice `paidAmount`。
 > **为什么要尾数 δ**:固定汇率下同价订单 USDT 金额相同(如两笔 ¥600 都是 100.000000),无法用金额对账。给每单加唯一微尾数 → "金额即键"成立。✅语义更新(P1/P2):在线匹配键已改为 **invoiceId 精确反查**(provider_ref),金额降级为 settle 前校验 + 人工对账/迟到支付的取证键——故 δ 仍由我方分配,且 released 槽 24h 宽限期内不复用(payment_integration_spec §4.1)。
+> ✅多链增补(2026-06-13,payment_integration_spec §2A):**USDT-BSC 自建轨**(`usdt_bsc`)与 TRON 轨并行——同 1:6 汇率、同 δ 纪律、同一 USDT amount_locks 池(两轨金额全局互斥);BSC 轨无 BTCPay,入账 = 静态地址池(独占分配)+ watcher 轮询 BEP-20 USDT Transfer 事件(**18 decimals**,15 块确认),settle 汇聚点与 PaymentSettled 链路零改动。前端 BSC 收银台支持 MetaMask/币安钱包 EIP-1193 一键直付(自动切链 0x38 + 合约 transfer 精确金额)。
 > **δ 池耗尽**(同 base 并发过多):暂拒该 base 新单或扩尾数位,记 log,不静默(spec: `ErrAmountSlotExhausted` → 503 busy)。
 
 ## 5. ¥5000 文件包购买 + 交付(原子流程)
@@ -127,6 +130,8 @@ flowchart TD
 ```
 
 > **IP 边界硬规则**:包内 = **认知原子论 md 文档集**(数份 .md;成套=一包多份 md);`warehouse/` nail 文件(私有生产资产)与 `theory_formal/` **均绝不入包**(来源 NailForge/CLAUDE.md)。✅站主澄清 2026-06-11: 包内容物=认知原子论 md 文档集
+>
+> **商品定位**（✅站主澄清 2026-06-12）：包 = **独立工坊理论**，**一次性买断的内容商品，不是软件服务**。打包脚本 = `scripts/build_nail_pack.sh`（NailForge/theory → tar.gz：36 份 md + manifest.json，双保险过滤 theory_formal/warehouse；产物 `deploy/artifacts/` 不入 git）；asset_ref = `nail_packs/workshop-theory-pack-v1.tar.gz`（带扩展名——下载物可直接解开，seed.go 同步）。
 
 ## 6. 退款 / 金额不符 = 系统外(原子流程)
 

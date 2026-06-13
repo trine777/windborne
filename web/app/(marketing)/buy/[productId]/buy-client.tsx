@@ -25,6 +25,7 @@ export function BuyClient({
   const router = useRouter();
   const qc = useQueryClient();
   const [provider, setProvider] = useState<Provider>("wechat_vmq");
+  const isUsdt = provider !== "wechat_vmq";
 
   const order = useIdempotentMutation(
     (vars: { product_id: string; provider: Provider }, key: string) =>
@@ -62,16 +63,43 @@ export function BuyClient({
             <input
               type="radio"
               name="provider"
-              checked={provider === "usdt_btcpay"}
+              checked={isUsdt}
               onChange={() => setProvider("usdt_btcpay")}
             />
             USDT
           </label>
         </div>
-        {provider === "usdt_btcpay" ? (
-          <p className="mt-2 text-xs text-[var(--ws-ink-soft)]">
-            USDT 按固定汇率 1 USDT = ¥6 计，应付金额含唯一识别尾数
-          </p>
+        {isUsdt ? (
+          <>
+            {/* 链选择(下单时锁定):TRON = BTCPay 托管收银台;BSC = 自建
+                地址直收,MetaMask/币安钱包可在收银台一键直付 */}
+            <div className="mt-3 flex gap-4 text-sm">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="radio"
+                  name="usdt-chain"
+                  checked={provider === "usdt_btcpay"}
+                  onChange={() => setProvider("usdt_btcpay")}
+                />
+                TRON（TRC-20）
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="radio"
+                  name="usdt-chain"
+                  checked={provider === "usdt_bsc"}
+                  onChange={() => setProvider("usdt_bsc")}
+                />
+                BSC（BEP-20）
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-[var(--ws-ink-soft)]">
+              USDT 按固定汇率 1 USDT = ¥6 计，应付金额含唯一识别尾数
+              {provider === "usdt_bsc"
+                ? "；BSC 链支持 MetaMask / 币安钱包一键直付"
+                : ""}
+            </p>
+          </>
         ) : null}
       </div>
 

@@ -68,54 +68,98 @@ func (p *Postgres) InsertIntent(ctx context.Context, intent domain.PaymentIntent
 func (p *Postgres) InsertIntentWithUSDTLock(ctx context.Context, intent domain.PaymentIntent, base string, grace time.Duration) (domain.PaymentIntent, error) {
 	var out domain.PaymentIntent
 	err := db.RunSerializable(ctx, p.pool, func(tx pgx.Tx) error {
-		// δ allocation (payment_integration_spec §4.1): skip held slots
-		// and slots released inside the grace window.
-		var n int
+		var err error
+		out, err = p.insertUSDTIntentTx(ctx, tx, intent, base, grace, nil)
+		return err
+	})
+	return out, err
+}
+
+func (p *Postgres) InsertIntentWithBSCAddress(ctx context.Context, intent domain.PaymentIntent, base string, grace time.Duration, pool []string) (domain.PaymentIntent, string, error) {
+	var out domain.PaymentIntent
+	var address string
+	err := db.RunSerializable(ctx, p.pool, func(tx pgx.Tx) error {
+		// Exclusive address pick: first pool address not held by another
+		// in-flight usdt_bsc intent (pay_info written at tx1, so the hold
+		// is visible to concurrent serializable allocations).
 		err := tx.QueryRow(ctx,
-			`SELECT g.n FROM generate_series(1, 999) AS g(n)
+			`SELECT a.addr FROM unnest($1::text[]) WITH ORDINALITY AS a(addr, ord)
 			 WHERE NOT EXISTS (
-			   SELECT 1 FROM amount_locks al
-			    WHERE al.currency = 'USDT'
-			      AND al.locked_amount = ($1::numeric + (g.n * 0.000001)::numeric(38,8))
-			      AND (al.state = 'held'
-			           OR (al.state = 'released' AND al.released_at > $2)))
-			 ORDER BY g.n LIMIT 1`,
-			base, intent.CreatedAt.Add(-grace)).Scan(&n)
+			   SELECT 1 FROM payment_intents pi
+			    WHERE pi.provider = 'usdt_bsc'
+			      AND pi.state IN ('created','processing')
+			      AND pi.pay_info->>'address' = a.addr)
+			 ORDER BY a.ord LIMIT 1`, pool).Scan(&address)
 		if errors.Is(err, pgx.ErrNoRows) {
+			// Pool exhausted: same busy semantics as δ exhaustion.
 			return domain.ErrAmountSlotExhausted
 		}
 		if err != nil {
 			return err
 		}
-		expected, err := domain.AddDelta(base, n)
-		if err != nil {
-			return err
-		}
-		intent.ExpectedAmount = expected
-
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO payment_intents (id, order_no, provider, expected_amount, state, expires_at, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4::numeric, 'created', $5, $6, $6)`,
-			intent.IntentID, intent.OrderNo, intent.Provider, intent.ExpectedAmount, intent.ExpiresAt, intent.CreatedAt); err != nil {
-			if isUniqueViolation(err) {
-				return ErrDuplicate
-			}
-			return err
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO amount_locks (id, intent_id, currency, locked_amount, state, expires_at)
-			 VALUES ($1, $2, 'USDT', $3::numeric, 'held', $4)`,
-			uuid.NewString(), intent.IntentID, intent.ExpectedAmount, intent.ExpiresAt); err != nil {
-			if isExclusionViolation(err) {
-				// Concurrent race on the same slot: surface as busy.
-				return domain.ErrAmountSlotExhausted
-			}
-			return err
-		}
-		out = intent
-		return nil
+		payInfo := domain.PayInfo{Address: address, Chain: "bsc", ExpiresAt: intent.ExpiresAt}
+		out, err = p.insertUSDTIntentTx(ctx, tx, intent, base, grace, &payInfo)
+		return err
 	})
-	return out, err
+	return out, address, err
+}
+
+// insertUSDTIntentTx is the shared tx1 body of both USDT rails: δ slot
+// allocation + intent insert (optionally with a seed pay_info) + held lock.
+func (p *Postgres) insertUSDTIntentTx(ctx context.Context, tx pgx.Tx, intent domain.PaymentIntent, base string, grace time.Duration, payInfo *domain.PayInfo) (domain.PaymentIntent, error) {
+	// δ allocation (payment_integration_spec §4.1): skip held slots
+	// and slots released inside the grace window.
+	var n int
+	err := tx.QueryRow(ctx,
+		`SELECT g.n FROM generate_series(1, 999) AS g(n)
+		 WHERE NOT EXISTS (
+		   SELECT 1 FROM amount_locks al
+		    WHERE al.currency = 'USDT'
+		      AND al.locked_amount = ($1::numeric + (g.n * 0.000001)::numeric(38,8))
+		      AND (al.state = 'held'
+		           OR (al.state = 'released' AND al.released_at > $2)))
+		 ORDER BY g.n LIMIT 1`,
+		base, intent.CreatedAt.Add(-grace)).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PaymentIntent{}, domain.ErrAmountSlotExhausted
+	}
+	if err != nil {
+		return domain.PaymentIntent{}, err
+	}
+	expected, err := domain.AddDelta(base, n)
+	if err != nil {
+		return domain.PaymentIntent{}, err
+	}
+	intent.ExpectedAmount = expected
+
+	var payInfoJSON []byte
+	if payInfo != nil {
+		if payInfoJSON, err = json.Marshal(payInfo); err != nil {
+			return domain.PaymentIntent{}, err
+		}
+		clone := *payInfo
+		intent.PayInfo = &clone
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO payment_intents (id, order_no, provider, expected_amount, state, expires_at, pay_info, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4::numeric, 'created', $5, $6, $7, $7)`,
+		intent.IntentID, intent.OrderNo, intent.Provider, intent.ExpectedAmount, intent.ExpiresAt, payInfoJSON, intent.CreatedAt); err != nil {
+		if isUniqueViolation(err) {
+			return domain.PaymentIntent{}, ErrDuplicate
+		}
+		return domain.PaymentIntent{}, err
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO amount_locks (id, intent_id, currency, locked_amount, state, expires_at)
+		 VALUES ($1, $2, 'USDT', $3::numeric, 'held', $4)`,
+		uuid.NewString(), intent.IntentID, intent.ExpectedAmount, intent.ExpiresAt); err != nil {
+		if isExclusionViolation(err) {
+			// Concurrent race on the same slot: surface as busy.
+			return domain.PaymentIntent{}, domain.ErrAmountSlotExhausted
+		}
+		return domain.PaymentIntent{}, err
+	}
+	return intent, nil
 }
 
 func (p *Postgres) IntentByOrderNo(ctx context.Context, orderNo string) (domain.PaymentIntent, error) {
@@ -364,7 +408,7 @@ func (p *Postgres) PollCandidates(ctx context.Context, limit int) ([]domain.Paym
 func (p *Postgres) LateWatchCandidates(ctx context.Context, now time.Time, window time.Duration, limit int) ([]domain.PaymentIntent, error) {
 	return p.queryIntents(ctx,
 		`SELECT `+intentColumns+` FROM payment_intents
-		  WHERE provider = 'usdt_btcpay' AND state = 'expired' AND expires_at > $1
+		  WHERE provider IN ('usdt_btcpay','usdt_bsc') AND state = 'expired' AND expires_at > $1
 		  ORDER BY expires_at LIMIT $2`, now.Add(-window), limit)
 }
 

@@ -40,7 +40,7 @@ func newFixture(t *testing.T) *fixture {
 		FXUSDTCNY:       6,
 		AmountLockGrace: 24 * time.Hour,
 	}).WithClock(func() time.Time { return now })
-	handler := New(svc, repository.NewMemoryIdem(), nil, nil, "vmq-secret", "btcpay-secret", nil)
+	handler := New(svc, repository.NewMemoryIdem(), nil, nil, "vmq-secret", "btcpay-secret", nil, nil)
 	mux := service.NewMux(config.Config{Service: config.ServicePayment, InternalToken: "secret"}, func(m *http.ServeMux, cfg config.Config) {
 		handler.Register(m)
 	})

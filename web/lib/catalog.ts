@@ -19,6 +19,43 @@ export interface RechargeTier {
   forge_times: number;
 }
 
+/**
+ * nail_pack 商品定位与内容物清单单源（✅站主澄清 2026-06-12：包 = 独立工坊
+ * 理论（认知原子论 md 文档集），一次性买断的内容商品，不是软件服务）。
+ * 商品页与资产库共用；实物由 scripts/build_nail_pack.sh 制备（PRICING §5 IP 边界）。
+ */
+export const NAIL_PACK_POSITIONING =
+  "独立工坊理论 · 一次买断，载入自己的 agent 无限用";
+
+export const NAIL_PACK_CONTENTS: readonly string[] = [
+  "认知原子论文档集（36 份 md：公理基座 / 统一公理 / 演绎基线 / 扎根理论 / 过程报告 / 压力测试）",
+  "manifest.json（文件清单与授权说明）",
+] as const;
+
+export interface LibraryItemView {
+  title: string;
+  subtitle?: string;
+  isNailPack: boolean;
+}
+
+/**
+ * asset_ref → 资产库展示视图（✅R3-UX1：友好标题，v0.2 无 BFF 关联的前端兜底单源）。
+ * nail_pack 形（`nail_packs/...` 或含 nail-pack/nail_pack）→ 商品名 + 定位句；
+ * 其余取末段文件名去扩展名。真实标题来源（BFF 关联 grant→order→product）为 P1。
+ */
+export function libraryItemView(assetRef: string): LibraryItemView {
+  if (assetRef.startsWith("nail_packs/") || /nail[-_]pack/i.test(assetRef)) {
+    return {
+      title: "成套钉装文件包",
+      subtitle: NAIL_PACK_POSITIONING,
+      isNailPack: true,
+    };
+  }
+  const base = assetRef.split("/").pop() ?? assetRef;
+  const title = base.replace(/\.(tar\.gz|tgz|zip|md|json)$/i, "");
+  return { title: title || assetRef, isNailPack: false };
+}
+
 export const RECHARGE_TIERS: readonly RechargeTier[] = [
   {
     product_id: "3c8e5b2a-1f64-4d7e-8b93-5a1c7e4f9d03",

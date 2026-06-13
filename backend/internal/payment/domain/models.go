@@ -13,6 +13,10 @@ import (
 const (
 	ProviderWechatVMQ  = "wechat_vmq"
 	ProviderUSDTBTCPay = "usdt_btcpay"
+	// ProviderUSDTBSC is the self-hosted BSC rail (BEP-20 USDT, static
+	// address pool + on-chain watcher; no external invoicing provider).
+	// Future chains (ethereum/polygon) follow the same usdt_<chain> shape.
+	ProviderUSDTBSC = "usdt_bsc"
 
 	CurrencyCNY  = "CNY"
 	CurrencyUSDT = "USDT"
@@ -55,6 +59,11 @@ type PayInfo struct {
 	CheckoutLink string    `json:"checkout_link,omitempty"`
 	IsAuto       int       `json:"is_auto,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	// Self-hosted chain rails (usdt_bsc): deposit address from the static
+	// pool, chain tag for the cashier UI, and the watcher's scan floor.
+	Address   string `json:"address,omitempty"`
+	Chain     string `json:"chain,omitempty"`
+	FromBlock uint64 `json:"from_block,omitempty"`
 }
 
 type PaymentIntent struct {
@@ -79,7 +88,7 @@ type PaymentIntent struct {
 
 // Currency derives the amount_lock currency from the provider rail.
 func (i PaymentIntent) Currency() string {
-	if i.Provider == ProviderUSDTBTCPay {
+	if i.Provider == ProviderUSDTBTCPay || i.Provider == ProviderUSDTBSC {
 		return CurrencyUSDT
 	}
 	return CurrencyCNY
@@ -99,7 +108,7 @@ type Payout struct {
 }
 
 func ValidProvider(provider string) bool {
-	return provider == ProviderWechatVMQ || provider == ProviderUSDTBTCPay
+	return provider == ProviderWechatVMQ || provider == ProviderUSDTBTCPay || provider == ProviderUSDTBSC
 }
 
 // AggregateID derives the deterministic outbox aggregate uuid for a

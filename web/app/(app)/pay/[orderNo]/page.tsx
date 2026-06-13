@@ -20,6 +20,7 @@ import { onOrderExpired, onOrderFulfilled } from "@/lib/query/invalidation";
 import { NAIL_PACK_PRODUCT_ID } from "@/lib/catalog";
 import { SITE_CONTACT_MAILTO } from "@/lib/site";
 import { QrPanel } from "@/components/pay/QrPanel";
+import { BscPayPanel } from "@/components/pay/BscPayPanel";
 import { AmountNotice } from "@/components/pay/AmountNotice";
 import { CountdownTimer } from "@/components/ui/CountdownTimer";
 import { Button, buttonClasses } from "@/components/ui/Button";
@@ -169,7 +170,8 @@ export default function PayPage() {
   }
 
   const payInfo = order.pay_info;
-  const isUsdt = Boolean(payInfo?.checkout_link);
+  const isBsc = payInfo?.chain === "bsc"; // usdt_bsc 自建轨:地址直收
+  const isUsdt = Boolean(payInfo?.checkout_link); // usdt_btcpay 轨:托管收银台
   const isPaid = order.status === "paid";
 
   return (
@@ -187,7 +189,12 @@ export default function PayPage() {
 
       {/* 支付面板：paid 后收起（§3.2） */}
       {!isPaid && payInfo ? (
-        isUsdt ? (
+        isBsc ? (
+          <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
+            <AmountNotice payInfo={payInfo} listAmount={order.amount} currency="USDT" />
+            <BscPayPanel payInfo={payInfo} masked={masked} />
+          </div>
+        ) : isUsdt ? (
           <div className="relative flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
             <AmountNotice payInfo={payInfo} listAmount={order.amount} currency="USDT" />
             <Button

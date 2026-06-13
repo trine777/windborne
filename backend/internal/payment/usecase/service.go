@@ -6,8 +6,10 @@ package usecase
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +25,11 @@ type Config struct {
 	FXUSDTCNY       int
 	AmountLockGrace time.Duration
 	SpeedPolicy     string
+	// Self-hosted BSC rail (BEP-20 USDT): static deposit-address pool and
+	// the finality threshold for the watcher. The rail is enabled only
+	// when a chain client is wired via WithBSC and the pool is non-empty.
+	BSCAddresses     []string
+	BSCConfirmations int
 }
 
 func (c *Config) defaults() {
@@ -38,11 +45,22 @@ func (c *Config) defaults() {
 	if c.AmountLockGrace <= 0 {
 		c.AmountLockGrace = 24 * time.Hour
 	}
+	if c.BSCConfirmations <= 0 {
+		c.BSCConfirmations = 15 // ~45s on BSC (3s blocks), effectively final
+	}
+}
+
+// BSCChain is the read-only chain port the usdt_bsc watcher needs
+// (implemented by provider.BSC; mocked in tests).
+type BSCChain interface {
+	BlockNumber(ctx context.Context) (uint64, error)
+	USDTTransfersTo(ctx context.Context, addr string, fromBlock, toBlock uint64) ([]provider.ERC20Transfer, error)
 }
 
 type Service struct {
 	repo    repository.Repository
 	adapter provider.Adapter
+	bsc     BSCChain // nil = usdt_bsc rail disabled
 	metrics *Metrics
 	cfg     Config
 	now     func() time.Time
@@ -56,6 +74,18 @@ func New(repo repository.Repository, adapter provider.Adapter, metrics *Metrics,
 func (s *Service) WithClock(now func() time.Time) *Service {
 	s.now = now
 	return s
+}
+
+// WithBSC enables the self-hosted BSC rail (chain client + non-empty
+// cfg.BSCAddresses pool required; otherwise CreateIntent answers 503).
+func (s *Service) WithBSC(chain BSCChain) *Service {
+	s.bsc = chain
+	return s
+}
+
+// BSCEnabled reports whether the usdt_bsc rail can provision intents.
+func (s *Service) BSCEnabled() bool {
+	return s.bsc != nil && len(s.cfg.BSCAddresses) > 0
 }
 
 // Metrics exposes the metric set to the HTTP layer (webhook sig counter).
@@ -82,10 +112,14 @@ func (s *Service) CreateIntent(ctx context.Context, input CreateIntentInput) (do
 		return domain.PaymentIntent{}, err
 	}
 
-	if input.Provider == domain.ProviderWechatVMQ {
+	switch input.Provider {
+	case domain.ProviderWechatVMQ:
 		return s.createCNYIntent(ctx, input)
+	case domain.ProviderUSDTBSC:
+		return s.createBSCIntent(ctx, input)
+	default:
+		return s.createUSDTIntent(ctx, input)
 	}
-	return s.createUSDTIntent(ctx, input)
 }
 
 // createCNYIntent: tx1 inserts created (no lock — expected is decided by
@@ -111,11 +145,11 @@ func (s *Service) createCNYIntent(ctx context.Context, input CreateIntentInput) 
 
 	// Outside-tx provider call; retries never reuse a payId (§1.7 (b)).
 	attempt := 1
-	payID := fmt.Sprintf("%s-%d", intent.IntentID, attempt)
+	payID := cnyPayID(intent.IntentID, attempt)
 	result, err := s.adapter.CreateOrder(ctx, payID, input.ExpectedAmount)
 	if err != nil && provider.IsRetryable(err) {
 		attempt++
-		payID = fmt.Sprintf("%s-%d", intent.IntentID, attempt)
+		payID = cnyPayID(intent.IntentID, attempt)
 		result, err = s.adapter.CreateOrder(ctx, payID, input.ExpectedAmount)
 	}
 	if err != nil {
@@ -204,6 +238,86 @@ func (s *Service) createUSDTIntent(ctx context.Context, input CreateIntentInput)
 	}
 	s.metrics.IntentCreated(domain.ProviderUSDTBTCPay)
 	return finished, nil
+}
+
+// createBSCIntent: self-hosted BSC rail (no external invoicing). tx1
+// allocates the same δ slot plus an exclusive pool deposit address;
+// the only external call is eth_blockNumber to pin the watcher's scan
+// floor (failure follows the P5 failed_provision path); tx2 finalises
+// pay_info {pay_amount, address, chain, from_block}. provider_ref =
+// intent_id (the settle-once lookup key — there is no provider-side id).
+func (s *Service) createBSCIntent(ctx context.Context, input CreateIntentInput) (domain.PaymentIntent, error) {
+	if !s.BSCEnabled() {
+		return domain.PaymentIntent{}, fmt.Errorf("%w: bsc rail not configured", domain.ErrProviderUnavailable)
+	}
+	base, err := domain.USDTBase(input.ExpectedAmount, s.cfg.FXUSDTCNY)
+	if err != nil {
+		return domain.PaymentIntent{}, domain.ErrValidation
+	}
+	now := s.now().UTC()
+	intent := domain.PaymentIntent{
+		IntentID:  uuid.NewString(),
+		OrderNo:   input.OrderNo,
+		Provider:  domain.ProviderUSDTBSC,
+		State:     domain.IntentStateCreated,
+		ExpiresAt: now.Add(s.cfg.IntentTTLUSDT),
+		CreatedAt: now,
+	}
+	intent, address, err := s.repo.InsertIntentWithBSCAddress(ctx, intent, base, s.cfg.AmountLockGrace, s.cfg.BSCAddresses)
+	if err != nil {
+		if errors.Is(err, repository.ErrDuplicate) {
+			return s.repo.IntentByOrderNo(ctx, input.OrderNo)
+		}
+		if errors.Is(err, domain.ErrAmountSlotExhausted) {
+			s.metrics.SlotExhausted()
+		}
+		return domain.PaymentIntent{}, err
+	}
+
+	// Outside-tx chain read: scan floor for the watcher. A payment can
+	// only arrive after the user sees the address, so the current tip is
+	// a safe lower bound (minus a small reorg cushion).
+	tip, err := s.bsc.BlockNumber(ctx)
+	if err != nil {
+		return domain.PaymentIntent{}, s.failProvision(ctx, intent, 1, err)
+	}
+	fromBlock := uint64(0)
+	if tip > bscScanCushion {
+		fromBlock = tip - bscScanCushion
+	}
+	finished, err := s.repo.FinishProvision(ctx, intent.IntentID, repository.ProvisionUpdate{
+		ProviderRef: intent.IntentID,
+		ExpiresAt:   intent.ExpiresAt,
+		PayInfo: domain.PayInfo{
+			PayAmount: intent.ExpectedAmount,
+			Address:   address,
+			Chain:     "bsc",
+			FromBlock: fromBlock,
+			ExpiresAt: intent.ExpiresAt,
+		},
+		Attempts: 1,
+	}, s.now().UTC())
+	if err != nil {
+		return domain.PaymentIntent{}, s.failProvision(ctx, intent, 1, err)
+	}
+	s.metrics.IntentCreated(domain.ProviderUSDTBSC)
+	return finished, nil
+}
+
+// bscScanCushion absorbs minor tip drift between RPC nodes so a payment
+// broadcast seconds after provisioning is never below the scan floor.
+const bscScanCushion = uint64(10)
+
+// cnyPayID derives the CNY-rail merchant order id (VMQ payId / 微信支付
+// out_trade_no) from the intent uuid + attempt. The official rail caps
+// out_trade_no at 32 chars with charset [0-9A-Za-z_\-|*], so the uuid is
+// base64url-flattened (22 chars) instead of hex-with-dashes (36).
+func cnyPayID(intentID string, attempt int) string {
+	id, err := uuid.Parse(intentID)
+	if err != nil {
+		return fmt.Sprintf("%s-%d", intentID, attempt)
+	}
+	return base64.RawURLEncoding.EncodeToString(id[:]) + "-" + strconv.Itoa(attempt)
 }
 
 // failProvision is the P5 failure path: failed_provision + lock release;

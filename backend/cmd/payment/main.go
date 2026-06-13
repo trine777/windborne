@@ -23,17 +23,30 @@ const (
 func main() {
 	service.Run(config.ServicePayment, func(rt *service.Runtime, mux *http.ServeMux) ([]func(context.Context), error) {
 		repo := repository.NewPostgres(rt.Pool)
-		adapter := chooseAdapter(rt)
+		adapter, wechatVerifier, err := chooseAdapter(rt)
+		if err != nil {
+			return nil, err
+		}
 		svc := usecase.New(repo, adapter, usecase.NewMetrics(rt.Metrics), usecase.Config{
-			IntentTTLCNY:    rt.Cfg.IntentTTLCNY,
-			IntentTTLUSDT:   rt.Cfg.IntentTTLUSDT,
-			FXUSDTCNY:       rt.Cfg.FXUSDTCNY,
-			AmountLockGrace: rt.Cfg.AmountLockGrace,
-			SpeedPolicy:     rt.Cfg.BTCPaySpeedPolicy,
+			IntentTTLCNY:     rt.Cfg.IntentTTLCNY,
+			IntentTTLUSDT:    rt.Cfg.IntentTTLUSDT,
+			FXUSDTCNY:        rt.Cfg.FXUSDTCNY,
+			AmountLockGrace:  rt.Cfg.AmountLockGrace,
+			SpeedPolicy:      rt.Cfg.BTCPaySpeedPolicy,
+			BSCAddresses:     rt.Cfg.BSCUSDTAddresses,
+			BSCConfirmations: rt.Cfg.BSCConfirmations,
 		})
+		// Optional self-hosted BSC rail: enabled only when both the RPC
+		// endpoint and the static address pool are configured.
+		if rt.Cfg.BSCRPCURL != "" && len(rt.Cfg.BSCUSDTAddresses) > 0 {
+			svc.WithBSC(provider.NewBSC(rt.Cfg.BSCRPCURL, rt.Cfg.BSCUSDTContract))
+			rt.Logger.Info("usdt bsc rail enabled",
+				slog.Int("pool_size", len(rt.Cfg.BSCUSDTAddresses)),
+				slog.Int("confirmations", rt.Cfg.BSCConfirmations))
+		}
 
 		handler := paymenthttp.New(svc, repository.NewPGIdem(rt.Pool), rt.Outbox.Stats, rt.Logger,
-			rt.Cfg.VMQKey, rt.Cfg.BTCPayWebhookSecret, func(endpoint string) {
+			rt.Cfg.VMQKey, rt.Cfg.BTCPayWebhookSecret, wechatVerifier, func(endpoint string) {
 				rt.Metrics.IdempotentReplayTotal.WithLabelValues(rt.Metrics.Service, endpoint).Inc()
 			})
 		handler.Register(mux)
@@ -77,19 +90,44 @@ func main() {
 	})
 }
 
-// chooseAdapter selects the provider implementation per rail: a real
-// HTTP adapter when its secrets are configured, otherwise (outside prod)
-// the in-memory mock. In prod missing secrets already fail config.Load.
-func chooseAdapter(rt *service.Runtime) provider.Adapter {
+// chooseAdapter selects the provider implementation per rail. CNY rail
+// precedence: official 微信支付 APIv3 (WECHATPAY_* complete) > V免签
+// (VMQ_*) > mock (outside prod). USDT rail: BTCPay > mock. In prod a
+// missing rail already fails config.Load. The returned verifier is
+// non-nil only on the official rail (serves POST /webhooks/wechatpay).
+func chooseAdapter(rt *service.Runtime) (provider.Adapter, *provider.WechatVerifier, error) {
 	cfg := rt.Cfg
-	notifyURL := strings.TrimRight(cfg.PublicBaseURL, "/") + "/webhooks/wechat"
+	publicBase := strings.TrimRight(cfg.PublicBaseURL, "/")
 
-	var vmq provider.Adapter
-	if cfg.VMQBaseURL != "" && cfg.VMQKey != "" {
-		vmq = provider.NewVMQ(cfg.VMQBaseURL, cfg.VMQKey, notifyURL)
-	} else {
-		rt.Logger.Warn("vmq secrets missing, using mock provider", slog.String("env", cfg.Env))
-		vmq = provider.NewMock()
+	var wechat provider.Adapter
+	var wechatVerifier *provider.WechatVerifier
+	switch {
+	case cfg.WechatPayConfigured():
+		adapter, err := provider.NewWechatPay(provider.WechatPayConfig{
+			BaseURL:        cfg.WechatPayBaseURL,
+			MchID:          cfg.WechatPayMchID,
+			AppID:          cfg.WechatPayAppID,
+			MchSerialNo:    cfg.WechatPayMchSerial,
+			MchPrivateKey:  cfg.WechatPayMchKey,
+			APIv3Key:       cfg.WechatPayAPIv3Key,
+			WxPubKey:       cfg.WechatPayWxPubKey,
+			WxPubKeySerial: cfg.WechatPayWxPubKeyID,
+			Description:    cfg.WechatPayDescription,
+			NotifyURL:      publicBase + "/webhooks/wechatpay",
+			Expiry:         cfg.IntentTTLCNY,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		rt.Logger.Info("cny rail: official wechatpay adapter", slog.String("mchid", cfg.WechatPayMchID))
+		wechat = adapter
+		wechatVerifier = adapter.Verifier()
+	case cfg.VMQBaseURL != "" && cfg.VMQKey != "":
+		rt.Logger.Info("cny rail: vmq adapter (wechatpay credentials not set)")
+		wechat = provider.NewVMQ(cfg.VMQBaseURL, cfg.VMQKey, publicBase+"/webhooks/wechat")
+	default:
+		rt.Logger.Warn("wechatpay/vmq secrets missing, using mock provider", slog.String("env", cfg.Env))
+		wechat = provider.NewMock()
 	}
 
 	var btcpay provider.Adapter
@@ -100,7 +138,7 @@ func chooseAdapter(rt *service.Runtime) provider.Adapter {
 		btcpay = provider.NewMock()
 	}
 
-	return provider.Set{VMQ: vmq, BTCPay: btcpay}
+	return provider.Set{VMQ: wechat, BTCPay: btcpay}, wechatVerifier, nil
 }
 
 func loop(interval time.Duration, round func(context.Context)) func(context.Context) {

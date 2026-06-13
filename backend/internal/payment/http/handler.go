@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/windborne/backend/internal/payment/domain"
+	"github.com/windborne/backend/internal/payment/provider"
 	"github.com/windborne/backend/internal/payment/usecase"
 	"github.com/windborne/backend/internal/shared/httpapi"
 	"github.com/windborne/backend/internal/shared/idem"
@@ -39,22 +40,25 @@ type Handler struct {
 	logger              *slog.Logger
 	vmqKey              string
 	btcpayWebhookSecret string
+	wechatVerifier      *provider.WechatVerifier // nil = official rail not configured
 	onReplay            func(endpoint string)
 }
 
-func New(service *usecase.Service, idemStore IdemStore, outboxStats OutboxStats, logger *slog.Logger, vmqKey, btcpayWebhookSecret string, onReplay func(string)) *Handler {
+func New(service *usecase.Service, idemStore IdemStore, outboxStats OutboxStats, logger *slog.Logger, vmqKey, btcpayWebhookSecret string, wechatVerifier *provider.WechatVerifier, onReplay func(string)) *Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Handler{
 		service: service, idem: idemStore, outboxStats: outboxStats, logger: logger,
-		vmqKey: vmqKey, btcpayWebhookSecret: btcpayWebhookSecret, onReplay: onReplay,
+		vmqKey: vmqKey, btcpayWebhookSecret: btcpayWebhookSecret,
+		wechatVerifier: wechatVerifier, onReplay: onReplay,
 	}
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/intents", h.createIntent)
 	mux.HandleFunc("GET /webhooks/wechat", h.wechatWebhook)
+	mux.HandleFunc("POST /webhooks/wechatpay", h.wechatpayWebhook)
 	mux.HandleFunc("POST /webhooks/usdt", h.usdtWebhook)
 	mux.HandleFunc("POST /v1/payout", h.createPayout)
 	mux.HandleFunc("GET /v1/payout/{payout_no}", h.getPayout)
@@ -146,6 +150,51 @@ func (h *Handler) wechatWebhook(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeLiteral(w, "fail")
 	}
+}
+
+// wechatpayWebhook is the official 微信支付 APIv3 notify (POST JSON):
+// verify Wechatpay-* signature headers against the 微信支付公钥, decrypt
+// the AES-256-GCM resource with the APIv3 key, then converge on the same
+// settle-once point as the VMQ notify. Success ack = 200 {"code":"SUCCESS"};
+// any 4xx/5xx makes 微信支付 retry the notify.
+func (h *Handler) wechatpayWebhook(w http.ResponseWriter, r *http.Request) {
+	if h.wechatVerifier == nil {
+		httpapi.ErrorCode(w, httpapi.CodeErrNotFound, "official wechatpay rail is not configured")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeWechatAck(w, http.StatusBadRequest, "FAIL", "unreadable body")
+		return
+	}
+	notify, err := h.wechatVerifier.VerifyNotify(provider.WechatNotifyHeaders{
+		Serial:    r.Header.Get("Wechatpay-Serial"),
+		Timestamp: r.Header.Get("Wechatpay-Timestamp"),
+		Nonce:     r.Header.Get("Wechatpay-Nonce"),
+		Signature: r.Header.Get("Wechatpay-Signature"),
+	}, raw)
+	if err != nil {
+		h.service.Metrics().WebhookSigInvalid(domain.ProviderWechatVMQ)
+		writeWechatAck(w, http.StatusUnauthorized, "FAIL", "signature verification failed")
+		return
+	}
+	if notify.EventType != "TRANSACTION.SUCCESS" || notify.Transaction.TradeState != "SUCCESS" {
+		// Other event families (refunds etc.) are acked and ignored in v0.2.
+		writeWechatAck(w, http.StatusOK, "SUCCESS", "")
+		return
+	}
+	paid := provider.CentsToCNY(notify.Transaction.Amount.Total)
+	rawHash := sha256Hex(raw)
+	if _, err := h.service.SettleWechat(r.Context(), notify.Transaction.OutTradeNo, paid, rawHash); err != nil {
+		// out_trade_no is ours; an unknown ref is incident-grade (§1.5).
+		h.logger.ErrorContext(r.Context(), "wechatpay notify did not settle",
+			slog.String("out_trade_no", notify.Transaction.OutTradeNo), slog.String("error", err.Error()))
+		writeWechatAck(w, http.StatusInternalServerError, "FAIL", "settle failed")
+		return
+	}
+	// Settled, noop replay and quarantine are all recorded states: ack so
+	// 微信支付 stops retrying (the poller remains the floor).
+	writeWechatAck(w, http.StatusOK, "SUCCESS", "")
 }
 
 // usdtWebhook is the BTCPay webhook: HMAC-SHA256 over the raw body
@@ -488,6 +537,14 @@ func rawQueryValue(rawQuery, key string) string {
 func sha256Hex(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// writeWechatAck writes the APIv3 notify acknowledgement shape
+// {code, message}; non-2xx statuses make 微信支付 retry.
+func writeWechatAck(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
 }
 
 func writeLiteral(w http.ResponseWriter, body string) {

@@ -3,9 +3,10 @@ package provider
 import "context"
 
 // Set composes the two real adapters behind the single Adapter port:
-// order calls go to the VMQ rail, invoice calls to the BTCPay rail.
+// order calls go to the CNY/wechat rail (official 微信支付 APIv3 or VMQ),
+// invoice calls to the BTCPay rail.
 type Set struct {
-	VMQ    Adapter
+	VMQ    Adapter // CNY rail slot (WechatPay or VMQ adapter)
 	BTCPay Adapter
 }
 

@@ -43,30 +43,38 @@ export function AmountNotice({
       </p>
 
       {isCny ? (
-        <>
-          {differs ? (
-            <div
-              className="rounded-[var(--ws-radius-md)] border px-3 py-2 text-xs leading-relaxed"
-              style={{ borderColor: "var(--ws-warning)", color: "var(--ws-warning)" }}
-            >
-              实付金额与标价（¥{listAmount}
-              ）可能相差几分钱（并发错位最大约
-              ±0.09），属正常的订单识别尾差——请务必按上方金额原样支付，到账权益按标价计算（折扣档按业务额取档，尾差不影响）
-            </div>
-          ) : (
-            <p className="text-center text-xs" style={{ color: "var(--ws-warning)" }}>
-              请精确支付此金额——实付金额与标价可能相差几分钱，用于识别你的订单；多付或少付都无法自动入账
-            </p>
-          )}
-          {payInfo.is_auto === 1 ? (
-            <div
-              className="rounded-[var(--ws-radius-md)] border px-3 py-2 text-xs leading-relaxed"
-              style={{ borderColor: "var(--ws-warning)", color: "var(--ws-warning)" }}
-            >
-              扫码后请手动输入与上方完全一致的金额，金额不符将无法自动到账
-            </div>
-          ) : null}
-        </>
+        differs || payInfo.is_auto === 1 ? (
+          // V免签轨道：存在订单识别尾差 / 需要用户手输金额
+          <>
+            {differs ? (
+              <div
+                className="rounded-[var(--ws-radius-md)] border px-3 py-2 text-xs leading-relaxed"
+                style={{ borderColor: "var(--ws-warning)", color: "var(--ws-warning)" }}
+              >
+                实付金额与标价（¥{listAmount}
+                ）可能相差几分钱（并发错位最大约
+                ±0.09），属正常的订单识别尾差——请务必按上方金额原样支付，到账权益按标价计算（折扣档按业务额取档，尾差不影响）
+              </div>
+            ) : (
+              <p className="text-center text-xs" style={{ color: "var(--ws-warning)" }}>
+                请精确支付此金额——实付金额与标价可能相差几分钱，用于识别你的订单；多付或少付都无法自动入账
+              </p>
+            )}
+            {payInfo.is_auto === 1 ? (
+              <div
+                className="rounded-[var(--ws-radius-md)] border px-3 py-2 text-xs leading-relaxed"
+                style={{ borderColor: "var(--ws-warning)", color: "var(--ws-warning)" }}
+              >
+                扫码后请手动输入与上方完全一致的金额，金额不符将无法自动到账
+              </div>
+            ) : null}
+          </>
+        ) : (
+          // 微信支付官方轨道：金额内嵌在二维码中，无尾差、无需手输
+          <p className="text-center text-xs text-[var(--ws-ink-soft)]">
+            打开微信「扫一扫」扫码支付，金额已自动带入，确认支付即可
+          </p>
+        )
       ) : (
         <p className="text-center text-xs" style={{ color: "var(--ws-warning)" }}>
           请按此金额精确转账，尾数用于识别你的订单

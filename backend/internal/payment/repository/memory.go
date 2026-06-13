@@ -59,6 +59,39 @@ func (m *Memory) InsertIntent(_ context.Context, intent domain.PaymentIntent) er
 func (m *Memory) InsertIntentWithUSDTLock(_ context.Context, intent domain.PaymentIntent, base string, grace time.Duration) (domain.PaymentIntent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.insertUSDTIntentLocked(intent, base, grace, nil)
+}
+
+func (m *Memory) InsertIntentWithBSCAddress(_ context.Context, intent domain.PaymentIntent, base string, grace time.Duration, pool []string) (domain.PaymentIntent, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var address string
+	for _, candidate := range pool {
+		held := false
+		for _, existing := range m.intents {
+			if existing.Provider == domain.ProviderUSDTBSC &&
+				(existing.State == domain.IntentStateCreated || existing.State == domain.IntentStateProcessing) &&
+				existing.PayInfo != nil && existing.PayInfo.Address == candidate {
+				held = true
+				break
+			}
+		}
+		if !held {
+			address = candidate
+			break
+		}
+	}
+	if address == "" {
+		return domain.PaymentIntent{}, "", domain.ErrAmountSlotExhausted
+	}
+	payInfo := domain.PayInfo{Address: address, Chain: "bsc", ExpiresAt: intent.ExpiresAt}
+	out, err := m.insertUSDTIntentLocked(intent, base, grace, &payInfo)
+	return out, address, err
+}
+
+// insertUSDTIntentLocked is the shared tx1 body (mirrors Postgres):
+// δ allocation + intent (optionally seeded with pay_info) + held lock.
+func (m *Memory) insertUSDTIntentLocked(intent domain.PaymentIntent, base string, grace time.Duration, payInfo *domain.PayInfo) (domain.PaymentIntent, error) {
 	for _, existing := range m.intents {
 		if existing.OrderNo == intent.OrderNo {
 			return domain.PaymentIntent{}, ErrDuplicate
@@ -92,6 +125,10 @@ func (m *Memory) InsertIntentWithUSDTLock(_ context.Context, intent domain.Payme
 	clone := intent
 	clone.State = domain.IntentStateCreated
 	clone.ExpectedAmount = expected
+	if payInfo != nil {
+		pi := *payInfo
+		clone.PayInfo = &pi
+	}
 	m.intents[intent.IntentID] = &clone
 	m.locks = append(m.locks, &memLock{
 		intentID: intent.IntentID, currency: domain.CurrencyUSDT, amount: expected, state: "held",
@@ -296,7 +333,8 @@ func (m *Memory) LateWatchCandidates(_ context.Context, now time.Time, window ti
 		if len(out) >= limit {
 			break
 		}
-		if intent.Provider == domain.ProviderUSDTBTCPay && intent.State == domain.IntentStateExpired &&
+		if (intent.Provider == domain.ProviderUSDTBTCPay || intent.Provider == domain.ProviderUSDTBSC) &&
+			intent.State == domain.IntentStateExpired &&
 			intent.ExpiresAt.After(now.Add(-window)) {
 			out = append(out, *intent)
 		}

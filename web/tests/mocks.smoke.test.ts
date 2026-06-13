@@ -120,32 +120,43 @@ describe("D2 auth：refresh 轮换语义 + 登录场景", () => {
     expect((await susp.json()).error.code).toBe("AccountSuspended");
   });
 
-  it("注册标识形约束（✅R2-2）：邮箱/手机过、其余 ValidationError", async () => {
-    const bad = await post("/v1/auth/register", {
-      provider: "password",
-      provider_uid: "alice",
-      credential: "long-enough-pass",
-    });
-    expect(bad.status).toBe(400);
-    expect((await bad.json()).error.code).toBe("ValidationError");
+  it("注册标识形约束（✅R3 仅邮箱）：邮箱过、手机号/其余 ValidationError", async () => {
+    for (const uid of ["alice", "13800138000", "17665043359"]) {
+      const bad = await post("/v1/auth/register", {
+        provider: "account",
+        provider_uid: uid,
+        credential: { password: "long-enough-pass" },
+      });
+      expect(bad.status).toBe(400);
+      expect((await bad.json()).error.code).toBe("ValidationError");
+    }
 
-    const phone = await post("/v1/auth/register", {
+    // 2026-06-13 修复回归钉：provider 闭集 = account|wallet，旧值 "password" 必拒
+    const badProvider = await post("/v1/auth/register", {
       provider: "password",
-      provider_uid: "13800138000",
-      credential: "long-enough-pass",
+      provider_uid: "alice@example.com",
+      credential: { password: "long-enough-pass" },
     });
-    expect(phone.status).toBe(201);
+    expect(badProvider.status).toBe(400);
+    expect((await badProvider.json()).error.code).toBe("ValidationError");
+
+    const ok = await post("/v1/auth/register", {
+      provider: "account",
+      provider_uid: "alice@example.com",
+      credential: { password: "long-enough-pass" },
+    });
+    expect(ok.status).toBe(201);
 
     const conflict = await post("/v1/auth/register", {
-      provider: "password",
+      provider: "account",
       provider_uid: "taken@example.com",
-      credential: "long-enough-pass",
+      credential: { password: "long-enough-pass" },
     });
     expect(conflict.status).toBe(409);
     expect((await conflict.json()).error.code).toBe("IdentityConflict");
   });
 
-  it("忘记密码恒 200 防枚举（✅R2-3）：已注册/未注册/手机号同形", async () => {
+  it("忘记密码恒 200 防枚举（✅R2-3）：已注册/未注册/非邮箱标识同形", async () => {
     for (const uid of ["someone@example.com", "nobody@example.com", "13800138000"]) {
       const res = await post("/v1/auth/password/forgot", { provider_uid: uid });
       expect(res.status).toBe(200);

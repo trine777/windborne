@@ -2,9 +2,11 @@ package usecase
 
 import (
 	"context"
+	"math/big"
 	"time"
 
 	"github.com/windborne/backend/internal/payment/domain"
+	"github.com/windborne/backend/internal/payment/provider"
 )
 
 const (
@@ -40,6 +42,8 @@ func (s *Service) PollOnce(ctx context.Context) (PollStats, error) {
 			s.pollVMQ(ctx, intent, &stats)
 		case domain.ProviderUSDTBTCPay:
 			s.pollBTCPay(ctx, intent, &stats)
+		case domain.ProviderUSDTBSC:
+			s.pollBSC(ctx, intent, &stats)
 		}
 	}
 
@@ -49,7 +53,11 @@ func (s *Service) PollOnce(ctx context.Context) (PollStats, error) {
 	}
 	for _, intent := range late {
 		stats.Scanned++
-		s.pollLateWatch(ctx, intent, &stats)
+		if intent.Provider == domain.ProviderUSDTBSC {
+			s.pollBSCLateWatch(ctx, intent, &stats)
+		} else {
+			s.pollLateWatch(ctx, intent, &stats)
+		}
 	}
 
 	s.metrics.ObservePollLag(time.Since(start))
@@ -136,6 +144,84 @@ func (s *Service) pollBTCPay(ctx context.Context, intent domain.PaymentIntent, s
 		}
 	}
 	// "New" (incl. PaidPartial before expiry): no-op, wait for top-up or expiry.
+}
+
+// pollBSC is the BEP-20 USDT watcher for one in-flight intent: list
+// finality-confirmed Transfer events to the intent's exclusive deposit
+// address since the provisioning scan floor, sum them, and converge on
+// the same settle-once point. Tolerance matches the TRON rail: exact
+// decimal equality settles; overpay quarantines immediately; a partial
+// total waits for top-up until the TTL sweep expires the intent (the
+// late watch then quarantines whatever arrived — no funds are dropped).
+func (s *Service) pollBSC(ctx context.Context, intent domain.PaymentIntent, stats *PollStats) {
+	paid, ok := s.bscConfirmedTotal(ctx, intent, stats)
+	if !ok || paid == "" {
+		return
+	}
+	if domain.AmountCmp(paid, intent.ExpectedAmount) < 0 {
+		return // partial: wait for top-up or expiry
+	}
+	result, err := s.ApplyProviderPaid(ctx, domain.ProviderUSDTBSC, intent.ProviderRef, paid, "poll", "")
+	if err != nil {
+		stats.Errors++
+		return
+	}
+	countOutcome(result.Decision.Outcome, stats)
+}
+
+// pollBSCLateWatch mirrors pollLateWatch for the self-hosted rail: any
+// confirmed funds on an already-expired intent's address converge to
+// quarantine(late_after_expire).
+func (s *Service) pollBSCLateWatch(ctx context.Context, intent domain.PaymentIntent, stats *PollStats) {
+	paid, ok := s.bscConfirmedTotal(ctx, intent, stats)
+	if !ok || paid == "" {
+		return
+	}
+	result, err := s.ApplyProviderPaid(ctx, domain.ProviderUSDTBSC, intent.ProviderRef, paid, "poll", "")
+	if err != nil {
+		stats.Errors++
+		return
+	}
+	countOutcome(result.Decision.Outcome, stats)
+}
+
+// bscConfirmedTotal sums Transfer events to the intent's deposit address
+// in [from_block, tip-(confirmations-1)]. Returns ("", true) when nothing
+// confirmed yet and ok=false on chain/RPC errors or missing pay_info.
+func (s *Service) bscConfirmedTotal(ctx context.Context, intent domain.PaymentIntent, stats *PollStats) (string, bool) {
+	if s.bsc == nil || intent.PayInfo == nil || intent.PayInfo.Address == "" {
+		return "", false
+	}
+	tip, err := s.bsc.BlockNumber(ctx)
+	if err != nil {
+		s.metrics.PollError(domain.ProviderUSDTBSC)
+		stats.Errors++
+		return "", false
+	}
+	confirmations := uint64(s.cfg.BSCConfirmations)
+	if tip < confirmations {
+		return "", true
+	}
+	confirmedTo := tip - (confirmations - 1)
+	if confirmedTo < intent.PayInfo.FromBlock {
+		return "", true
+	}
+	transfers, err := s.bsc.USDTTransfersTo(ctx, intent.PayInfo.Address, intent.PayInfo.FromBlock, confirmedTo)
+	if err != nil {
+		s.metrics.PollError(domain.ProviderUSDTBSC)
+		stats.Errors++
+		return "", false
+	}
+	total := new(big.Int)
+	for _, t := range transfers {
+		if t.Value != nil && t.Value.Sign() > 0 {
+			total.Add(total, t.Value)
+		}
+	}
+	if total.Sign() <= 0 {
+		return "", true
+	}
+	return provider.FormatUnits(total, provider.BSCUSDTDecimals), true
 }
 
 // pollLateWatch re-reads already-expired USDT intents inside the 24h

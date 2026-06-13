@@ -305,6 +305,56 @@ ok := hmac.Equal([]byte(expect), []byte(r.Header.Get("BTCPay-Sig"))) // constant
 
 ---
 
+## 2A. 多链 USDT · 自建 BSC 轨（`usdt_bsc` · 2026-06-13 增补）
+
+> 背景：站主需求「USDT 收款支持多链，优先加币安链」。钱包调研实锤（OPEN_ISSUES §7.22 ③）：MetaMask/币安钱包扩展走 EIP-1193 只覆盖 EVM 链，到不了 TRON——「MetaMask 直发 USDT 充值」在 TRON 轨不可行。BTCPay USDt 插件支持 TRON/Ethereum/Polygon，**不支持 BSC**，故 BSC 轨为**自建**：静态地址池 + 链上 watcher（eth_getLogs 轮询），无外部开票系统。TRON 轨（§2）维持 BTCPay 形态不变。
+
+### 2A.1 形态与链抽象
+
+| 维度 | `usdt_btcpay`（TRON，既有） | `usdt_bsc`（本节新增） |
+|---|---|---|
+| provider 枚举 | `usdt_btcpay` | `usdt_bsc`（DB CHECK 扩枚举，migration payment-0003；未来 ethereum/polygon 沿 `usdt_<chain>` 形扩展） |
+| 开票 | BTCPay invoice（外部系统） | **无**——本地分配池地址，唯一外呼 = `eth_blockNumber` 钉 watcher 扫描下界（失败走 P5 failed_provision） |
+| 地址 | BTCPay 店铺静态池，每发票独占 | **payment 自管静态池**（env `BSC_USDT_ADDRESSES`），tx1 内独占分配给 in-flight intent（pay_info->>'address' 排除查询 + serializable 隔离）；intent 离开 created/processing 即释放复用；池耗尽 → 同 δ 耗尽 503 busy |
+| 金额 | base+δ 6dp，金额即键 | **同一 δ 纪律、同一 amount_locks(currency='USDT') 池**——两轨金额全局互斥，24h 宽限同 §4.1 |
+| 入账判定 | BTCPay webhook + poller 双路 | **纯 poller**（provider_poll_reconciler 第三分支）：BEP-20 USDT 合约 `0x55d398…7955`（**18 decimals！TRON USDT 是 6**）Transfer 事件 `eth_getLogs`（topics=[Transfer, *, 池地址]，公共 RPC 分片 ≤2000 块/次），确认数 **15 块**（~45s，`BSC_CONFIRMATIONS` 可调）后计入 |
+| 匹配容差 | 0（精确匹配铁律） | 同：地址内确认转账**求和** == expected → settle；> → quarantine(overpay)；< → 等补款至 TTL，过期后由 late watch 收口 quarantine(late_after_expire)，资金不静默丢失 |
+| provider_ref | invoiceId | **intent_id**（无供应商侧 id；settle-once 反查键不变形） |
+| pay_info | `{pay_amount, checkout_link, expires_at}` | `{pay_amount, address, chain:"bsc", from_block, expires_at}`（from_block = 开单时 tip−10 缓冲，watcher 扫描下界） |
+| late watch | §5.2 副面 | 同一副面（谓词扩 `provider IN ('usdt_btcpay','usdt_bsc')`） |
+| PaymentSettled 链路 | E10 不变 | **完全复用**——settle-once 汇聚点 §5.5 零改动 |
+
+### 2A.2 金额换算纪律（18 decimals）
+
+- 链上 Transfer `value` 为 18-decimals 原始整数；Go 侧 `FormatUnits(value, 18)` 经 big.Rat 精确转 decimal 字符串（无舍入可能），与 expected（6dp）做 decimal 数值比较（`AmountsEqual`）。**全程禁 float**。
+- 前端直付 calldata 反向：`pay_amount`（6dp 字符串）→ `usdtToWei` BigInt 放大 10^18，`transfer(address,uint256)` 手工编码（selector `a9059cbb`）。
+
+### 2A.3 前端收银台（BSC 面板）
+
+- 下单时链选择：USDT → TRON（`usdt_btcpay`）/ BSC（`usdt_bsc`），provider 下单锁定（O5 既有纪律）。
+- 收银台 `pay_info.chain == "bsc"` 分支：
+  - 检测到 EIP-1193 注入钱包（EIP-6963 发现，复用 `lib/wallet/eip1193.ts`）→「用钱包直接支付」：`wallet_switchEthereumChain(0x38)`（4902 → `wallet_addEthereumChain` 补链再切）→ `eth_sendTransaction{to: USDT 合约, data: transfer(池地址, wei)}`；上链后由既有 3s 订单轮询闭环，前端不等确认。
+  - 无钱包 → 池地址 + EIP-681 二维码（`ethereum:<合约>@56/transfer?address=<池地址>&uint256=<wei>`）人工转账兜底。
+- 文案警示：仅 BEP-20 网络、精确金额（尾数识别订单）、确认约 45s。
+
+### 2A.4 配置（config_reference §8 同步）
+
+| env | 默认 | 说明 |
+|---|---|---|
+| `BSC_RPC_URL` | —（**可选**：与地址池都配齐才启用 BSC 轨，prod 不强制） | BSC JSON-RPC 端点（公共 `https://bsc-dataseed.binance.org` 即可，只读 eth_blockNumber/eth_getLogs） |
+| `BSC_USDT_ADDRESSES` | — | 静态收款地址池，逗号分隔；**站主自持私钥**，payment 永不碰键 |
+| `BSC_USDT_CONTRACT` | `0x55d398326f99059fF775485246999027B3197955` | 主网 BEP-20 USDT；测试网覆写用 |
+| `BSC_CONFIRMATIONS` | `15` | 终局确认块数（~45s） |
+
+### 2A.5 运维注记
+
+- 池容量 = 并发 in-flight BSC 订单上限（独占分配）；单用户站 2-3 个地址起步即可，耗尽表现为下单 503 busy（与 δ 耗尽同形）。
+- 资金归集：池地址收款后由站主手动转热钱包/冷存，转出**不影响**对账（watcher 只看入账 Transfer 的 to + 区块窗口）。
+- 公共 RPC 不可用 → 开单 503（P5）/ watcher 跳过本轮（`provider_poll_error_total{provider="usdt_bsc"}` 既有指标面）；可随时换 `BSC_RPC_URL` 重启。
+- 迟到/部分支付收口语义：BSC 轨 underpay 不在 TTL 内单独定性（无发票实体），过期后统一 quarantine(late_after_expire) 由 §6.2 人工裁决——决策矩阵复用，取证数据源改为 bscscan 地址页。
+
+---
+
 ## 3. DeepSeek relay 契约（关 G-51）
 
 > 事实基线：api-docs.deepseek.com，**查询日 2026-06-10**。relay 归属 nailforge 执行面（SYSTEM_DESIGN「DeepSeek 多 key relay，wind/fire/earth 共享出口」），本节给 codegen 级契约；行为设计（429 换 key/5xx 退避/耗尽 escalate）维持 SYSTEM_DESIGN 既有，不重裁。

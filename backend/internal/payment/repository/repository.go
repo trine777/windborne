@@ -50,6 +50,13 @@ type Repository interface {
 	// within the grace window) + intent + held lock, one serializable tx.
 	// Empty slot set -> domain.ErrAmountSlotExhausted.
 	InsertIntentWithUSDTLock(ctx context.Context, intent domain.PaymentIntent, base string, grace time.Duration) (domain.PaymentIntent, error)
+	// InsertIntentWithBSCAddress is tx1 of the self-hosted BSC rail: the
+	// same δ allocation plus exclusive deposit-address assignment from the
+	// static pool (an address held by another in-flight usdt_bsc intent is
+	// skipped; the chosen address is persisted in pay_info at tx1 so the
+	// exclusion is visible to concurrent allocations). Pool exhausted ->
+	// domain.ErrAmountSlotExhausted (same 503-busy semantics).
+	InsertIntentWithBSCAddress(ctx context.Context, intent domain.PaymentIntent, base string, grace time.Duration, pool []string) (domain.PaymentIntent, string, error)
 
 	IntentByOrderNo(ctx context.Context, orderNo string) (domain.PaymentIntent, error)
 	IntentByID(ctx context.Context, intentID string) (domain.PaymentIntent, error)

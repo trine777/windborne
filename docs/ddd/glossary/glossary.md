@@ -42,7 +42,7 @@ Identity
 : **context** Account · **synonyms_used_in_wild** 登录方式, login, auth-method · **aliases_forbidden** User (that is Account) · **examples** "link a wallet Identity", "wechat Identity via OAuth openid" · **source_kind** user_testimony (cite=do_not_cite) · **confidence** 0.85
 
 Provider
-: The identity source kind for an Identity: one of `account` (email/phone+password), `wallet` (SIWE/TronLink signature), `wechat` (OAuth).
+: The identity source kind for an Identity: one of `account` (email+password; phone dropped 2026-06-13), `wallet` (SIWE/TronLink signature), `wechat` (OAuth).
 : **context** Account · **synonyms_used_in_wild** 登录渠道, auth provider · **aliases_forbidden** IdentityProvider service (this is a value, not a service) · **examples** "provider=wallet, providerUid=tron:T.." · **source_kind** user_testimony (cite=do_not_cite) · **confidence** 0.85
 
 Credential
