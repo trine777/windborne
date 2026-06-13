@@ -18,7 +18,9 @@ func (p *Pipeline) loadIntake(ctx context.Context, r *run, log *slog.Logger) {
 		log.Warn("attachment fetch failed; forging without user attachments", slog.String("error", err.Error()))
 	} else if len(atts) > 0 {
 		r.attachCtx, r.attachProv = renderAttachments(atts)
-		log.Info("user attachments loaded", slog.Int("count", len(atts)))
+		r.suppliedOre = hasReadableAttachment(atts)
+		log.Info("user attachments loaded", slog.Int("count", len(atts)),
+			slog.Bool("supplied_ore", r.suppliedOre))
 	}
 	if turns, err := p.Control.ClarifyTurns(ctx, r.forgeID); err != nil {
 		log.Warn("clarify history fetch failed; forging without prior answers", slog.String("error", err.Error()))
@@ -70,6 +72,22 @@ func renderAttachments(atts []Attachment) (string, []map[string]any) {
 // AttachmentKindText mirrors the control-plane attachment kind slug so the
 // worker classifies text vs binary without importing nailforge.
 const AttachmentKindText = "text"
+
+// hasReadableAttachment reports whether the user brought at least one
+// machine-readable attachment (text kind with non-empty extracted body).
+// Such an attachment is supplied ore under the transformer paradigm
+// (forge_order_loop_spec §8.3 route 2: the user's own document is the ore);
+// in the upgrade case it carries the mother nail itself. Binary-only
+// attachments do NOT qualify -- the smith cannot transform what it cannot
+// read, so they must not exempt a from-thin-air request.
+func hasReadableAttachment(atts []Attachment) bool {
+	for _, a := range atts {
+		if a.Kind == AttachmentKindText && strings.TrimSpace(a.ExtractedText) != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // renderClarify folds the settled clarify turns into an authoritative
 // intent block and returns how many rounds were already used.

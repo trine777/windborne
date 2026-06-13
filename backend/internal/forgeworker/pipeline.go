@@ -67,6 +67,14 @@ type run struct {
 	// nail manifest so user-brought ore is never silently absorbed.
 	attachCtx  string
 	attachProv []map[string]any
+	// suppliedOre is true when the user brought at least one
+	// machine-readable (text-kind, non-empty) attachment: under the
+	// transformer paradigm that attachment IS supplied ore (the upgrade
+	// case = the mother nail itself, forge_order_loop_spec §8.3 route 2).
+	// It gates the upgrade-with-attachment exemption from a false
+	// insufficient_materials reject (a binary-only attachment the smith
+	// cannot read does NOT count -- it cannot be transformed).
+	suppliedOre bool
 	// clarifyCtx folds the owner's answered clarify turns into the forge
 	// context; clarifyRounds is how many turns were already settled.
 	clarifyCtx    string
@@ -189,8 +197,26 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
 	}
 	verdict := parsePlanVerdict(confirmOut)
+	// Upgrade-with-attachment exemption (forge_order_loop_spec §8.3 route
+	// 2): a substantive user attachment IS supplied ore -- in the upgrade
+	// case it carries the mother nail itself. When the supervisor judges
+	// the YARD ore insufficient but the user brought readable ore of their
+	// own, the request is not forging from thin air, so do not hard-reject
+	// it as insufficient_materials (this also absorbs the mother nail's
+	// dangling self-references to material ids absent from THIS yard -- a
+	// historical provenance note, not a current gap). The plan-coherence
+	// verdict (confirmed) is NOT exempted, and with no readable attachment
+	// the floor holds: no supplied ore + insufficient yard = still reject.
+	materialsSufficient := verdict.MaterialsSufficient
+	attachmentExempt := false
+	if !materialsSufficient && r.suppliedOre {
+		materialsSufficient = true
+		attachmentExempt = true
+		log.Info("insufficient-materials reject exempted: user brought readable ore (upgrade-with-attachment, §8.3 route 2)",
+			slog.Int("yard_gaps", len(verdict.MissingMaterials)))
+	}
 	confirmFlag := ""
-	if verdict.Confirmed && verdict.MaterialsSufficient {
+	if verdict.Confirmed && materialsSufficient {
 		confirmFlag = FlagPlanConfirmed
 	}
 	// Rerank (lenient): inject only the supervisor-selected ore downstream;
@@ -198,7 +224,13 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	// older verdict shapes keep flowing (§9.6).
 	selected, selectionApplied := selectHits(hits, verdict.SelectedMaterials)
 	summary := map[string]any{"confirmed": verdict.Confirmed,
-		"materials_sufficient": verdict.MaterialsSufficient}
+		"materials_sufficient": materialsSufficient}
+	if attachmentExempt {
+		// Surface the override for ops trace: the supervisor said the yard
+		// was short but the user-supplied ore covered it.
+		summary["yard_materials_sufficient"] = verdict.MaterialsSufficient
+		summary["attachment_ore_exempt"] = true
+	}
 	if len(verdict.MissingMaterials) > 0 {
 		summary["missing_materials"] = verdict.MissingMaterials
 	}
@@ -218,8 +250,11 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	// into the same ticket pool). Fire-and-forget: failures WARN only.
 	p.reportMaterialGaps(ctx, r, verdict, log)
 	// Insufficient ore outranks a plan reject (§8.3: re-ore before
-	// re-planning); both paths release with 0 charged.
-	if !verdict.MaterialsSufficient {
+	// re-planning); both paths release with 0 charged. The exemption above
+	// has already cleared the upgrade-with-attachment false negative, so a
+	// reject here means the yard was short AND the user brought no readable
+	// ore -- a genuine from-thin-air request (the "矿很重要，不能凭空生产" floor).
+	if !materialsSufficient {
 		return p.fail(ctx, r, "confirm", "clarifying", "insufficient_materials",
 			fmt.Errorf("supervisor judged the yard ore insufficient to forge; missing: %s",
 				strings.Join(verdict.MissingMaterials, "; ")), log)
@@ -967,8 +1002,9 @@ func (p *Pipeline) confirmPrompt(r *run, spec, materials string) []ChatMessage {
 		{Role: "system", Content: p.systemFor(
 			"You are the plan-confirmation supervisor: judge only, never produce. Apply the operation manual SOP above to judge three things. " +
 				"(1) Plan coherence: the forge spec is coherent with the user's intent, in scope, and carries explicit delivery-form/audience/caliber declarations (no silent defaults). " +
-				"(2) Materials sufficiency: the forge is a transformation -- the smith must not author domain knowledge. Route every item of the spec's required-materials checklist through the manual-sanctioned sources: covered by a retrieved material; or carried by the user's intent text itself (manual precedent: the requirement document is the ore); or pure generic method/structure derivable by the five-step deduction without domain ore (manual precedent: deduction works without yard ore for method-only nails). " +
+				"(2) Materials sufficiency: the forge is a transformation -- the smith must not author domain knowledge. Route every item of the spec's required-materials checklist through the manual-sanctioned sources: covered by a retrieved material; or carried by the user's intent text itself INCLUDING any user-supplied attachments shown in the intent (manual precedent: the requirement document is the ore -- a user attachment is user-brought ore, and in an UPGRADE the attached mother nail/skill IS the substantive ore even when the yard returns nothing on-topic); or pure generic method/structure derivable by the five-step deduction without domain ore (manual precedent: deduction works without yard ore for method-only nails). " +
 				"An item that none of the three routes covers would force the smith to invent domain content: judge materials_sufficient=false and name each gap in missing_materials (what ore the yard needs before this forge can run). " +
+				"Do NOT judge insufficient merely because an attached mother nail cites material ids that are absent from this yard's retrieval set: those are the mother nail's own historical provenance notes, not ore this forge must re-fetch -- the attached body already carries the content. Only judge insufficient when domain content the nail genuinely needs is present in NONE of: the retrieved materials, the user's intent, the user's attachments. " +
 				"(3) Ore selection: the retrieved materials are recall candidates, not a curated set -- list in selected_materials ONLY the ones whose content this forge should actually smelt (id + one-line reason each); the smith will see only your selection, so leave out off-topic or redundant ore and never select what the spec does not need. " +
 				"(4) Gap discovery (report even when you approve): name in material_gaps every quality-source TYPE whose absence from the yard will limit this nail's quality -- e.g. missing positive style-and-voice paradigms, missing chart-construction judgment rules, missing domain caliber anchors. Each entry: domain = a short lowercase domain slug for this intent's field, gap = the missing quality-source type in one phrase, detail = one sentence on why it limits quality. An adequately stocked yard means an empty list -- never invent gaps to fill the field. When you reject for insufficiency, ALSO express each missing_materials item as a material_gaps entry with its domain. " +
 				"Reply JSON {\"plan_verdict\":{\"confirmed\":bool,\"materials_sufficient\":bool,\"missing_materials\":[string],\"selected_materials\":[{\"id\":string,\"reason\":string}],\"material_gaps\":[{\"domain\":string,\"gap\":string,\"detail\":string}],\"reason\":string}}. phase=confirm")},

@@ -149,6 +149,16 @@ nail（领域断言全部可溯源至注入原料或用户 intent；凭空领域
 - 解析姿态沿用既有 lenient 口径：confirm 输出非 JSON 时按显式 token 判（`PLAN_REJECT`/`MATERIALS_INSUFFICIENT`），缺省放行——与 auditVerdict 同型。
 - fail_reason 闭集扩 1: `insufficient_materials`（R3 受控扩展，纯应用层语义，无 DDL CHECK）。
 
+#### 8.3.1 升级场景·附件自带原料豁免（2026-06-13 钉升级实测病根修复）
+
+> 病根（带附件钉升级实测）：母本钉作为文本附件带入，正文 Provenance 段引用了**本料场不存在**的 material id（历史溯源痕迹）；confirm 监工把这种「悬空自引用」当成硬缺料、并按「必须有外部 ore 背书」严格门槛把**已自带充足原料的升级请求**误判 `materials_sufficient=false` → 假性 `insufficient_materials` 驳回。同账号同料场收敛诉求后即通过，证明料够。
+
+- **route 2 显式纳入用户附件**：§8.3 充分度三路线中的「用户 intent 正文自带」**显式包含用户上传的附件**——附件 = 用户带入的原料（§12.1），升级场景下**附带的母本钉本身就是实质原料**，即便料场对该意图零命中也成立。confirm prompt 已显式登记此口径（system 文案含 "user-supplied attachments" / "the attached mother nail/skill IS the substantive ore"）。
+- **悬空自引用不算硬 gap**：母本钉正文引用本料场缺失的 material id 是该母本的历史 provenance，不是本次锻造要重取的料——confirm prompt 显式要求「不得仅因附带母本引用了本料场缺失的 id 就判缺料」（"historical provenance notes, not ore this forge must re-fetch"）。
+- **Go 兜底豁免（确定性、可单测）**：worker `loadIntake` 记 `run.suppliedOre`（存在至少一条 `kind=text` 且抽取正文非空的可机读附件即真；二进制附件不算——铁匠读不了的内容不能当原料）。confirm 解析后：`materials_sufficient=false && suppliedOre` → 豁免（视为充分，置 `plan_confirmed`，confirm summary 记 `attachment_ore_exempt=true` + `yard_materials_sufficient=false` 供 ops 溯源），**料场缺口仍按 §10.2 上报为质量信号**（不丢补矿需求）。`confirmed=false`（计划不连贯）**不豁免**——监工不形同虚设。
+- **底线不破（"矿很重要，不能凭空生产"）**：无可机读附件 + 料场无对口命中 → `suppliedOre=false` → 豁免不触发，仍 `fail_release(insufficient_materials)` 扣 0。即「真凭空」定义 = 无附件 ∧ 料场无命中，与站主底线一致。
+- 回归单测（forgeworker/pipeline_test.go）：`TestPipelineAttachmentOreExemptsInsufficientReject`（带附件母本+监工恒判缺料→放行 commit）、`TestPipelineDanglingMotherNailRefNotInsufficient`（附件含悬空引用→不驳料、缺口仍上报）、`TestPipelineNoAttachmentInsufficientStillRejects`（无附件+空料场→仍 insufficient 驳回扣 0、不进火）。
+
 ### 8.4 materials 表治理增量（forge/0004）
 
 ```
@@ -439,6 +449,7 @@ skills/<forge_id>/            ← MinIO 前缀（= 解包后的项目文件夹�
   - `kind=text` → 上传时抽取正文存 `forge_attachments.extracted_text`（上限 `attachmentTextCap` 截断），worker 读取后注入 **wind / materials / confirm / fire** 的 prompt 上下文（标「用户附件原料」段，供意图解析、检索词扩展、转换引用）。
   - `kind=binary` → **不假装机读**（当前 LLM 不解析）；仅携元信息（filename/content_type/size），prompt 中登记「用户提供二进制附件 <name>（未机读）」。
 - **provenance（不无声吞掉）**：nail `manifest.json` 增 `user_attachments` 段，逐项 `{filename, content_type, kind, size_bytes, machine_read:true|false}`——`kind=text` 标 `machine_read=true`、`kind=binary` 标 `false`。fire 转换若引用附件内容，Provenance 溯源表（§8.4）记 `[source: user_attachment <filename>]`，与原料矿 `[source: material <id>]` 并列。
+- **附件即原料、计入充分度**：可机读（`kind=text` 且正文非空）附件在 confirm 充分度判定中算「用户自带原料」（§8.3 route 2 / §8.3.1）——升级场景母本钉自带即足，confirm 不得因「料场无外部 ore」对自带料的请求假性驳回；二进制附件读不了不计入。
 - **鉴权/隔离**：附件归属上传账户；`GET/DELETE /v1/forge/attachments` 与 worker 读取均按 `account_id` 软隔离，越权统一 `404`（不泄存在性）；仅未绑定附件可删（已绑定附件随炉次留痕）。
 
 ### 12.2 意图澄清（§B · 复活 OPEN_ISSUES §4 deferred 的 clarify，poll 形态）

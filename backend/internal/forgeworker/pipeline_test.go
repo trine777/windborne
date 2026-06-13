@@ -813,6 +813,122 @@ func TestPipelineInsufficientMaterialsRejectsBeforeFire(t *testing.T) {
 	}
 }
 
+// TestPipelineAttachmentOreExemptsInsufficientReject pins the
+// upgrade-with-attachment exemption (forge_order_loop_spec §8.3 route 2):
+// when the supervisor judges the YARD ore insufficient but the user
+// brought a readable (text) attachment -- the upgrade case where that
+// attachment is the mother nail itself -- the forge is NOT from thin air,
+// so it must NOT hard-reject as insufficient_materials. The forge proceeds
+// to commit and the confirm summary records the override for ops trace.
+func TestPipelineAttachmentOreExemptsInsufficientReject(t *testing.T) {
+	control := newFakeControl("paid")
+	control.attachments = []Attachment{
+		{ID: "att-1", Filename: "mother_nail.md", ContentType: "text/markdown", Kind: "text",
+			SizeBytes: 64, ExtractedText: "# Mother nail SKILL.md\nupgrade this skill with a tighter acceptance gate."},
+	}
+	// Supervisor always judges the yard ore insufficient.
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{InsufficientFirst: 100})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	// The forge proceeded past confirm and committed -- no false reject.
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("attachment ore must let the forge proceed, bills = %v, want [commit]", got)
+	}
+	if fail := control.terminalFail(); fail != nil {
+		t.Fatalf("must not terminally fail with an attachment, got %+v", fail)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if !strings.Contains(trace, "fire/ok") || !strings.Contains(trace, "engrave/ok") {
+		t.Fatalf("forge must reach fire/engrave after exemption: %s", trace)
+	}
+	if flags := control.flags(); !flags[FlagPlanConfirmed] {
+		t.Fatalf("plan_confirmed must be set on the exempted path")
+	}
+	// The confirm summary records the override (yard short, attachment covered).
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	found := false
+	for _, p := range control.phases {
+		if p.Node == "confirm" && p.State == "ok" && p.Summary != nil {
+			exempt, _ := p.Summary["attachment_ore_exempt"].(bool)
+			yard, hasYard := p.Summary["yard_materials_sufficient"].(bool)
+			suff, _ := p.Summary["materials_sufficient"].(bool)
+			if exempt && hasYard && !yard && suff {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("confirm summary must record attachment_ore_exempt + yard_materials_sufficient=false + materials_sufficient=true")
+	}
+}
+
+// TestPipelineDanglingMotherNailRefNotInsufficient pins the second arm of
+// the fix: an attached mother nail whose body cites material ids absent
+// from THIS yard's retrieval set is a historical-provenance note, never a
+// current gap -- the forge must not reject for it. The supervisor's
+// missing-ore list is still folded into the §10.2 gap pool as a quality
+// signal even though the forge proceeds.
+func TestPipelineDanglingMotherNailRefNotInsufficient(t *testing.T) {
+	control := newFakeControl("paid")
+	control.attachments = []Attachment{
+		{ID: "att-1", Filename: "mother_nail.md", ContentType: "text/markdown", Kind: "text",
+			SizeBytes: 128, ExtractedText: "# Mother nail\n## Provenance\n[source: material 1401aeae-dead-beef-0000-000000000000]\n"},
+	}
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{InsufficientFirst: 1})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if fail := control.terminalFail(); fail != nil {
+		t.Fatalf("dangling mother-nail ref must not cause insufficient reject, got %+v", fail)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "commit" {
+		t.Fatalf("bills = %v, want [commit]", got)
+	}
+	// Yard gap still reported (quality signal preserved on the exempt path).
+	if len(control.gapReports) != 1 || len(control.gapReports[0]) != 1 {
+		t.Fatalf("yard gap must still be reported as quality signal, got %+v", control.gapReports)
+	}
+	if gap := control.gapReports[0][0]; !strings.Contains(gap.Gap, "mock missing ore") {
+		t.Fatalf("gap = %+v", gap)
+	}
+}
+
+// TestPipelineNoAttachmentInsufficientStillRejects pins the floor ("矿很
+// 重要，不能凭空生产"): with NO user attachment and a yard the supervisor
+// judges insufficient (no on-topic hit), the forge still hard-rejects with
+// insufficient_materials, releasing the hold with ZERO charged and never
+// entering fire. This is the regression guard the exemption must not erode.
+func TestPipelineNoAttachmentInsufficientStillRejects(t *testing.T) {
+	control := newFakeControl("paid") // no attachments, no materials seeded
+	llm := &countingLLM{inner: &MockDeepSeek{InsufficientFirst: 100}}
+	pipe, _ := newTestPipeline(control, llm)
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := control.bills; len(got) != 1 || got[0] != "release" {
+		t.Fatalf("from-thin-air request must release with 0 charged, bills = %v", got)
+	}
+	fail := control.terminalFail()
+	if fail == nil || fail.FailReason != "insufficient_materials" {
+		t.Fatalf("terminal fail = %+v, want insufficient_materials", fail)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if strings.Contains(trace, "fire/") {
+		t.Fatalf("fire must not run without supplied ore: %s", trace)
+	}
+	if llm.calls != 2 { // wind + confirm only
+		t.Fatalf("llm calls = %d, want 2", llm.calls)
+	}
+	if flags := control.flags(); flags[FlagPlanConfirmed] {
+		t.Fatalf("plan_confirmed must not be set on the floor reject")
+	}
+}
+
 // TestPipelineTransformerContractPins pins the manual-anchored prompt
 // contract vocabulary per node (§8.2): wind's required-materials checklist
 // and material_query line, confirm's sufficiency routing, fire's
@@ -837,7 +953,7 @@ func TestPipelineTransformerContractPins(t *testing.T) {
 	}
 	pins := map[string][]string{
 		"wind":    {"Required materials checklist", "material_query: ", "declare the assumption explicitly", "delivery form (plan vs finished artifact)"},
-		"confirm": {"materials_sufficient", "missing_materials", "judge only, never produce", "must not author domain knowledge"},
+		"confirm": {"materials_sufficient", "missing_materials", "judge only, never produce", "must not author domain knowledge", "user-supplied attachments", "historical provenance"},
 		"fire":    {"Transformer contract", "ONLY permitted sources of domain knowledge", "[source: material <id>]", "Provenance", "Audience layering", "never exclude what a competent baseline would cover", "never implementation convenience"},
 		"earth":   {"Provenance audit", "fabricated ore", "Effectiveness audit", "Audience layering"},
 	}
