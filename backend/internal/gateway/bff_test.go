@@ -69,7 +69,7 @@ func TestRateLimitLoginFamilyIsStricterThanGlobal(t *testing.T) {
 		return rec
 	}
 
-	loginPaths := []string{"/v1/auth/login/password", "/v1/auth/register", "/v1/auth/password/reset", "/v1/auth/password/forgot"}
+	loginPaths := []string{"/v1/auth/login/password", "/v1/auth/register", "/v1/auth/email/verification/start", "/v1/auth/password/reset", "/v1/auth/password/forgot"}
 	for i, path := range loginPaths {
 		rec := send(path)
 		want := http.StatusOK

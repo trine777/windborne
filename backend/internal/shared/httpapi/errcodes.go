@@ -4,33 +4,37 @@ import "net/http"
 
 // Error codes — api_spec §0.1 site-wide closed set.
 const (
-	CodeValidationError       = "ValidationError"
-	CodeAuthFailed            = "AuthFailed"
-	CodeNonceExpired          = "NonceExpired"
-	CodeNonceReplay           = "NonceReplay"
-	CodeErrInsufficient       = "ErrInsufficient"
-	CodeAssetNotEntitled      = "AssetNotEntitled"
-	CodeSkillNotOwned         = "SkillNotOwned"
-	CodeAccountSuspended      = "AccountSuspended"
-	CodeErrNotFound           = "ErrNotFound"
-	CodeProductDelisted       = "ProductDelisted"
-	CodeIdentityConflict      = "IdentityConflict"
-	CodeForgeSessionClosed    = "ForgeSessionClosed"
-	CodeSkillNotForged        = "SkillNotForged"
-	CodeGone                  = "Gone"
-	CodeAssetGone             = "AssetGone"
-	CodeErrTokenBudget        = "ErrTokenBudgetExceeded"
-	CodeErrAmountMismatch     = "ErrAmountMismatch"
-	CodeTooManySessions       = "TooManyActiveSessions"
-	CodeProviderUnavailable   = "ProviderUnavailable"
-	CodeForgeQueueSaturated   = "ForgeQueueSaturated"
-	CodeObjectStoreUnavail    = "ObjectStoreUnavailable"
-	CodeDownloadPending       = "DownloadPending"
-	CodeErrUnknownRes         = "ErrUnknownRes"
-	CodeErrResNotHeld         = "ErrResNotHeld"
-	CodeErrNoFreeQuota        = "ErrNoFreeQuota"
-	CodeErrAmountSlotExhaust  = "ErrAmountSlotExhausted"
-	CodeForbidden             = "Forbidden"
+	CodeValidationError           = "ValidationError"
+	CodeAuthFailed                = "AuthFailed"
+	CodeNonceExpired              = "NonceExpired"
+	CodeNonceReplay               = "NonceReplay"
+	CodeErrInsufficient           = "ErrInsufficient"
+	CodeAssetNotEntitled          = "AssetNotEntitled"
+	CodeSkillNotOwned             = "SkillNotOwned"
+	CodeAccountSuspended          = "AccountSuspended"
+	CodeErrNotFound               = "ErrNotFound"
+	CodeProductDelisted           = "ProductDelisted"
+	CodeIdentityConflict          = "IdentityConflict"
+	CodeForgeSessionClosed        = "ForgeSessionClosed"
+	CodeSkillNotForged            = "SkillNotForged"
+	CodeGone                      = "Gone"
+	CodeAssetGone                 = "AssetGone"
+	CodeErrTokenBudget            = "ErrTokenBudgetExceeded"
+	CodeErrAmountMismatch         = "ErrAmountMismatch"
+	CodeTooManySessions           = "TooManyActiveSessions"
+	CodeProviderUnavailable       = "ProviderUnavailable"
+	CodeForgeQueueSaturated       = "ForgeQueueSaturated"
+	CodeObjectStoreUnavail        = "ObjectStoreUnavailable"
+	CodeDownloadPending           = "DownloadPending"
+	CodeErrUnknownRes             = "ErrUnknownRes"
+	CodeErrResNotHeld             = "ErrResNotHeld"
+	CodeErrNoFreeQuota            = "ErrNoFreeQuota"
+	CodeErrAmountSlotExhaust      = "ErrAmountSlotExhausted"
+	CodeForbidden                 = "Forbidden"
+	CodeEmailUnavailable          = "EmailUnavailable"
+	CodeEmailVerificationRequired = "EmailVerificationRequired"
+	CodeEmailVerificationInvalid  = "EmailVerificationInvalid"
+	CodeEmailVerificationExpired  = "EmailVerificationExpired"
 )
 
 // StatusFor maps error.code -> HTTP status per api_spec §0.1.
@@ -38,9 +42,9 @@ func StatusFor(code string) int {
 	switch code {
 	case CodeDownloadPending:
 		return http.StatusAccepted
-	case CodeValidationError:
+	case CodeValidationError, CodeEmailVerificationRequired:
 		return http.StatusBadRequest
-	case CodeAuthFailed, CodeNonceExpired:
+	case CodeAuthFailed, CodeNonceExpired, CodeEmailVerificationInvalid, CodeEmailVerificationExpired:
 		return http.StatusUnauthorized
 	case CodeErrInsufficient:
 		return http.StatusPaymentRequired
@@ -57,7 +61,7 @@ func StatusFor(code string) int {
 		return http.StatusUnprocessableEntity
 	case CodeTooManySessions:
 		return http.StatusTooManyRequests
-	case CodeProviderUnavailable, CodeForgeQueueSaturated, CodeErrAmountSlotExhaust, CodeObjectStoreUnavail:
+	case CodeProviderUnavailable, CodeForgeQueueSaturated, CodeErrAmountSlotExhaust, CodeObjectStoreUnavail, CodeEmailUnavailable:
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError

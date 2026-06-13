@@ -54,6 +54,7 @@ const AUTH_WHITELIST: RegExp[] = [
   /^\/v1\/auth\/refresh$/,
   /^\/v1\/auth\/login\//,
   /^\/v1\/auth\/register$/,
+  /^\/v1\/auth\/email\/verification\/start$/,
   /^\/v1\/auth\/logout$/,
   /^\/v1\/auth\/password\/reset$/, // ✅裁决 M5
 ];

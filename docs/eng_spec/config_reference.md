@@ -28,7 +28,7 @@
 |---|---|---|
 | WeChat 官方 CNY | `WECHATPAY_MCHID` / `WECHATPAY_APPID` / `WECHATPAY_MCH_SERIAL` / `WECHATPAY_MCH_PRIVATE_KEY` / `WECHATPAY_APIV3_KEY` / `WECHATPAY_WXPUB_KEY` / `WECHATPAY_WXPUB_KEY_ID` | 七键全空时官方微信通道休眠；任一已填但不全时启动拒绝；当前上线不再把 V免签作为必须前置。 |
 | BTCPay / USDT-TRON | `BTCPAY_URL` / `BTCPAY_STORE_ID` / `BTCPAY_API_KEY` / `BTCPAY_WEBHOOK_SECRET` | 未配齐时 TRON USDT 通道休眠/不可下单；`ENV=prod` 严格模式下按 payment 配置校验拒启。 |
-| SMTP | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 未配置时邮件找回通道不可用；dev 可日志降级，prod 严格模式不得把重置码落日志。 |
+| SMTP | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证与邮件找回共同依赖；未配置时注册验证码 start 返回 `503 EmailUnavailable`，找回链维持防枚举 200 但不发信；dev 可日志降级，prod 不落验证码日志。 |
 | Discord 告警 | `DISCORD_WEBHOOK_URL` | 未配置时 alertmanager 不启用，业务服务不因此强停；填入后单独重启 alertmanager 并实测。 |
 | USDT-BSC | `BSC_RPC_URL` / `BSC_USDT_ADDRESSES` / `BSC_USDT_CONTRACT` / `BSC_CONFIRMATIONS` | `BSC_RPC_URL` 与 `BSC_USDT_ADDRESSES` 未同时配置时 BSC 轨休眠；用户选择 BSC 时返回 ProviderUnavailable/503。 |
 
@@ -114,11 +114,11 @@
 | `NONCE_TTL` | `5m` | | account | 钱包登录 challenge nonce，单次消费（ConsumeOnce）；handoffs 残差 4 deferred 项就此落键 | S6 + HF§4-4 |
 | `RESERVATION_TTL` | `15m` | | account | 预留 TTL，sweeper 过期释放并发 `CreditsReleased{cause=ttl_sweep}`；✅④C19 裁决: 不上续约，15m 覆盖 p95，接受偶发 ttl_release | SD④C19 + NF§7.1 |
 | `RESET_TOKEN_TTL` | `30m` | | account | 密码找回一次性令牌时效（O10 operator 签发 + S11.2 邮箱自助链共用） | O10/S11 |
-| `SMTP_HOST` | — | prod ✅ | account | 邮箱自助找回发信通道（S11.2）；dev 未配置 → 重置码落 INFO 日志（仅 dev，prod 永不落日志） | S11 |
+| `SMTP_HOST` | — | 开门营业 P0 | account | 邮箱验证码/找回共同发信通道（S11.2/S11.3）；dev 未配置 → 验证码/重置码落 INFO 日志；prod 未配置 → 注册验证码 start 返回 `EmailUnavailable`，prod 永不落码日志 | S11 |
 | `SMTP_PORT` | `587` | | account | STARTTLS | S11 |
-| `SMTP_USER` | — | prod ✅ | account | 发信账号 | S11 |
-| `SMTP_PASS` | — | prod ✅ | account | 发信密码/授权码 | S11 |
-| `SMTP_FROM` | — | prod ✅ | account | From 头；缺省取 `SMTP_USER` | S11 |
+| `SMTP_USER` | — | 开门营业 P0 | account | 发信账号 | S11 |
+| `SMTP_PASS` | — | 开门营业 P0 | account | 发信密码/授权码 | S11 |
+| `SMTP_FROM` | — | 开门营业 P0 | account | From 头；缺省取 `SMTP_USER` | S11 |
 
 ## 7. commerce（:8082）
 
@@ -286,7 +286,7 @@
 | `DEEPSEEK_KEYS` | 低额度独立 key | GL-2/GL-3 真实推理；与生产 key 池隔离 |
 | `BTCPAY_BASE_URL` / `BTCPAY_API_KEY` / `BTCPAY_WEBHOOK_SECRET` | **testnet** 实例 | GL-1/GL-4 USDT 轨 |
 | `VMQ_BASE_URL` / `VMQ_KEY` | 测试收款通道 | GL-1 微信轨（配合 staging-only 低价测试商品，§8.2） |
-| `SMTP_*` 五键 | 可指生产同源或测试邮箱 | 找回邮件链路验证 |
+| `SMTP_*` 五键 | 可指生产同源或测试邮箱 | 注册验证码 + 找回邮件链路验证 |
 | `STAGING_BASE_URL` | `http://<host>:8080` | 仅 `staging_goldline.sh` 读取（shell env，不进服务容器） |
 | `DISCORD_WEBHOOK_URL` | **不配**（staging 用 `STAGING_DISCORD_WEBHOOK_URL` 独立键/频道） | staging 通道 = Discord（§8.3）；生产模板不挂载，挂 alertmanager.staging.yml |
 

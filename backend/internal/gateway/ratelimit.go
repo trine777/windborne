@@ -77,10 +77,11 @@ func take(buckets map[string]*bucket, ip string, perMin int, now time.Time) (boo
 }
 
 // isLoginFamily covers the S6 login-family endpoints: login*, register,
-// password/reset and password/forgot (all public credential-guessing /
-// enumeration surfaces; forgot per S11.2).
+// email verification start, password/reset and password/forgot (all
+// public credential-guessing / enumeration surfaces; forgot per S11.2).
 func isLoginFamily(path string) bool {
 	return path == "/v1/auth/register" ||
+		path == "/v1/auth/email/verification/start" ||
 		path == "/v1/auth/password/reset" ||
 		path == "/v1/auth/password/forgot" ||
 		path == "/v1/auth/login" ||

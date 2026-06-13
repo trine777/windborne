@@ -206,7 +206,7 @@ agent / 新人读本服务时,这些是「外部看得见」的稳定词与态:
 > 钱包签名:挑战→签名→verify;`NonceStore.consumeOnce` 在 verify 时烧毁,再 recover signer 校验 `signer==address`。
 > linkIdentity:挑战同登录;冲突守卫在 attach 前 lookup `(provider,providerUid)` owner。
 > ★ B3 收口(2026-06-10):`login/wechat` 标 **P1 deferred** ✅已裁决 见 SECURITY_DESIGN S8/G-67(个人主体拿不到微信开放平台网站应用资质,砍出 v0.2;`identities.provider` CHECK **保留 'wechat' 枚举值**,建表不收窄,P1 启用零迁移,§3.2 不动)。`logout` 为新增端点;`refresh`/`logout` 语义详见下方 issueTokens 块。
-> ★ O10 收口(账号生命周期 ✅已裁决 O10,G-66):v0.2 改密/找回如上两行——`password/change` 成功即**全端登出**(吊销全部 refresh family);找回 = **operator 兜底**:`one_time_token` 仅由 `POST /internal/ops/accounts/:id/reset-credential`(§2.4)签发,**30min TTL、单次消费**,站主人工发给用户(无自助邮件链路)。token 形态:256bit 随机 base64url,库存 sha256 hash,单次+TTL 语义同 §3.7 nonces(存储表 DDL ✅已落 migration_plan §1.11 `one_time_tokens`,本文镜像见 §3.11)。邮箱验证 v0.2 不做;注销不做(ADR-011,suspend 代替 delete)。
+> ★ O10/S11 收口(账号生命周期 ✅已裁决):v0.2 改密/找回如上两行——`password/change` 成功即**全端登出**(吊销全部 refresh family);找回 = 邮箱自助链 + operator 兜底:`one_time_token` 可由 `POST /v1/auth/password/forgot` 或 `POST /internal/ops/accounts/:id/reset-credential`(§2.4)签发,**30min TTL、单次消费**。注册 = 邮箱归属验证闭环:`POST /v1/auth/email/verification/start` 签发 6 位验证码（TTL 10min,5 次尝试）到 `email_verification_challenges`，`POST /v1/auth/register` 必带 `email_verification_code` 并同事务消费；SMTP 未配置时 start 返回 `EmailUnavailable`，不绕过验证码。注销不做(ADR-011,suspend 代替 delete)。
 
 **issueTokens — JWT 签发与 refresh 轮换(✅已裁决 见 SECURITY_DESIGN S1/S2)**:上表各登录/注册端点回包的 `{jwt, refresh}` 由本服务 `issueTokens(account_id)` 签发(gateway 只验签,见 §5.3):
 

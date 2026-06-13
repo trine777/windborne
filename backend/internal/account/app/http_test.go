@@ -33,6 +33,20 @@ func newTestServer(t *testing.T) (http.Handler, *MemStore) {
 	return mux, store
 }
 
+func registerBody(email, password, code string) string {
+	return `{"provider":"account","provider_uid":"` + email + `","credential":{"password":"` + password + `"},"email_verification_code":"` + code + `"}`
+}
+
+func verifiedRegister(t *testing.T, mux http.Handler, store Store, email, password string, status int, dst any) {
+	t.Helper()
+	seedEmailVerification(t, store, email, testEmailVerificationCode, time.Now())
+	if dst != nil {
+		postJSONDecode(t, mux, "/v1/auth/register", registerBody(email, password, testEmailVerificationCode), status, dst)
+		return
+	}
+	postJSON(t, mux, "/v1/auth/register", registerBody(email, password, testEmailVerificationCode), status)
+}
+
 func TestWalletHandlersReserveCreditCommitAndIdempotency(t *testing.T) {
 	mux, _ := newTestServer(t)
 
@@ -82,10 +96,10 @@ func TestFreeReservationReleaseDoesNotConsumeQuotaOverHTTP(t *testing.T) {
 }
 
 func TestAuthRegisterLoginRefreshLogoutAndPasswordChange(t *testing.T) {
-	mux, _ := newTestServer(t)
+	mux, store := newTestServer(t)
 
 	var registered map[string]any
-	postJSONDecode(t, mux, "/v1/auth/register", `{"provider":"account","provider_uid":"alice@example.com","credential":{"password":"old-password"}}`, http.StatusCreated, &registered)
+	verifiedRegister(t, mux, store, "alice@example.com", "old-password", http.StatusCreated, &registered)
 	if registered["account_id"] == "" || registered["jwt"] == "" || registered["refresh"] == "" {
 		t.Fatalf("registered response = %#v", registered)
 	}
@@ -93,7 +107,7 @@ func TestAuthRegisterLoginRefreshLogoutAndPasswordChange(t *testing.T) {
 	refresh1 := registered["refresh"].(string)
 
 	// duplicate identity -> 409 IdentityConflict
-	postJSON(t, mux, "/v1/auth/register", `{"provider":"account","provider_uid":"alice@example.com","credential":{"password":"other-password"}}`, http.StatusConflict)
+	postJSON(t, mux, "/v1/auth/register", registerBody("alice@example.com", "other-password", testEmailVerificationCode), http.StatusConflict)
 
 	var login map[string]any
 	postJSONDecode(t, mux, "/v1/auth/login/password", `{"provider_uid":"alice@example.com","password":"old-password"}`, http.StatusOK, &login)
@@ -139,7 +153,7 @@ func TestRegistrationEmitsOutboxEventsAndWallet(t *testing.T) {
 	mux, store := newTestServer(t)
 
 	var registered map[string]any
-	postJSONDecode(t, mux, "/v1/auth/register", `{"provider":"account","provider_uid":"bob@example.com","credential":{"password":"bob-password-1"}}`, http.StatusCreated, &registered)
+	verifiedRegister(t, mux, store, "bob@example.com", "bob-password-1", http.StatusCreated, &registered)
 	accountID := registered["account_id"].(string)
 
 	var bal map[string]any
@@ -154,11 +168,18 @@ func TestRegistrationEmitsOutboxEventsAndWallet(t *testing.T) {
 	}
 }
 
+func TestRegisterRequiresEmailVerificationOverHTTP(t *testing.T) {
+	mux, _ := newTestServer(t)
+	postJSON(t, mux, "/v1/auth/register", `{"provider":"account","provider_uid":"need-code@example.com","credential":{"password":"need-code-pass"}}`, http.StatusBadRequest)
+	postJSON(t, mux, "/v1/auth/register", registerBody("need-code@example.com", "need-code-pass", "000000"), http.StatusUnauthorized)
+	postJSON(t, mux, "/v1/auth/email/verification/start", `{"email":"need-code@example.com"}`, http.StatusServiceUnavailable)
+}
+
 // S11.2: past field validation, forgot is indistinguishable for known
 // email / unknown email / non-email identifiers — always 200 {}.
 func TestPasswordForgotAlwaysAnswers200(t *testing.T) {
-	mux, _ := newTestServer(t)
-	postJSON(t, mux, "/v1/auth/register", `{"provider":"account","provider_uid":"gail@example.com","credential":{"password":"gail-password"}}`, http.StatusCreated)
+	mux, store := newTestServer(t)
+	verifiedRegister(t, mux, store, "gail@example.com", "gail-password", http.StatusCreated, nil)
 
 	postJSON(t, mux, "/v1/auth/password/forgot", `{"provider_uid":"gail@example.com"}`, http.StatusOK)
 	postJSON(t, mux, "/v1/auth/password/forgot", `{"provider_uid":"nobody@example.com"}`, http.StatusOK)
@@ -167,10 +188,10 @@ func TestPasswordForgotAlwaysAnswers200(t *testing.T) {
 }
 
 func TestOpsEndpointsRequireNoteAndWork(t *testing.T) {
-	mux, _ := newTestServer(t)
+	mux, store := newTestServer(t)
 
 	var registered map[string]any
-	postJSONDecode(t, mux, "/v1/auth/register", `{"provider":"account","provider_uid":"carol@example.com","credential":{"password":"carol-password"}}`, http.StatusCreated, &registered)
+	verifiedRegister(t, mux, store, "carol@example.com", "carol-password", http.StatusCreated, &registered)
 	accountID := registered["account_id"].(string)
 
 	// note is mandatory on every ops POST.

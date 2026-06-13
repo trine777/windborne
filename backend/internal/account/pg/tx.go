@@ -284,6 +284,71 @@ func (t *pgTx) ConsumeOneTimeToken(ctx context.Context, id string, now time.Time
 	return nil
 }
 
+// ---- email verification challenges ----
+
+func (t *pgTx) InsertEmailVerificationChallenge(ctx context.Context, c domain.EmailVerificationChallenge) error {
+	_, err := t.tx.Exec(ctx,
+		`INSERT INTO email_verification_challenges
+		   (id, email, code_hash, purpose, issued_at, expires_at, attempts, consumed_at, request_ip)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		c.ID, c.Email, c.CodeHash, c.Purpose, c.IssuedAt, c.ExpiresAt, c.Attempts, c.ConsumedAt, c.RequestIP)
+	return translate(err)
+}
+
+func (t *pgTx) LatestEmailVerificationChallenge(ctx context.Context, email, purpose string) (domain.EmailVerificationChallenge, error) {
+	var c domain.EmailVerificationChallenge
+	err := t.tx.QueryRow(ctx,
+		`SELECT id, email, code_hash, purpose, issued_at, expires_at, attempts, consumed_at, request_ip
+		   FROM email_verification_challenges
+		  WHERE email = $1 AND purpose = $2
+		  ORDER BY issued_at DESC, id DESC
+		  LIMIT 1`, email, purpose).
+		Scan(&c.ID, &c.Email, &c.CodeHash, &c.Purpose, &c.IssuedAt, &c.ExpiresAt, &c.Attempts, &c.ConsumedAt, &c.RequestIP)
+	return c, translate(err)
+}
+
+func (t *pgTx) FindEmailVerificationChallengeByHash(ctx context.Context, codeHash, purpose string) (domain.EmailVerificationChallenge, error) {
+	var c domain.EmailVerificationChallenge
+	err := t.tx.QueryRow(ctx,
+		`SELECT id, email, code_hash, purpose, issued_at, expires_at, attempts, consumed_at, request_ip
+		   FROM email_verification_challenges
+		  WHERE code_hash = $1 AND purpose = $2`, codeHash, purpose).
+		Scan(&c.ID, &c.Email, &c.CodeHash, &c.Purpose, &c.IssuedAt, &c.ExpiresAt, &c.Attempts, &c.ConsumedAt, &c.RequestIP)
+	return c, translate(err)
+}
+
+func (t *pgTx) IncrementEmailVerificationAttempts(ctx context.Context, id string) error {
+	tag, err := t.tx.Exec(ctx,
+		`UPDATE email_verification_challenges SET attempts = attempts + 1 WHERE id = $1`, id)
+	if err != nil {
+		return translate(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return app.ErrNotFound
+	}
+	return nil
+}
+
+func (t *pgTx) ConsumeEmailVerificationChallenge(ctx context.Context, id string, now time.Time) error {
+	tag, err := t.tx.Exec(ctx,
+		`UPDATE email_verification_challenges SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL`, id, now)
+	if err != nil {
+		return translate(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return app.ErrNotFound
+	}
+	return nil
+}
+
+func (t *pgTx) CountRecentEmailVerificationByIP(ctx context.Context, requestIP string, since time.Time) (int, error) {
+	var n int
+	err := t.tx.QueryRow(ctx,
+		`SELECT count(*) FROM email_verification_challenges
+		  WHERE request_ip = $1 AND issued_at >= $2`, requestIP, since).Scan(&n)
+	return n, translate(err)
+}
+
 // ---- outbox ----
 
 func (t *pgTx) AppendOutbox(ctx context.Context, eventID, aggregateID, eventType string, payload any, occurredAt time.Time) error {

@@ -150,7 +150,7 @@ Business rules (← DDD): `unique(provider,provider_uid)`; nonce single-use anti
 account's identity → 409 (no silent merge); same-account link → idempotent 200; suspended cannot authenticate.
 账号生命周期（O10 ✅已裁决）: `password_change` = 验旧 → argon2id 写新 → **吊销全部 refresh family**；找回 = operator
 兜底（`POST /internal/ops/accounts/:id/reset-credential {note}` → `one_time_token(30min)` 站主人工发给用户 →
-`POST /v1/auth/password/reset`）；邮箱验证 v0.2 不做；注销不做（ADR-011）；suspend/unsuspend = operator 动作（api_spec §9）。
+`POST /v1/auth/password/reset`）；注册邮箱归属验证走 `email_verification_challenges` + `email_verification_code`（SECURITY_DESIGN S11.3）；注销不做（ADR-011）；suspend/unsuspend = operator 动作（api_spec §9）。
 
 ### 4.2 wallet_service (writes)
 | use_case | tx | idempotency | error_codes | auth |

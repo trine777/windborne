@@ -126,6 +126,7 @@ describe("D2 auth：refresh 轮换语义 + 登录场景", () => {
         provider: "account",
         provider_uid: uid,
         credential: { password: "long-enough-pass" },
+        email_verification_code: "123456",
       });
       expect(bad.status).toBe(400);
       expect((await bad.json()).error.code).toBe("ValidationError");
@@ -136,6 +137,7 @@ describe("D2 auth：refresh 轮换语义 + 登录场景", () => {
       provider: "password",
       provider_uid: "alice@example.com",
       credential: { password: "long-enough-pass" },
+      email_verification_code: "123456",
     });
     expect(badProvider.status).toBe(400);
     expect((await badProvider.json()).error.code).toBe("ValidationError");
@@ -144,6 +146,7 @@ describe("D2 auth：refresh 轮换语义 + 登录场景", () => {
       provider: "account",
       provider_uid: "alice@example.com",
       credential: { password: "long-enough-pass" },
+      email_verification_code: "123456",
     });
     expect(ok.status).toBe(201);
 
@@ -151,9 +154,27 @@ describe("D2 auth：refresh 轮换语义 + 登录场景", () => {
       provider: "account",
       provider_uid: "taken@example.com",
       credential: { password: "long-enough-pass" },
+      email_verification_code: "123456",
     });
     expect(conflict.status).toBe(409);
     expect((await conflict.json()).error.code).toBe("IdentityConflict");
+
+    const missingCode = await post("/v1/auth/register", {
+      provider: "account",
+      provider_uid: "need-code@example.com",
+      credential: { password: "long-enough-pass" },
+    });
+    expect(missingCode.status).toBe(400);
+    expect((await missingCode.json()).error.code).toBe("EmailVerificationRequired");
+
+    const badCode = await post("/v1/auth/register", {
+      provider: "account",
+      provider_uid: "need-code@example.com",
+      credential: { password: "long-enough-pass" },
+      email_verification_code: "000000",
+    });
+    expect(badCode.status).toBe(401);
+    expect((await badCode.json()).error.code).toBe("EmailVerificationInvalid");
   });
 
   it("忘记密码恒 200 防枚举（✅R2-3）：已注册/未注册/非邮箱标识同形", async () => {

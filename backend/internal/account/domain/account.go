@@ -65,6 +65,21 @@ type OneTimeToken struct {
 	ConsumedAt *time.Time
 }
 
+// EmailVerificationChallenge proves ownership of an email address before
+// account registration. The plaintext code is delivered once and only its
+// hash is stored.
+type EmailVerificationChallenge struct {
+	ID         string
+	Email      string
+	CodeHash   string
+	Purpose    string // register_verify
+	IssuedAt   time.Time
+	ExpiresAt  time.Time
+	Attempts   int
+	ConsumedAt *time.Time
+	RequestIP  string
+}
+
 // Nonce is the wallet-login challenge (ConsumeOnce semantics).
 type Nonce struct {
 	Address    string

@@ -88,6 +88,14 @@ type Tx interface {
 	FindOneTimeTokenByHash(ctx context.Context, tokenHash string) (domain.OneTimeToken, error)
 	ConsumeOneTimeToken(ctx context.Context, id string, now time.Time) error
 
+	// email verification challenges (registration)
+	InsertEmailVerificationChallenge(ctx context.Context, c domain.EmailVerificationChallenge) error
+	LatestEmailVerificationChallenge(ctx context.Context, email, purpose string) (domain.EmailVerificationChallenge, error)
+	FindEmailVerificationChallengeByHash(ctx context.Context, codeHash, purpose string) (domain.EmailVerificationChallenge, error)
+	IncrementEmailVerificationAttempts(ctx context.Context, id string) error
+	ConsumeEmailVerificationChallenge(ctx context.Context, id string, now time.Time) error
+	CountRecentEmailVerificationByIP(ctx context.Context, requestIP string, since time.Time) (int, error)
+
 	// outbox (same tx as the state change)
 	AppendOutbox(ctx context.Context, eventID, aggregateID, eventType string, payload any, occurredAt time.Time) error
 }

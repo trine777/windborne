@@ -119,7 +119,7 @@ func TestWalletLoginEVMEndToEnd(t *testing.T) {
 	}
 
 	// Register a wallet identity then log in with a fresh challenge.
-	if _, _, err := auth.Register(ctx, domain.ProviderWallet, address, ""); err != nil {
+	if _, _, err := auth.Register(ctx, domain.ProviderWallet, address, "", ""); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	nonce, message, _, err = auth.WalletChallenge(ctx, address, ChainEVM)
@@ -143,10 +143,7 @@ func TestBindWalletIdentity(t *testing.T) {
 	ctx := context.Background()
 	priv, address := evmTestKey(t)
 
-	account, _, err := auth.Register(ctx, domain.ProviderAccount, "bind@example.com", "bind-password")
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
+	account, _ := registerAccountForTest(t, auth, "bind@example.com", "bind-password")
 
 	challenge := func() (string, string) {
 		nonce, message, _, err := auth.WalletChallenge(ctx, address, ChainEVM)
@@ -182,10 +179,7 @@ func TestBindWalletIdentity(t *testing.T) {
 	}
 
 	// One address, one account: a second account hits IdentityConflict.
-	other, _, err := auth.Register(ctx, domain.ProviderAccount, "other@example.com", "other-password")
-	if err != nil {
-		t.Fatalf("register other: %v", err)
-	}
+	other, _ := registerAccountForTest(t, auth, "other@example.com", "other-password")
 	nonce, message = challenge()
 	if _, err := auth.BindWalletIdentity(ctx, other.ID, address, ChainEVM, nonce, evmSign(t, priv, message)); !errors.Is(err, ErrIdentityConflict) {
 		t.Fatalf("conflict bind = %v, want ErrIdentityConflict", err)
@@ -204,10 +198,7 @@ func TestBindWalletIdentitySuspendedAccount(t *testing.T) {
 	ctx := context.Background()
 	priv, address := evmTestKey(t)
 
-	account, _, err := auth.Register(ctx, domain.ProviderAccount, "susp@example.com", "susp-password")
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
+	account, _ := registerAccountForTest(t, auth, "susp@example.com", "susp-password")
 	if _, err := auth.SetAccountStatus(ctx, account.ID, domain.AccountStatusSuspended); err != nil {
 		t.Fatalf("suspend: %v", err)
 	}
@@ -224,15 +215,13 @@ func TestBindWalletIdentitySuspendedAccount(t *testing.T) {
 // the gateway-injected X-Account-Id binds the address; a second
 // account answers 409 IdentityConflict; provider != wallet -> 422.
 func TestBindIdentityHTTP(t *testing.T) {
-	mux, _ := newTestServer(t)
+	mux, store := newTestServer(t)
 	ctx := context.Background()
 	_ = ctx
 	priv, address := evmTestKey(t)
 
 	var reg map[string]any
-	postJSONDecode(t, mux, "/v1/auth/register",
-		`{"provider":"account","provider_uid":"http-bind@example.com","credential":{"password":"http-bind-password"}}`,
-		201, &reg)
+	verifiedRegister(t, mux, store, "http-bind@example.com", "http-bind-password", 201, &reg)
 	accountID := reg["account_id"].(string)
 
 	var ch map[string]any
@@ -251,9 +240,7 @@ func TestBindIdentityHTTP(t *testing.T) {
 
 	// conflict from another account
 	var reg2 map[string]any
-	postJSONDecode(t, mux, "/v1/auth/register",
-		`{"provider":"account","provider_uid":"http-bind2@example.com","credential":{"password":"http-bind-password"}}`,
-		201, &reg2)
+	verifiedRegister(t, mux, store, "http-bind2@example.com", "http-bind-password", 201, &reg2)
 	var ch2 map[string]any
 	postJSONDecode(t, mux, "/v1/auth/login/wallet/challenge",
 		`{"address":"`+address+`","chain":"evm"}`, 200, &ch2)

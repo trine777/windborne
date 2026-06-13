@@ -1,5 +1,6 @@
-// Password-reset mail delivery (SECURITY_DESIGN S11.2): SMTP in prod,
-// INFO-log fallback in dev, fail-closed stub when nothing is wired.
+// Password-reset and registration-verification mail delivery
+// (SECURITY_DESIGN S11.2/S11.3): SMTP in prod, INFO-log fallback in dev,
+// fail-closed stub when nothing is wired.
 package app
 
 import (
@@ -13,10 +14,11 @@ import (
 	"time"
 )
 
-// Mailer delivers the password-reset one_time_token to the account's
-// email identity. Implementations must never log the token in prod.
+// Mailer delivers account email codes. Implementations must never log
+// the token/code in prod.
 type Mailer interface {
 	SendPasswordReset(ctx context.Context, to, token string, expiresAt time.Time) error
+	SendEmailVerification(ctx context.Context, to, code string, expiresAt time.Time) error
 }
 
 // SMTPMailer sends through a STARTTLS submission endpoint (S7 keys).
@@ -51,6 +53,28 @@ func (m SMTPMailer) SendPasswordReset(_ context.Context, to, token string, expir
 	return smtp.SendMail(addr, auth, m.From, []string{to}, []byte(msg))
 }
 
+func (m SMTPMailer) SendEmailVerification(_ context.Context, to, code string, expiresAt time.Time) error {
+	subject := mime.QEncoding.Encode("UTF-8", "windborne 邮箱验证码")
+	body := fmt.Sprintf(
+		"你正在注册 windborne 账号。\r\n\r\n邮箱验证码：%s\r\n\r\n请在 %s 前回到 %s/register 填写验证码；验证码 10 分钟内单次有效。\r\n\r\n如果这不是你的操作，忽略本邮件即可。\r\n",
+		code,
+		expiresAt.UTC().Format(time.RFC3339),
+		strings.TrimRight(m.BaseURL, "/"),
+	)
+	msg := strings.Join([]string{
+		"From: " + m.From,
+		"To: " + to,
+		"Subject: " + subject,
+		"MIME-Version: 1.0",
+		"Content-Type: text/plain; charset=UTF-8",
+		"",
+		body,
+	}, "\r\n")
+	addr := fmt.Sprintf("%s:%d", m.Host, m.Port)
+	auth := smtp.PlainAuth("", m.Username, m.Password, m.Host)
+	return smtp.SendMail(addr, auth, m.From, []string{to}, []byte(msg))
+}
+
 // LogMailer is the dev fallback when SMTP is not configured: the reset
 // code lands in the INFO log so the operator can hand it over. Never
 // wired in prod (config.Load fail-fasts on missing SMTP keys there).
@@ -66,10 +90,22 @@ func (m LogMailer) SendPasswordReset(_ context.Context, to, token string, expire
 	return nil
 }
 
+func (m LogMailer) SendEmailVerification(_ context.Context, to, code string, expiresAt time.Time) error {
+	m.Logger.Info("dev email-verification code (SMTP not configured)",
+		slog.String("to", to),
+		slog.String("verification_code", code),
+		slog.Time("expires_at", expiresAt))
+	return nil
+}
+
 // disabledMailer is the fail-safe default: delivery errors out (counted
 // + logged by the caller) while the endpoint stays anti-enumeration 200.
 type disabledMailer struct{}
 
 func (disabledMailer) SendPasswordReset(context.Context, string, string, time.Time) error {
+	return errors.New("mailer not configured")
+}
+
+func (disabledMailer) SendEmailVerification(context.Context, string, string, time.Time) error {
 	return errors.New("mailer not configured")
 }

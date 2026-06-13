@@ -84,7 +84,8 @@
 
 | Method | Path | Auth | Idempotency-Key | tx | Error codes | Req → Resp |
 |---|---|---|---|---|---|---|
-| POST | `/v1/auth/register` | public | `body:provider+provider_uid` (unique floor) | `serializable / single_aggregate` (Account) | `IdentityConflict`, `ValidationError` | `{provider, provider_uid, credential?}` → `201 {account_id, jwt, refresh}`（✅R2-2 / 2026-06-13 修订：`provider=account` 时 `provider_uid` 必须为**邮箱**（手机号已取消），形约束见 SECURITY_DESIGN S11.1，违形 `ValidationError`；登录端点不收紧） |
+| POST | `/v1/auth/email/verification/start` | public | `body:email`（60s 同邮箱重发闸 + IP 简限） | `serializable / single_aggregate` (EmailVerificationChallenge issue) | `ValidationError`, `RateLimited`, `EmailUnavailable` | `{email}` → `200 {masked_email, expires_in:600, resend_after:60}`（✅2026-06-13 注册邮箱归属验证：6 位数字码，TTL 10min，最多 5 次尝试；已注册/未注册响应同形，已注册不发注册码；SMTP 未配置时 fail-closed 返回 `503 EmailUnavailable`） |
+| POST | `/v1/auth/register` | public | `body:provider+provider_uid` (unique floor) | `serializable / single_aggregate` (EmailVerificationChallenge consume + Account) | `IdentityConflict`, `ValidationError`, `EmailVerificationRequired`, `EmailVerificationInvalid`, `EmailVerificationExpired` | `{provider, provider_uid, credential?, email_verification_code}` → `201 {account_id, jwt, refresh}`（✅R2-2 / 2026-06-13 修订：`provider=account` 时 `provider_uid` 必须为**邮箱**且必须先通过邮箱验证码；验证码消费一次性，错/过期/缺失均结构化错误；手机号已取消） |
 | POST | `/v1/auth/login/password` | public | n/a (read-verify) | none | `AuthFailed`, `AccountSuspended` | `{provider_uid, password}` → `200 {jwt, refresh}` |
 | POST | `/v1/auth/login/wallet/challenge` | public | `body:address` (nonce single-use) | `read_committed / single_aggregate` (Nonce issue) | `ValidationError` | `{address, chain}` → `200 {nonce, message, expires_at}`（✅2026-06-13 钱包绑定波：`message` = 服务端构造的规范签名文本 **域名+地址+nonce+过期时间**，verify 侧按同一模板重建后验签；`chain="evm"` 时地址必须为 `0x`+40hex，归一化小写存储） |
 | POST | `/v1/auth/login/wallet/verify` | public | `body:address+nonce` (consumeOnce) | `serializable / single_aggregate` (Nonce consume) | `NonceReplay`, `NonceExpired`, `AuthFailed`, `AccountSuspended` | `{address, chain, nonce, signature}` → `200 {jwt, refresh}`（验签按 `chain` 分派：`evm` = EIP-191 personal_sign secp256k1 ecrecover（MetaMask / 币安 Web3 钱包）；其余回退 v0.2 ed25519 占位；TRON(TronLink) 适配 P1 待补） |
@@ -103,7 +104,7 @@
 >
 > **账号生命周期（✅已裁决 O10，关 G-66）**: v0.2 自助面只有改密（`password/change`）；找回 = operator 兜底
 > （§9.2 `POST /internal/ops/accounts/:id/reset-credential` → 站主人工把 `one_time_token` 发给用户 →
-> `password/reset` 公开端点）；邮箱验证 v0.2 不做；注销不做（ADR-011）；suspend/unsuspend = operator 动作（§9.2）。
+> `password/reset` 公开端点）；注册邮箱归属验证已上线（S11.3）；注销不做（ADR-011）；suspend/unsuspend = operator 动作（§9.2）。
 
 ### 1.2 Wallet (commands + reads) — `reserve/commit/release` is the **only** sync wallet path
 

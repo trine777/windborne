@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math/big"
 	"regexp"
 	"strings"
 	"time"
@@ -33,6 +35,7 @@ type AuthConfig struct {
 	RefreshTTL       time.Duration
 	NonceTTL         time.Duration
 	ResetTokenTTL    time.Duration
+	EmailVerifyTTL   time.Duration
 	PasswordParams   PasswordParams
 	LockoutThreshold int
 	LockoutDuration  time.Duration
@@ -53,6 +56,7 @@ type AuthService struct {
 	refreshTTL      time.Duration
 	nonceTTL        time.Duration
 	resetTokenTTL   time.Duration
+	emailVerifyTTL  time.Duration
 	passwordParams  PasswordParams
 	lockout         *Lockout
 	verifier        SignatureVerifier
@@ -81,6 +85,9 @@ func NewAuthService(store Store, m *Metrics, logger *slog.Logger, cfg AuthConfig
 	if cfg.ResetTokenTTL <= 0 {
 		cfg.ResetTokenTTL = 30 * time.Minute
 	}
+	if cfg.EmailVerifyTTL <= 0 {
+		cfg.EmailVerifyTTL = 10 * time.Minute
+	}
 	if cfg.Verifier == nil {
 		cfg.Verifier = NewChainVerifier()
 	}
@@ -101,6 +108,7 @@ func NewAuthService(store Store, m *Metrics, logger *slog.Logger, cfg AuthConfig
 		refreshTTL:      cfg.RefreshTTL,
 		nonceTTL:        cfg.NonceTTL,
 		resetTokenTTL:   cfg.ResetTokenTTL,
+		emailVerifyTTL:  cfg.EmailVerifyTTL,
 		passwordParams:  normalizePasswordParams(cfg.PasswordParams),
 		lockout:         NewLockout(cfg.LockoutThreshold, cfg.LockoutDuration, now),
 		verifier:        cfg.Verifier,
@@ -111,10 +119,99 @@ func NewAuthService(store Store, m *Metrics, logger *slog.Logger, cfg AuthConfig
 	}
 }
 
+const (
+	emailVerificationPurpose      = "register_verify"
+	emailVerificationCodeAttempts = 5
+	emailVerificationResendAfter  = 60 * time.Second
+	emailVerificationIPWindow     = time.Minute
+	emailVerificationIPMax        = 10
+)
+
+type EmailVerificationStart struct {
+	MaskedEmail string
+	ExpiresIn   int
+	ResendAfter int
+}
+
+// RequestEmailVerification starts the registration email ownership proof.
+// Anti-enumeration: once field validation and delivery availability pass,
+// registered and unregistered emails return the same shape. Existing
+// identities get a decoy challenge row but no mail.
+func (s *AuthService) RequestEmailVerification(ctx context.Context, email, requestIP string) (EmailVerificationStart, error) {
+	email = normalizeEmail(email)
+	if !validAccountProviderUID(email) {
+		return EmailVerificationStart{}, ErrValidation
+	}
+	if !s.mailerAvailable() {
+		return EmailVerificationStart{}, ErrEmailUnavailable
+	}
+	now := s.now()
+	result := EmailVerificationStart{
+		MaskedEmail: maskEmail(email),
+		ExpiresIn:   int(s.emailVerifyTTL.Seconds()),
+		ResendAfter: int(emailVerificationResendAfter.Seconds()),
+	}
+
+	code, err := randomEmailVerificationCode()
+	if err != nil {
+		return EmailVerificationStart{}, err
+	}
+	codeHash := hashEmailVerificationCode(email, emailVerificationPurpose, code)
+	var shouldSend bool
+	expiresAt := now.Add(s.emailVerifyTTL)
+	err = s.store.InTx(ctx, func(tx Tx) error {
+		if latest, err := tx.LatestEmailVerificationChallenge(ctx, email, emailVerificationPurpose); err == nil {
+			if now.Sub(latest.IssuedAt) < emailVerificationResendAfter {
+				return ErrEmailVerificationRateLimited
+			}
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if requestIP != "" {
+			n, err := tx.CountRecentEmailVerificationByIP(ctx, requestIP, now.Add(-emailVerificationIPWindow))
+			if err != nil {
+				return err
+			}
+			if n >= emailVerificationIPMax {
+				return ErrEmailVerificationRateLimited
+			}
+		}
+		_, foundErr := tx.FindIdentity(ctx, domain.ProviderAccount, email)
+		switch {
+		case foundErr == nil:
+			shouldSend = false
+		case errors.Is(foundErr, ErrNotFound):
+			shouldSend = true
+		default:
+			return foundErr
+		}
+		return tx.InsertEmailVerificationChallenge(ctx, domain.EmailVerificationChallenge{
+			ID:        s.newID(),
+			Email:     email,
+			CodeHash:  codeHash,
+			Purpose:   emailVerificationPurpose,
+			IssuedAt:  now,
+			ExpiresAt: expiresAt,
+			RequestIP: requestIP,
+		})
+	})
+	if err != nil {
+		return EmailVerificationStart{}, err
+	}
+	if shouldSend {
+		if err := s.mailer.SendEmailVerification(ctx, email, code, expiresAt); err != nil {
+			s.logger.Error("email-verification mail delivery failed", slog.String("error", err.Error()))
+			return EmailVerificationStart{}, ErrEmailUnavailable
+		}
+	}
+	return result, nil
+}
+
 // Register creates account + identity + credential + wallet
 // (free_forge_quota=1) in one tx with AccountRegistered/IdentityLinked
 // outbox rows. (provider, provider_uid) conflict -> ErrIdentityConflict.
-func (s *AuthService) Register(ctx context.Context, provider, providerUID, password string) (domain.Account, TokenPair, error) {
+func (s *AuthService) Register(ctx context.Context, provider, providerUID, password, emailVerificationCode string) (domain.Account, TokenPair, error) {
+	providerUID = normalizeProviderUID(provider, providerUID)
 	if (provider != domain.ProviderAccount && provider != domain.ProviderWallet) || providerUID == "" {
 		return domain.Account{}, TokenPair{}, ErrValidation
 	}
@@ -125,13 +222,17 @@ func (s *AuthService) Register(ctx context.Context, provider, providerUID, passw
 		// Wallet identities (addresses) are untouched.
 		return domain.Account{}, TokenPair{}, ErrValidation
 	}
+	if provider == domain.ProviderAccount && strings.TrimSpace(emailVerificationCode) == "" {
+		return domain.Account{}, TokenPair{}, ErrEmailVerificationRequired
+	}
 	if password != "" && !validNewPassword(password) {
 		return domain.Account{}, TokenPair{}, ErrValidation
 	}
 
 	var (
-		account domain.Account
-		pair    TokenPair
+		account         domain.Account
+		pair            TokenPair
+		verificationErr error
 	)
 	err := s.store.InTx(ctx, func(tx Tx) error {
 		if _, err := tx.FindIdentity(ctx, provider, providerUID); err == nil {
@@ -140,6 +241,15 @@ func (s *AuthService) Register(ctx context.Context, provider, providerUID, passw
 			return err
 		}
 		now := s.now()
+		if provider == domain.ProviderAccount {
+			if err := s.consumeEmailVerification(ctx, tx, providerUID, emailVerificationCode, now); err != nil {
+				if errors.Is(err, ErrEmailVerificationInvalid) {
+					verificationErr = err
+					return nil
+				}
+				return err
+			}
+		}
 		account = domain.Account{
 			ID:        s.newID(),
 			Status:    domain.AccountStatusActive,
@@ -196,8 +306,36 @@ func (s *AuthService) Register(ctx context.Context, provider, providerUID, passw
 	if err != nil {
 		return domain.Account{}, TokenPair{}, err
 	}
+	if verificationErr != nil {
+		return domain.Account{}, TokenPair{}, verificationErr
+	}
 	s.metrics.Registrations.WithLabelValues(provider).Inc()
 	return account, pair, nil
+}
+
+func (s *AuthService) consumeEmailVerification(ctx context.Context, tx Tx, email, code string, now time.Time) error {
+	challenge, err := tx.LatestEmailVerificationChallenge(ctx, email, emailVerificationPurpose)
+	if errors.Is(err, ErrNotFound) {
+		return ErrEmailVerificationInvalid
+	} else if err != nil {
+		return err
+	}
+	if challenge.ConsumedAt != nil {
+		return ErrEmailVerificationInvalid
+	}
+	if !now.Before(challenge.ExpiresAt) {
+		return ErrEmailVerificationExpired
+	}
+	if challenge.Attempts >= emailVerificationCodeAttempts {
+		return ErrEmailVerificationInvalid
+	}
+	if challenge.CodeHash != hashEmailVerificationCode(email, emailVerificationPurpose, strings.TrimSpace(code)) {
+		if err := tx.IncrementEmailVerificationAttempts(ctx, challenge.ID); err != nil {
+			return err
+		}
+		return ErrEmailVerificationInvalid
+	}
+	return tx.ConsumeEmailVerificationChallenge(ctx, challenge.ID, now)
 }
 
 // LoginPassword verifies credentials behind the S6 lockout gate: 5
@@ -730,6 +868,51 @@ func emailShapedUID(uid string) bool {
 
 func validAccountProviderUID(uid string) bool {
 	return emailShapedUID(uid)
+}
+
+func normalizeProviderUID(provider, uid string) string {
+	if provider == domain.ProviderAccount {
+		return normalizeEmail(uid)
+	}
+	return uid
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func maskEmail(email string) string {
+	local, domainPart, ok := strings.Cut(email, "@")
+	if !ok {
+		return email
+	}
+	switch len(local) {
+	case 0:
+		return "***@" + domainPart
+	case 1:
+		return local + "***@" + domainPart
+	case 2:
+		return local[:1] + "***@" + domainPart
+	default:
+		return local[:1] + "***" + local[len(local)-1:] + "@" + domainPart
+	}
+}
+
+func hashEmailVerificationCode(email, purpose, code string) string {
+	return hashToken(normalizeEmail(email) + "\x00" + purpose + "\x00" + strings.TrimSpace(code))
+}
+
+func randomEmailVerificationCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+func (s *AuthService) mailerAvailable() bool {
+	_, disabled := s.mailer.(disabledMailer)
+	return !disabled
 }
 
 func hashToken(token string) string {

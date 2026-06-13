@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/windborne/backend/internal/account/domain"
@@ -30,6 +31,7 @@ func NewServer(auth *AuthService, wallets *WalletService, store Store, logger *s
 func (s *Server) Install(mux *http.ServeMux) {
 	// §1.1 identity
 	mux.HandleFunc("POST /v1/auth/register", s.register)
+	mux.HandleFunc("POST /v1/auth/email/verification/start", s.emailVerificationStart)
 	mux.HandleFunc("POST /v1/auth/login/password", s.loginPassword)
 	mux.HandleFunc("POST /v1/auth/login/wallet/challenge", s.walletChallenge)
 	mux.HandleFunc("POST /v1/auth/login/wallet/verify", s.walletVerify)
@@ -65,9 +67,14 @@ func (s *Server) Install(mux *http.ServeMux) {
 // ---- request bodies ----
 
 type registerRequest struct {
-	Provider    string          `json:"provider"`
-	ProviderUID string          `json:"provider_uid"`
-	Credential  json.RawMessage `json:"credential"`
+	Provider              string          `json:"provider"`
+	ProviderUID           string          `json:"provider_uid"`
+	Credential            json.RawMessage `json:"credential"`
+	EmailVerificationCode string          `json:"email_verification_code"`
+}
+
+type emailVerificationStartRequest struct {
+	Email string `json:"email"`
 }
 
 type loginPasswordRequest struct {
@@ -146,7 +153,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	password, _ := passwordFromCredential(req.Credential)
-	account, pair, err := s.auth.Register(r.Context(), req.Provider, req.ProviderUID, password)
+	account, pair, err := s.auth.Register(r.Context(), req.Provider, req.ProviderUID, password, req.EmailVerificationCode)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -155,6 +162,23 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		"account_id": account.ID,
 		"jwt":        pair.JWT,
 		"refresh":    pair.Refresh,
+	})
+}
+
+func (s *Server) emailVerificationStart(w http.ResponseWriter, r *http.Request) {
+	var req emailVerificationStartRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	res, err := s.auth.RequestEmailVerification(r.Context(), req.Email, requestIP(r))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"masked_email": res.MaskedEmail,
+		"expires_in":   res.ExpiresIn,
+		"resend_after": res.ResendAfter,
 	})
 }
 
@@ -616,6 +640,16 @@ func accountIDFromRequest(r *http.Request) string {
 	return r.Header.Get("X-Account-Id")
 }
 
+func requestIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		first := strings.TrimSpace(strings.SplitN(xff, ",", 2)[0])
+		if first != "" {
+			return first
+		}
+	}
+	return r.RemoteAddr
+}
+
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		httpapi.ErrorCode(w, httpapi.CodeValidationError, "invalid json body")
@@ -661,6 +695,16 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		httpapi.ErrorCode(w, httpapi.CodeNonceExpired, "nonce expired")
 	case errors.Is(err, ErrAuthFailed):
 		httpapi.ErrorCode(w, httpapi.CodeAuthFailed, "authentication failed")
+	case errors.Is(err, ErrEmailUnavailable):
+		httpapi.ErrorCode(w, httpapi.CodeEmailUnavailable, "email delivery is unavailable")
+	case errors.Is(err, ErrEmailVerificationRequired):
+		httpapi.ErrorCode(w, httpapi.CodeEmailVerificationRequired, "email verification code is required")
+	case errors.Is(err, ErrEmailVerificationInvalid):
+		httpapi.ErrorCode(w, httpapi.CodeEmailVerificationInvalid, "email verification code is invalid")
+	case errors.Is(err, ErrEmailVerificationExpired):
+		httpapi.ErrorCode(w, httpapi.CodeEmailVerificationExpired, "email verification code expired")
+	case errors.Is(err, ErrEmailVerificationRateLimited):
+		httpapi.Error(w, http.StatusTooManyRequests, "RateLimited", "too many verification requests")
 	case errors.Is(err, domain.ErrInsufficient):
 		httpapi.ErrorCode(w, httpapi.CodeErrInsufficient, "insufficient credits")
 	case errors.Is(err, domain.ErrNoFreeQuota):

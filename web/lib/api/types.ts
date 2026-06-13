@@ -18,6 +18,10 @@ export type ApiErrorCode =
   | "AccountSuspended"
   | "ErrNotFound"
   | "IdentityConflict"
+  | "EmailUnavailable"
+  | "EmailVerificationRequired"
+  | "EmailVerificationInvalid"
+  | "EmailVerificationExpired"
   | "ForgeSessionClosed" // clarify 族，v0.2 范围闸外
   | "ClarifyTurnStale" // clarify 族，v0.2 范围闸外
   | "Gone" // clarify 族，v0.2 范围闸外
@@ -65,6 +69,12 @@ export interface AuthTokens {
   jwt: string;
   refresh: string;
   account_id?: string;
+}
+
+export interface EmailVerificationStart {
+  masked_email: string;
+  expires_in: number;
+  resend_after: number;
 }
 
 export interface WalletChallenge {

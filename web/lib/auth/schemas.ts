@@ -28,6 +28,10 @@ export const registerSchema = z
     provider_uid: providerUid,
     credential: password,
     confirm: z.string(),
+    email_verification_code: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "请输入 6 位验证码"),
   })
   .refine((v) => v.confirm === v.credential, {
     path: ["confirm"],

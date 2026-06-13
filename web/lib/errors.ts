@@ -59,6 +59,22 @@ const ERROR_TABLE: Record<string, ErrorViewResult> = {
     message: "该身份已绑定其他账号",
     action: { kind: "login", label: "去登录", href: "/login" },
   },
+  EmailUnavailable: {
+    message: "邮件服务暂未开通，暂时无法发送验证码",
+    action: { kind: "contact", label: "联系站主", href: SITE_CONTACT_MAILTO },
+  },
+  EmailVerificationRequired: {
+    message: "请先获取邮箱验证码",
+    action: { kind: "none" },
+  },
+  EmailVerificationInvalid: {
+    message: "验证码不正确，请核对后再试",
+    action: { kind: "none" },
+  },
+  EmailVerificationExpired: {
+    message: "验证码已过期，请重新发送",
+    action: { kind: "none" },
+  },
   // #8（非错误：按钮态「准备中…」，不弹 toast——hook 内消化，此条仅防御）
   DownloadPending: {
     message: "准备中…",

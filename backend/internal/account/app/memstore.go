@@ -36,6 +36,7 @@ type memState struct {
 	refresh      map[string]domain.RefreshToken
 	nonces       map[string]domain.Nonce // key address\x00value
 	ott          map[string]domain.OneTimeToken
+	emailCodes   map[string]domain.EmailVerificationChallenge
 	outbox       []OutboxRecord
 }
 
@@ -50,6 +51,7 @@ func NewMemStore() *MemStore {
 		refresh:      map[string]domain.RefreshToken{},
 		nonces:       map[string]domain.Nonce{},
 		ott:          map[string]domain.OneTimeToken{},
+		emailCodes:   map[string]domain.EmailVerificationChallenge{},
 	}}
 }
 
@@ -64,6 +66,7 @@ func (s *memState) clone() memState {
 		refresh:      map[string]domain.RefreshToken{},
 		nonces:       map[string]domain.Nonce{},
 		ott:          map[string]domain.OneTimeToken{},
+		emailCodes:   map[string]domain.EmailVerificationChallenge{},
 		outbox:       append([]OutboxRecord(nil), s.outbox...),
 	}
 	for k, v := range s.accounts {
@@ -92,6 +95,9 @@ func (s *memState) clone() memState {
 	}
 	for k, v := range s.ott {
 		out.ott[k] = v
+	}
+	for k, v := range s.emailCodes {
+		out.emailCodes[k] = v
 	}
 	return out
 }
@@ -398,6 +404,78 @@ func (t *memTx) ConsumeOneTimeToken(_ context.Context, id string, now time.Time)
 	token.ConsumedAt = &at
 	t.st.ott[id] = token
 	return nil
+}
+
+// ---- Tx: email verification challenges ----
+
+func (t *memTx) InsertEmailVerificationChallenge(_ context.Context, c domain.EmailVerificationChallenge) error {
+	for _, existing := range t.st.emailCodes {
+		if existing.CodeHash == c.CodeHash {
+			return ErrDuplicate
+		}
+	}
+	t.st.emailCodes[c.ID] = c
+	return nil
+}
+
+func (t *memTx) LatestEmailVerificationChallenge(_ context.Context, email, purpose string) (domain.EmailVerificationChallenge, error) {
+	var (
+		out domain.EmailVerificationChallenge
+		ok  bool
+	)
+	for _, c := range t.st.emailCodes {
+		if c.Email != email || c.Purpose != purpose {
+			continue
+		}
+		if !ok || c.IssuedAt.After(out.IssuedAt) {
+			out = c
+			ok = true
+		}
+	}
+	if !ok {
+		return domain.EmailVerificationChallenge{}, ErrNotFound
+	}
+	return out, nil
+}
+
+func (t *memTx) FindEmailVerificationChallengeByHash(_ context.Context, codeHash, purpose string) (domain.EmailVerificationChallenge, error) {
+	for _, c := range t.st.emailCodes {
+		if c.CodeHash == codeHash && c.Purpose == purpose {
+			return c, nil
+		}
+	}
+	return domain.EmailVerificationChallenge{}, ErrNotFound
+}
+
+func (t *memTx) IncrementEmailVerificationAttempts(_ context.Context, id string) error {
+	c, ok := t.st.emailCodes[id]
+	if !ok {
+		return ErrNotFound
+	}
+	c.Attempts++
+	t.st.emailCodes[id] = c
+	return nil
+}
+
+func (t *memTx) ConsumeEmailVerificationChallenge(_ context.Context, id string, now time.Time) error {
+	c, ok := t.st.emailCodes[id]
+	if !ok {
+		return ErrNotFound
+	}
+	at := now
+	c.ConsumedAt = &at
+	t.st.emailCodes[id] = c
+	return nil
+}
+
+func (t *memTx) CountRecentEmailVerificationByIP(_ context.Context, requestIP string, since time.Time) (int, error) {
+	n := 0
+	for _, c := range t.st.emailCodes {
+		if c.RequestIP == requestIP && !c.IssuedAt.Before(since) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // ---- Tx: outbox ----

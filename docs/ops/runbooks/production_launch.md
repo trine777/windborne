@@ -19,7 +19,7 @@ risk: high
 | 生产宿主已购 | 规格 ≥ capacity_assessment §4.1（最低 4C8G/100G NVMe，推荐 8C16G/160G）；root SSH 可登录；出向可达 api.deepseek.com 与 huggingface.co |
 | 域名 + Cloudflare 账号 | 域名 NS 已指向 Cloudflare |
 | DeepSeek key 池 | **≥2 把异源（不同账号）key**（OPEN_ISSUES §7.11；单 key 可上线但容量减半且无故障转移） |
-| SMTP 凭据 | 发信测试通过（account ENV=prod 启动硬依赖，SECURITY_DESIGN S11.2） |
+| SMTP 凭据 | 发信测试通过（注册邮箱验证 + 找回共同依赖；未配置时注册验证码 start 返回 `503 EmailUnavailable`，开门营业 P0，SECURITY_DESIGN S11.2/S11.3） |
 | 微信支付官方凭证（CNY 轨首选，2026-06-13 接入） | 商户平台七件套齐备（获取清单见 §2 注）：`WECHATPAY_MCHID` / `WECHATPAY_APPID`（已绑定商户号）/ `WECHATPAY_MCH_SERIAL` + `WECHATPAY_MCH_PRIVATE_KEY`（商户 API 证书）/ `WECHATPAY_APIV3_KEY` / `WECHATPAY_WXPUB_KEY` + `WECHATPAY_WXPUB_KEY_ID`（微信支付公钥）；Native 支付产品权限已开通 |
 | ↳ 历史兜底：V免签 | 不作为当前上线前置；仅在站主明确要求恢复灰色兜底轨时，才另行准备 `VMQ_BASE_URL/VMQ_KEY` 并按 WAF 回调豁免风险复核 |
 | BTCPay 实例 | 独立 VPS 上可访问，store/API key/webhook secret 已取得 |
@@ -87,7 +87,7 @@ ls -l /home/ops/windborne/.env
 | `PUBLIC_HOST` / `PUBLIC_BASE_URL` | 主域名 / `https://<主域名>` |
 | `STORAGE_HOST` / `MINIO_PUBLIC_ENDPOINT` | 存储子域 / `https://<存储子域>`（**两者 host 必须一致**，OPEN_ISSUES §7.5） |
 | `DEEPSEEK_KEYS` | 逗号分隔异源 key 池（明文只在 .env，不入 git/日志/指标） |
-| `SMTP_HOST/USER/PASS/FROM` | 发信服务商。凭证到位前邮件找回通道休眠，当前 CD 发布代码不强制切 `ENV=prod`。 |
+| `SMTP_HOST/USER/PASS/FROM` | 发信服务商。凭证到位前注册验证码 start fail-closed 为 `503 EmailUnavailable`，找回链保持防枚举 200 但不发信；开门营业前必须补齐。 |
 | `WECHATPAY_*` 七键 | CNY 官方微信通道。七键配齐后启用；任一已填但不全会拒启 payment。多行证书先转 base64 单行：`openssl pkcs8 -topk8 -nocrypt -in apiclient_key.pem -outform DER \| base64 \| tr -d '\n'`，公钥同理 `openssl rsa -pubin -in wechatpay_pub.pem -outform DER \| base64 \| tr -d '\n'`。 |
 | `BTCPAY_URL/STORE_ID/API_KEY/WEBHOOK_SECRET` | USDT-TRON 通道。四键配齐后启用；凭证齐前该通道休眠。 |
 | `BSC_RPC_URL/BSC_USDT_ADDRESSES` | USDT-BSC 可选通道。两键同时配置才启用；地址池为站主自持私钥的 0x 收款地址。 |
@@ -99,7 +99,7 @@ ls -l /home/ops/windborne/.env
 - [ ] `.env` 路径为 `/home/ops/windborne/.env`，`ls -l` 显示 `-rw------- ops ops`。
 - [ ] 真实值只写 `.env`，不写 `.env.example`、Git、数据库普通表、`NEXT_PUBLIC_*`、日志、截图。
 - [ ] 多行证书/私钥已 base64 单行化，粘贴后无换行断裂。
-- [ ] `WECHATPAY_*` / `BTCPAY_*` / `SMTP_*` / `DISCORD_WEBHOOK_URL` / `BSC_*` 按实际已取得凭证填写；未取得的通道保持休眠，不用填假值。
+- [ ] `WECHATPAY_*` / `BTCPAY_*` / `SMTP_*` / `DISCORD_WEBHOOK_URL` / `BSC_*` 按实际已取得凭证填写；未取得的支付/告警通道保持休眠，不用填假值；`SMTP_*` 未填则注册验证码不可用，不能视为正式开门营业。
 - [ ] 当前 CD 只发布代码与 compose，不强切 `ENV=prod`；凭证齐备并通过下方验证后，再启用对应通道或切 prod 严格模式。
 
 验证命令（生产机执行）：

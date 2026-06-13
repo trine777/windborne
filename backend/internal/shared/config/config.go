@@ -300,13 +300,9 @@ func missingRequired(cfg Config) []string {
 	case ServiceAccount:
 		need("DATABASE_URL", cfg.DatabaseURL)
 		need("ACCOUNT_JWT_PRIVATE_KEY", cfg.AccountJWTPrivateKey)
-		// SMTP is required in prod (S11.2 self-service reset mail);
-		// dev falls back to logging the reset code at INFO.
-		if cfg.Env == "prod" {
-			need("SMTP_HOST", cfg.SMTPHost)
-			need("SMTP_USER", cfg.SMTPUser)
-			need("SMTP_PASS", cfg.SMTPPass)
-		}
+		// SMTP is a launch P0 but no longer a process-start hard gate:
+		// registration verification returns EmailUnavailable when the
+		// mailer is disabled; password forgot keeps anti-enumeration 200.
 	case ServiceCommerce, ServiceEntitlement, ServiceNailforge:
 		need("DATABASE_URL", cfg.DatabaseURL)
 	case ServicePayment:

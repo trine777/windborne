@@ -85,7 +85,7 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
 
 ## S7. 密钥清单（并入 .env 总表——B6 G-31 引用本节）
 
-`ACCOUNT_JWT_PRIVATE_KEY` · `GATEWAY_JWT_PUBLIC_KEYS` · `JWT_ACCESS_TTL=900` · `REFRESH_TTL=720h` · `INTERNAL_TOKEN` · `ARGON2_MEMORY=65536,ARGON2_TIME=3,ARGON2_THREADS=2` · `LOGIN_LOCKOUT_THRESHOLD=5,LOGIN_LOCKOUT_MINUTES=15` · `SMTP_HOST,SMTP_PORT=587,SMTP_USER,SMTP_PASS,SMTP_FROM`（S11 邮箱自助找回发信通道；prod+account 必填）。
+`ACCOUNT_JWT_PRIVATE_KEY` · `GATEWAY_JWT_PUBLIC_KEYS` · `JWT_ACCESS_TTL=900` · `REFRESH_TTL=720h` · `INTERNAL_TOKEN` · `ARGON2_MEMORY=65536,ARGON2_TIME=3,ARGON2_THREADS=2` · `LOGIN_LOCKOUT_THRESHOLD=5,LOGIN_LOCKOUT_MINUTES=15` · `SMTP_HOST,SMTP_PORT=587,SMTP_USER,SMTP_PASS,SMTP_FROM`（S11 注册验证 + 邮箱自助找回共同发信通道；开门营业 P0，未配置时注册验证码 start fail-closed）。
 托管：v0.2 全部 env（compose `.env` 文件，权限 600）；Vault/KMS 列 P2（SYSTEM_DESIGN ④A.8 的 v0.2 临时落点=env 文件 + 异地加密备份）。
 
 ## S8. 微信 OAuth 存废（联动 B4 G-67，先记结论）
@@ -135,9 +135,26 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
 - **令牌复用既有机制**：与 operator `reset-credential`（§9.2/O10）同一张 `one_time_tokens` 表、同一purpose、同一兑换端点——operator 签发链保留为兜底（邮箱不可达场景）。重复 forgot 请求 = 重新签发新码，旧码并存至各自 TTL 自然过期（单次消费互斥不变）。
 - **防枚举**：响应恒 `200 {}`，不区分账号存在性；发信失败（SMTP 故障）同样恒 200，仅记 ERROR 日志 + `account_reset_mail_failures_total` 计数。
 - **限频**：`/v1/auth/password/forgot` 纳入 gateway 登录族限流（S6：5 req/min/IP）。
-- **发信通道**：SMTP（S7 键）；`ENV=prod` 时 account 服务 SMTP 键必填（与 payment provider secrets 同模式）；dev 未配置 → 重置码落 INFO 日志（仅 dev 取码用，prod 永不落日志）。
+- **发信通道**：SMTP（S7 键）；dev 未配置 → 重置码落 INFO 日志（仅 dev 取码用，prod 永不落日志）。生产未配置 SMTP 时，找回链仍按防枚举口径恒 200 但实际不发信；注册验证码 start 按 S11.3 fail-closed 返回 `503 EmailUnavailable`。开门营业前必须补齐 SMTP。
 - **邮件内容**：纯文本，重置码 + 30 分钟时效说明 + `/reset` 页指引；不含任何账户敏感信息。
-- **P1 预留**：邮箱验证扩展到注册激活（v0.2 注册不验邮箱，错邮箱后果=收不到找回信，自担）。（原「手机号短信通道」预留随 2026-06-13 裁决一并取消，若未来恢复需重过 S11.1 裁决。）
+
+### S11.3 注册邮箱归属验证（✅2026-06-13）
+
+```
+/register 输入邮箱+密码
+  → POST /v1/auth/email/verification/start {email}
+      未注册邮箱 → 签发 email_verification_challenges(purpose=register_verify, code_hash, TTL 10min)
+                 → SMTP/LogMailer 发送 6 位数字验证码
+      已注册邮箱 → 响应同形，不发送注册码（避免账号存在性枚举）
+      SMTP 未配置 → 503 EmailUnavailable（不得静默放行注册）
+  → POST /v1/auth/register {provider:"account", provider_uid, credential:{password}, email_verification_code}
+      正确且未过期 → 同事务消费 challenge + 创建账号
+```
+
+- **存储**：专表 `email_verification_challenges`，字段含 `email/code_hash/purpose/expires_at/attempts/consumed_at/request_ip`；验证码明文只在邮件/日志 fallback 中出现，数据库只存哈希。
+- **约束**：6 位数字码，TTL 10 分钟，最多尝试 5 次；正确注册后一次性消费，已消费/过期/尝试耗尽均不可复用。
+- **限频**：同邮箱 60s 重发闸；同 IP 简单 1 分钟 10 次；gateway 将 start 纳入登录族限流（S6）。
+- **SMTP 策略**：dev/test 可用 `LogMailer` 打 INFO 取码；prod 若没有 SMTP_*，start 返回 `503 EmailUnavailable`，当前站点不会硬编码绕过验证码。开门营业前必须配置 `SMTP_HOST/SMTP_USER/SMTP_PASS/SMTP_FROM`。
 
 ## S12. 钱包签名登录与地址绑定（✅2026-06-13 钱包绑定波；EVM=MetaMask/币安 Web3 钱包）
 

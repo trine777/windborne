@@ -24,6 +24,7 @@ import {
 } from "./scenarios";
 
 const LATENCY_MS = 150;
+const MOCK_EMAIL_VERIFICATION_CODE = "123456";
 
 // ---------------------------------------------------------------------------
 // 工具
@@ -96,6 +97,21 @@ function usdtAmount(amountCny: string, seq: number): { base: string; pay: string
 // ---------------------------------------------------------------------------
 
 const authHandlers = [
+  // POST /v1/auth/email/verification/start → 200 同形响应；固定 mock 验证码 123456
+  http.post("/v1/auth/email/verification/start", async ({ request }) => {
+    await delay(LATENCY_MS);
+    const body = (await request.json()) as { email?: string };
+    const email = body.email?.trim() ?? "";
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      return err("ValidationError", "email must be valid", 400);
+    }
+    return HttpResponse.json({
+      masked_email: email.replace(/^(.).*(.@.*)$/, "$1***$2"),
+      expires_in: 600,
+      resend_after: 60,
+    });
+  }),
+
   // POST /v1/auth/register → 201 {account_id, jwt, refresh} | 409 IdentityConflict
   http.post("/v1/auth/register", async ({ request }) => {
     await delay(LATENCY_MS);
@@ -103,6 +119,7 @@ const authHandlers = [
       provider?: string;
       provider_uid?: string;
       credential?: string | { password?: string };
+      email_verification_code?: string;
     };
     // provider 闭集 = account|wallet（与后端 Register/migration 0001 CHECK 同源）；
     // 2026-06-13 修复：旧前端误发 "password" 在真后端必 400，mock 不再放行
@@ -114,6 +131,12 @@ const authHandlers = [
     // ✅R3：仅邮箱形约束（与后端 Register 同源；S11.1，裁决 2026-06-13 取消手机号）
     if (!/^\S+@\S+\.\S+$/.test(body.provider_uid)) {
       return err("ValidationError", "provider_uid must be an email", 400);
+    }
+    if (!body.email_verification_code) {
+      return err("EmailVerificationRequired", "email verification code is required", 400);
+    }
+    if (body.email_verification_code !== MOCK_EMAIL_VERIFICATION_CODE) {
+      return err("EmailVerificationInvalid", "email verification code invalid", 401);
     }
     // 固定触发位：provider_uid = "taken@example.com" 演示已注册分支
     if (body.provider_uid === "taken@example.com") {

@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api/client";
 import type {
   AuthTokens,
   BoundIdentity,
+  EmailVerificationStart,
   Profile,
   WalletChain,
   WalletChallenge,
@@ -21,8 +22,19 @@ export function register(input: {
   provider: "account";
   provider_uid: string;
   credential: { password: string };
+  email_verification_code: string;
 }): Promise<AuthTokens> {
   return apiFetch<AuthTokens>("/v1/auth/register", { method: "POST", body: input });
+}
+
+/** POST /v1/auth/email/verification/start → 200 {masked_email, expires_in, resend_after} */
+export function startEmailVerification(input: {
+  email: string;
+}): Promise<EmailVerificationStart> {
+  return apiFetch<EmailVerificationStart>("/v1/auth/email/verification/start", {
+    method: "POST",
+    body: input,
+  });
 }
 
 /** POST /v1/auth/login/password → 200 {jwt, refresh} */
