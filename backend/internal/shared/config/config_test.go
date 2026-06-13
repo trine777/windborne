@@ -99,6 +99,61 @@ func TestLoadRequiresSMTPInProdAccount(t *testing.T) {
 	}
 }
 
+// CNY rail in prod: a complete WECHATPAY_* set satisfies the rail without
+// VMQ keys; a partial set fails fast listing the missing WECHATPAY_* keys;
+// no WECHATPAY_* at all falls back to requiring the VMQ pair.
+func TestLoadPaymentCNYRailRequirements(t *testing.T) {
+	setBase := func(t *testing.T) {
+		t.Setenv("ENV", "prod")
+		t.Setenv("DATABASE_URL", "postgres://example")
+		t.Setenv("INTERNAL_TOKEN", "dev-token")
+		t.Setenv("BTCPAY_URL", "https://btcpay.example.com")
+		t.Setenv("BTCPAY_STORE_ID", "store")
+		t.Setenv("BTCPAY_API_KEY", "key")
+		t.Setenv("BTCPAY_WEBHOOK_SECRET", "secret")
+	}
+
+	t.Run("vmq fallback required without wechatpay", func(t *testing.T) {
+		setBase(t)
+		if _, err := Load(ServicePayment); err == nil {
+			t.Fatal("Load returned nil error without any CNY rail keys")
+		}
+		t.Setenv("VMQ_BASE_URL", "https://vmq.example.com")
+		t.Setenv("VMQ_KEY", "vmq-key")
+		if _, err := Load(ServicePayment); err != nil {
+			t.Fatalf("Load with VMQ pair: %v", err)
+		}
+	})
+
+	t.Run("complete wechatpay set satisfies the rail", func(t *testing.T) {
+		setBase(t)
+		t.Setenv("WECHATPAY_MCHID", "1900000001")
+		t.Setenv("WECHATPAY_APPID", "wx0123456789abcdef")
+		t.Setenv("WECHATPAY_MCH_SERIAL", "SER01")
+		t.Setenv("WECHATPAY_MCH_PRIVATE_KEY", "pem")
+		t.Setenv("WECHATPAY_APIV3_KEY", "0123456789abcdef0123456789abcdef")
+		t.Setenv("WECHATPAY_WXPUB_KEY", "pem")
+		t.Setenv("WECHATPAY_WXPUB_KEY_ID", "PUB_KEY_ID_X")
+		cfg, err := Load(ServicePayment)
+		if err != nil {
+			t.Fatalf("Load with full WECHATPAY_* set: %v", err)
+		}
+		if !cfg.WechatPayConfigured() {
+			t.Fatal("WechatPayConfigured() = false with full set")
+		}
+	})
+
+	t.Run("partial wechatpay set fails fast", func(t *testing.T) {
+		setBase(t)
+		t.Setenv("VMQ_BASE_URL", "https://vmq.example.com")
+		t.Setenv("VMQ_KEY", "vmq-key")
+		t.Setenv("WECHATPAY_MCHID", "1900000001") // rest of the set missing
+		if _, err := Load(ServicePayment); err == nil {
+			t.Fatal("Load returned nil error with a partial WECHATPAY_* set")
+		}
+	})
+}
+
 func TestLoadRequiresAccountPrivateKey(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("INTERNAL_TOKEN", "dev-token")

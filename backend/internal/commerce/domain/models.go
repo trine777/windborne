@@ -27,6 +27,7 @@ const (
 
 	ProviderWechatVMQ  = "wechat_vmq"
 	ProviderUSDTBTCPay = "usdt_btcpay"
+	ProviderUSDTBSC    = "usdt_bsc"
 )
 
 var (
@@ -79,7 +80,7 @@ type AssetOrder struct {
 }
 
 func ValidProvider(provider string) bool {
-	return provider == ProviderWechatVMQ || provider == ProviderUSDTBTCPay
+	return provider == ProviderWechatVMQ || provider == ProviderUSDTBTCPay || provider == ProviderUSDTBSC
 }
 
 // FulfilledEvent maps the product dimension onto the E8 (D7) fulfilment

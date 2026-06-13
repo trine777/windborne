@@ -38,9 +38,9 @@ func SeedCatalogue() []domain.Product {
 			Kind:     domain.ProductKindNailPack,
 			Price:    "5000.00",
 			Currency: "CNY",
-			AssetRef: "assets/sample-nail-pack",
+			AssetRef: "nail_packs/workshop-theory-pack-v1.tar.gz",
 			GrantSpec: map[string]any{
-				"asset_ref": "assets/sample-nail-pack",
+				"asset_ref": "nail_packs/workshop-theory-pack-v1.tar.gz",
 			},
 			Purchasable: true,
 		},

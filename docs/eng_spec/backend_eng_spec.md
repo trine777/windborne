@@ -280,7 +280,7 @@ Business metrics (emitted at the named use_case)（✅observability_spec §1 为
 
 ### 5.4 Alert rules (≥1 per endpoint group → `endpoints_with_alert_pct = 100`) + SLOs
 
-> channel 列 ✅已收口：通道=Telegram（站主本人，`TELEGRAM_PAGE_CHAT_ID`/`TELEGRAM_TICKET_CHAT_ID`，ops_and_deploy §3.2）；原 `pagerduty`/`slack` 字样已逐字替换。**全站告警合并总表 = observability_spec §4**（A1-A30），本表仅本文件历史登记的 9 条。
+> channel 列 ✅已收口：通道=Discord（站主频道 webhook，单键 `DISCORD_WEBHOOK_URL`，ops_and_deploy §3.2，2026-06-12 改裁；原 Telegram 三键作废）；原 `pagerduty`/`slack` 字样已逐字替换。**全站告警合并总表 = observability_spec §4**（A1-A30），本表仅本文件历史登记的 9 条。
 
 | alert_id | expr (PromQL sketch) | severity | duration | runbook | channel |
 |---|---|---|---|---|---|

@@ -79,7 +79,17 @@ type Config struct {
 	MinioBucket         string
 	SignedURLTTL        time.Duration
 
-	// Payment providers.
+	// Payment providers. The CNY rail prefers the official 微信支付 APIv3
+	// adapter (WECHATPAY_* complete) and falls back to V免签 (VMQ_*).
+	WechatPayBaseURL     string
+	WechatPayMchID       string
+	WechatPayAppID       string
+	WechatPayMchSerial   string
+	WechatPayMchKey      string // merchant API certificate private key (PEM or base64 DER)
+	WechatPayAPIv3Key    string
+	WechatPayWxPubKey    string // 微信支付公钥 (PEM or base64 DER)
+	WechatPayWxPubKeyID  string // "PUB_KEY_ID_..."
+	WechatPayDescription string
 	VMQBaseURL           string
 	VMQKey               string
 	BTCPayURL            string
@@ -87,6 +97,13 @@ type Config struct {
 	BTCPayAPIKey         string
 	BTCPayWebhookSecret  string
 	BTCPaySpeedPolicy    string
+	// Self-hosted BSC rail (BEP-20 USDT; payment_integration_spec §2A).
+	// Optional in every env: rail is enabled iff BSCRPCURL and at least
+	// one pool address are set.
+	BSCRPCURL            string
+	BSCUSDTContract      string
+	BSCUSDTAddresses     []string
+	BSCConfirmations     int
 	FXUSDTCNY            int
 	IntentTTLCNY         time.Duration
 	IntentTTLUSDT        time.Duration
@@ -182,6 +199,15 @@ func Load(service ServiceName) (Config, error) {
 		MinioBucket:         env("MINIO_BUCKET", "windborne-artifacts"),
 		SignedURLTTL:        durationEnv("SIGNED_URL_TTL", 10*time.Minute),
 
+		WechatPayBaseURL:     env("WECHATPAY_BASE_URL", "https://api.mch.weixin.qq.com"),
+		WechatPayMchID:       os.Getenv("WECHATPAY_MCHID"),
+		WechatPayAppID:       os.Getenv("WECHATPAY_APPID"),
+		WechatPayMchSerial:   os.Getenv("WECHATPAY_MCH_SERIAL"),
+		WechatPayMchKey:      os.Getenv("WECHATPAY_MCH_PRIVATE_KEY"),
+		WechatPayAPIv3Key:    os.Getenv("WECHATPAY_APIV3_KEY"),
+		WechatPayWxPubKey:    os.Getenv("WECHATPAY_WXPUB_KEY"),
+		WechatPayWxPubKeyID:  os.Getenv("WECHATPAY_WXPUB_KEY_ID"),
+		WechatPayDescription: env("WECHATPAY_DESCRIPTION", "windborne 数字商品"),
 		VMQBaseURL:           os.Getenv("VMQ_BASE_URL"),
 		VMQKey:               os.Getenv("VMQ_KEY"),
 		BTCPayURL:            os.Getenv("BTCPAY_URL"),
@@ -189,6 +215,10 @@ func Load(service ServiceName) (Config, error) {
 		BTCPayAPIKey:         os.Getenv("BTCPAY_API_KEY"),
 		BTCPayWebhookSecret:  os.Getenv("BTCPAY_WEBHOOK_SECRET"),
 		BTCPaySpeedPolicy:    env("BTCPAY_SPEED_POLICY", "LowMediumSpeed"),
+		BSCRPCURL:            os.Getenv("BSC_RPC_URL"),
+		BSCUSDTContract:      env("BSC_USDT_CONTRACT", "0x55d398326f99059fF775485246999027B3197955"),
+		BSCUSDTAddresses:     listEnv("BSC_USDT_ADDRESSES"),
+		BSCConfirmations:     intEnv("BSC_CONFIRMATIONS", 15),
 		FXUSDTCNY:            intEnv("FX_USDT_CNY", 6),
 		IntentTTLCNY:         durationEnv("INTENT_TTL_CNY", 5*time.Minute),
 		IntentTTLUSDT:        durationEnv("INTENT_TTL_USDT", 30*time.Minute),
@@ -237,6 +267,22 @@ func Load(service ServiceName) (Config, error) {
 	return cfg, nil
 }
 
+// WechatPayConfigured reports whether the full official 微信支付 APIv3
+// credential set is present (payment chooseAdapter precedence).
+func (c Config) WechatPayConfigured() bool {
+	return c.WechatPayMchID != "" && c.WechatPayAppID != "" && c.WechatPayMchSerial != "" &&
+		c.WechatPayMchKey != "" && c.WechatPayAPIv3Key != "" &&
+		c.WechatPayWxPubKey != "" && c.WechatPayWxPubKeyID != ""
+}
+
+// WechatPayPartiallyConfigured reports whether at least one WECHATPAY_*
+// credential is set (used to fail fast on incomplete prod sets).
+func (c Config) WechatPayPartiallyConfigured() bool {
+	return c.WechatPayMchID != "" || c.WechatPayAppID != "" || c.WechatPayMchSerial != "" ||
+		c.WechatPayMchKey != "" || c.WechatPayAPIv3Key != "" ||
+		c.WechatPayWxPubKey != "" || c.WechatPayWxPubKeyID != ""
+}
+
 // missingRequired enforces the per-service required ("✓") column of
 // config_reference.md, listing every missing key at once.
 func missingRequired(cfg Config) []string {
@@ -267,9 +313,22 @@ func missingRequired(cfg Config) []string {
 		need("DATABASE_URL", cfg.DatabaseURL)
 		// Provider secrets are required in prod; dev/test may run with
 		// mock providers (config_reference §8 + ops mock contract).
+		// CNY rail: official 微信支付 (WECHATPAY_*) is preferred; when any
+		// WECHATPAY_* key is set the whole set must be complete, otherwise
+		// the V免签 pair is required as the fallback rail.
 		if cfg.Env == "prod" {
-			need("VMQ_BASE_URL", cfg.VMQBaseURL)
-			need("VMQ_KEY", cfg.VMQKey)
+			if cfg.WechatPayPartiallyConfigured() {
+				need("WECHATPAY_MCHID", cfg.WechatPayMchID)
+				need("WECHATPAY_APPID", cfg.WechatPayAppID)
+				need("WECHATPAY_MCH_SERIAL", cfg.WechatPayMchSerial)
+				need("WECHATPAY_MCH_PRIVATE_KEY", cfg.WechatPayMchKey)
+				need("WECHATPAY_APIV3_KEY", cfg.WechatPayAPIv3Key)
+				need("WECHATPAY_WXPUB_KEY", cfg.WechatPayWxPubKey)
+				need("WECHATPAY_WXPUB_KEY_ID", cfg.WechatPayWxPubKeyID)
+			} else {
+				need("VMQ_BASE_URL (or the WECHATPAY_* set)", cfg.VMQBaseURL)
+				need("VMQ_KEY (or the WECHATPAY_* set)", cfg.VMQKey)
+			}
 			need("BTCPAY_URL", cfg.BTCPayURL)
 			need("BTCPAY_STORE_ID", cfg.BTCPayStoreID)
 			need("BTCPAY_API_KEY", cfg.BTCPayAPIKey)

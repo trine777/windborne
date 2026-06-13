@@ -86,7 +86,7 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ProductID == "" || !domain.ValidProvider(req.Provider) {
-		httpapi.ErrorCode(w, httpapi.CodeValidationError, "product_id and provider in {wechat_vmq, usdt_btcpay} are required")
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "product_id and provider in {wechat_vmq, usdt_btcpay, usdt_bsc} are required")
 		return
 	}
 

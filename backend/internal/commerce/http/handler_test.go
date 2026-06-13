@@ -109,7 +109,7 @@ func TestOrderLifecycleHandlers(t *testing.T) {
 		t.Fatalf("mark status = %d body=%s", markRec.Code, markRec.Body.String())
 	}
 
-	assetReq := httptest.NewRequest(http.MethodGet, "/internal/orders/by-asset?account_id=acct-1&asset_ref=assets/sample-nail-pack", nil)
+	assetReq := httptest.NewRequest(http.MethodGet, "/internal/orders/by-asset?account_id=acct-1&asset_ref=nail_packs/workshop-theory-pack-v1.tar.gz", nil)
 	assetReq.Header.Set("X-Internal-Token", "secret")
 	assetRec := httptest.NewRecorder()
 	mux.ServeHTTP(assetRec, assetReq)

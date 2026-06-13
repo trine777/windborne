@@ -61,8 +61,8 @@ func (h *Handler) serveMe(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/me/profile/identities":
 		if r.Method == http.MethodPost {
-			// api_spec §7.2 account linkIdentity; downstream route is
-			// not shipped yet (gap reported), proxy keeps the contract.
+			// api_spec §7.2 account linkIdentity: wallet-address bind
+			// (challenge -> personal_sign -> verify) downstream.
 			h.proxyMe(w, r, h.cfg.AccountURL, "/v1/profile/identities", sub)
 			return
 		}

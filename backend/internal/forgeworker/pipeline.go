@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/windborne/backend/internal/shared/events"
 	"github.com/windborne/backend/internal/shared/objectstore"
@@ -53,8 +54,8 @@ type run struct {
 	intentBrief string
 	kind        string // paid|free
 	seq         int
-	tokensSpent int     // raw prompt+completion sum (observability truth)
-	budgetSpent int     // cache-discounted Billable() sum (R4 L1 gate)
+	tokensSpent int // raw prompt+completion sum (observability truth)
+	budgetSpent int // cache-discounted Billable() sum (R4 L1 gate)
 	costUSD     float64
 }
 
@@ -795,10 +796,14 @@ func auditVerdict(earthOut string) (bool, string) {
 	return verdict.AuditVerdict.Passed, critique
 }
 
+// skillName derives the display name from the intent brief. CJK is kept
+// (R3-UX3: a pure-Chinese intent used to strip to "" and fall back to the
+// literal "skill", so the done panel read 「锻成: skill v1.0.0」); the cut
+// is rune-based so multibyte characters never get torn.
 func skillName(intent string) string {
-	intent = strings.TrimSpace(intent)
-	if len(intent) > 40 {
-		intent = intent[:40]
+	runes := []rune(strings.TrimSpace(intent))
+	if len(runes) > 40 {
+		runes = runes[:40]
 	}
 	name := strings.Map(func(c rune) rune {
 		switch {
@@ -806,12 +811,17 @@ func skillName(intent string) string {
 			return c
 		case c >= 'A' && c <= 'Z':
 			return c + ('a' - 'A')
+		case unicode.Is(unicode.Han, c):
+			return c
 		case c == ' ' || c == '-' || c == '_':
 			return '-'
 		default:
 			return -1
 		}
-	}, intent)
+	}, string(runes))
+	for strings.Contains(name, "--") {
+		name = strings.ReplaceAll(name, "--", "-")
+	}
 	name = strings.Trim(name, "-")
 	if name == "" {
 		name = "skill"
@@ -887,7 +897,7 @@ const fireNailContract = " Output contract -- the nail must be agent-consumable 
 // The operations themselves are decided by the executing agent against
 // the live environment state, never embedded as a fixed script.
 const firePackageContract = " Package output contract -- emit the nail as a MULTI-FILE package; every file in its own block delimited by a line `=== FILE: <relative path> ===` and a line `=== END FILE ===` (text outside blocks is discarded; nothing else may use these marker lines). " +
-	"Mandatory files: (a) SKILL.md -- the complete self-contained nail per the output contract above (all sections live here); " +
+	"Mandatory files: (a) SKILL.md -- the complete self-contained nail per the output contract above (all sections live here), opening with YAML frontmatter (--- name: <kebab-case skill name>, description: <one-line plain-language summary> ---) so agent-skills loaders discover it; " +
 	"(b) AGENTS.md -- the executing agent's operations context, written for an agent that opens this folder later with NO other context. AGENTS.md must contain: " +
 	"1. Context Probe: which environment context to read before acting -- where the inputs live, what dependencies and tools are assumed, and how to detect the current state (existing artifacts, their validity, traces of previous runs); " +
 	"2. Situation Routing: a situation -> detection criteria -> action table. NEVER a fixed step sequence: cover at least first run, re-run over existing outputs, missing or malformed inputs, partially completed prior work, and leftover failure state -- the executing agent decides the concrete operation from the live environment, your job is the judgment rules; " +

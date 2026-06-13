@@ -204,6 +204,9 @@ export const FAIL_REASON_TEXT: Record<string, string> = {
   enqueue_lost: "任务投递失败",
   escalate_abort: "锻造需要人工裁夺而中止",
   artifact_upload_failed: "产物保存失败",
+  // R3 受控扩集（forge_order_loop_spec §8.3：confirm 监工驳回，均零扣费）
+  insufficient_materials: "原料不足，本次锻造未进火——补充相关原料后可重新锻造",
+  plan_rejected: "锻造计划未通过确认，本次未进火——调整意图后可重新锻造",
 };
 
 export const FAIL_REASON_FALLBACK = "锻造未能完成";

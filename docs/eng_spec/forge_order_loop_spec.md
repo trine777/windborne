@@ -353,8 +353,9 @@ ALTER TABLE materials
 
 ### 11.1 Hermes agent 调研结论（诚实登记）
 
-- 全量检索（`rg -i hermes`）三处：`/Users/trine/agent_course/` 0 命中；NailForge 与 windborneos 的命中全部位于 SkillsMP 市场矿数据（第三方 GitHub repo 名巧合，非定义）；windborne 仓内唯一第一方出处 = `windborne_nail_forge_deck_plan.json`（产品叙事 deck）：「Nail（技能）是 Hermes Agent 的可复用扩展包，每个 Nail 包含完整的意图声明、执行步骤、输入输出定义和 SKILL.md」「打包交付——输出可以直接导入 Hermes Agent 的完整 skill 包」「零配置」。
-- **结论**：Hermes agent 当前无形式化接口定义，是产品叙事中的通用 agent 执行器（Claude Code / Cursor 同类）。包形态按「通用 agent 执行器 + 环境上下文驱动」设计；入口文件约定对齐 agent 生态既成约定（`SKILL.md` 带 YAML frontmatter `name/description` = agent-skills 约定，`AGENTS.md` = 通用 agent 执行上下文约定）——任一遵循这两个约定的执行器（含未来 Hermes）零配置可读。Hermes 具体加载协议/工具面/沙箱边界**待站主补充**，登记 OPEN_ISSUES。
+- 全量检索（`rg -i hermes`）：`/Users/trine/agent_course/` 0 命中；NailForge 与 windborneos 的命中全部位于 SkillsMP 市场矿数据（第三方 GitHub repo 名巧合，非定义）；windborne 仓内第一方出处 = `windborne_nail_forge_deck_plan.json`（产品叙事 deck）：「Nail（技能）是 Hermes Agent 的可复用扩展包……包含完整的意图声明、执行步骤、输入输出定义和 SKILL.md」「输出可以直接导入 Hermes Agent 的完整 skill 包」「零配置」。
+- **实体确认**（与并发「运维双闭环」agent 调研交叉印证，OPEN_ISSUES §7.15）：Hermes agent = NousResearch agent，本机 `/Users/trine/hermes-agent`（`~/.hermes` 已配置实例）。其技能消费约定实读源码确认：`agent/skill_utils.py` 等在 skills 目录 rglob `SKILL.md`，按 **YAML frontmatter（`name`/`description`，可选 `platforms`）** 注册技能；技能 = 文件夹（SKILL.md + 可选 scripts/ 等附件，文中以 `SKILL_DIR` 指代技能目录）。即：**nail 包解包扔进 `~/.hermes/skills/` 即零配置可发现**，前提是 SKILL.md 带 frontmatter——已落入 fire 包契约（必产 frontmatter）。
+- 包形态按「通用 agent 执行器 + 环境上下文驱动」设计：`SKILL.md` frontmatter = agent-skills 生态约定（Hermes/Claude/Cursor 通用），`AGENTS.md` = 通用 agent 执行上下文约定。Hermes 对 AGENTS.md 无特殊消费协议（按普通包内文件由 LLM 临场读取），运维语义完全由内容承载——正合「不内嵌、按环境路由」的澄清。剩余 TBD：Hermes 沙箱/工具面差异对 AGENTS.md 判据可执行性的影响，待真实运维回路验证。
 
 ### 11.2 参照样本契约表（data-pipeline-forge 解剖 · 按「agent 环境上下文」主轴）
 

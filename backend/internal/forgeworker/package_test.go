@@ -233,6 +233,25 @@ func TestPipelineWaterCannotOverwriteFireFiles(t *testing.T) {
 	}
 }
 
+// R3-UX3: pure-Chinese intents must keep CJK in the skill name instead of
+// stripping to the "skill" placeholder; the 40-cap is runes, not bytes.
+func TestSkillNameKeepsCJK(t *testing.T) {
+	cases := map[string]string{
+		"为「风隐工作室」锻一枚提案幻灯片技能":  "为风隐工作室锻一枚提案幻灯片技能",
+		"Forge a blocker list": "forge-a-blocker-list",
+		"！？·…—":                "skill",
+	}
+	for intent, want := range cases {
+		if got := skillName(intent); got != want {
+			t.Fatalf("skillName(%q) = %q, want %q", intent, got, want)
+		}
+	}
+	long := strings.Repeat("锻", 50)
+	if got := skillName(long); len([]rune(got)) != 40 {
+		t.Fatalf("rune cap: got %d runes", len([]rune(got)))
+	}
+}
+
 // scriptedWaterLLM overrides water-phase content and delegates the rest.
 type scriptedWaterLLM struct {
 	inner *MockDeepSeek

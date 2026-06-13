@@ -1,7 +1,8 @@
 /**
- * 买家资产库（UX §3.7 / INTERACTION §4.1/§5）：asset_ref 截断等宽为主标识
- * （v0.2 无技能名——source_skill_name 已删）；下载按钮 = useAssetDownload 7 态；
- * doc_status chip 缺字段不显示（开口#1）。
+ * 买家资产库（UX §3.7 / INTERACTION §4.1/§5）：友好标题为主行（catalog
+ * libraryItemView 单源映射 ✅R3-UX1），asset_ref 降为次行等宽；nail_pack 行带
+ * 「查看内容物」入口（商品页清单）；下载按钮 = useAssetDownload 7 态；
+ * doc_status chip 缺字段不显示（开口#1）。真实标题（BFF 关联）为 P1。
  */
 "use client";
 
@@ -16,7 +17,11 @@ import {
 } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
 import { formatDate } from "@/lib/format";
-import { NAIL_PACK_PRODUCT_ID } from "@/lib/catalog";
+import {
+  NAIL_PACK_CONTENTS,
+  NAIL_PACK_PRODUCT_ID,
+  libraryItemView,
+} from "@/lib/catalog";
 import {
   useAssetDownload,
   type DownloadState,
@@ -124,19 +129,19 @@ function downloadButton(state: DownloadState): {
 function LibraryRow({ item }: { item: LibraryItem }) {
   const { state, trigger } = useAssetDownload(item.asset_ref);
   const btn = downloadButton(state);
+  // ✅R3-UX1：友好标题主行（catalog 单源映射），asset_ref 降为次行 mono
+  const view = libraryItemView(item.asset_ref);
 
   return (
     <div className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 last:border-b-0">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {/* F2：去 JS 截断，CSS truncate 自适应吃满行宽；F5：icon shrink-0 + chip 可下行 */}
         <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="flex min-w-0 flex-1 items-center gap-1">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className="shrink-0" aria-hidden>
               ▣
             </span>
-            <span className="ws-mono min-w-0 flex-1 truncate text-sm">
-              {item.asset_ref}
-            </span>
+            <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
           </span>
           {item.doc_status === "pending" ? (
             <Chip tone="warning" title={COPY_DOC_PENDING_TOOLTIP}>
@@ -144,9 +149,28 @@ function LibraryRow({ item }: { item: LibraryItem }) {
             </Chip>
           ) : null}
         </span>
+        {view.subtitle ? (
+          <span className="text-xs text-[var(--ws-ink-soft)]">{view.subtitle}</span>
+        ) : null}
+        <span className="ws-mono block truncate text-xs text-[var(--ws-ink-faint)]">
+          {item.asset_ref}
+        </span>
         <span className="text-xs text-[var(--ws-ink-faint)]">
           入库于 {formatDate(item.granted_at)}
         </span>
+        {/* 已购资产的内容物行内展开——不跳销售页（站主反馈 2026-06-12） */}
+        {view.isNailPack ? (
+          <details className="text-xs">
+            <summary className="cursor-pointer text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
+              内容物清单
+            </summary>
+            <ul className="mt-1 flex flex-col gap-0.5 text-[var(--ws-ink-soft)]">
+              {NAIL_PACK_CONTENTS.map((line) => (
+                <li key={line}>· {line}</li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
         {state.phase === "denied" ? (
           <Link
             href={`/buy/${NAIL_PACK_PRODUCT_ID}`}
