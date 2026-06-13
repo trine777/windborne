@@ -13,7 +13,7 @@
 
 | # | 裁决 | 一句话内容 | 落实节 | 关闭 gap |
 |---|---|---|---|---|
-| **P1** | **CNY 尾数收口（终裁）** | 商户**不预分配** CNY 尾数。createOrder 传业务原价 `price`，以响应的 **`reallyPrice` 作为 `expected_amount`** 登记 amount_lock 并展示给用户（错位由 V免签服务端 tmp_price 表自动 ±0.01 完成，payQf 配置）。TECH_DESIGN §4.1 / glossary AmountLock 旧文「商户 +0.01..0.99 预分配」**作废**。USDT 轨维持我方分配 δ∈0.000001..0.000999（6dp）。`amount_locks` 增 `currency` 列（CHECK IN ('CNY','USDT')），EXCLUDE 约束改 `(currency, locked_amount)` 复合；增 `released_at` 列，δ 槽释放后 **24h 宽限期内不复用**（分配查询排除） | §1.1/§1.7/§4.1 | G-47 |
+| **P1** | **CNY 尾数收口（终裁）** | 商户**不预分配** CNY 尾数。createOrder 传业务原价 `price`，以响应的 **`reallyPrice` 作为 `expected_amount`** 登记 amount_lock 并展示给用户（错位由 V免签服务端 tmp_price 表自动 ±0.01 完成，payQf 配置）。TECH_DESIGN §4.1 / glossary AmountLock 旧文「商户 +0.01..0.99 预分配」**作废**。USDT 轨维持我方分配 δ∈0.000001..0.000999（6dp）。`amount_locks` 增 `currency` 列（CHECK IN ('CNY','USDT')），EXCLUDE 约束改 `(currency, locked_amount)` 复合；增 `released_at` 列，δ 槽释放后 **24h 宽限期内不复用**（分配查询排除）。**CNY 金额锁仅 V免签(VMQ) 轨插入**；官方 微信支付/BTCPay/BSC 轨以 out_trade_no/invoice/链上地址 区分订单不加锁（修复 2026-06-13，§4.1） | §1.1/§1.7/§4.1 | G-47 |
 | **P2** | **V免签匹配键** | notify 验签 `md5(payId+param+type+price+reallyPrice+key)`（取 query **原始字面量**拼接，绝不 parse 后重格式化）→ **按 `payId` 反查 intent**（`payment_intents.provider_ref` 存我方 payId）→ decimal 比较 `reallyPrice == expected_amount` → settle-once；不等 → mismatched quarantine。`payId = "<intent_id>-<attempt>"`（createOrder 无幂等，重试必须换 payId，attempt 从 1 递增） | §1.5/§1.7 | G-47/G-50 |
 | **P3** | **notify 无重试的兜底** | V免签 notify **根本没有自动重试**（调研实锤），webhook 处理失败不再依赖上游重投。payment 新增 **provider_poll_reconciler** 后台任务（30s 周期）：扫 `state∈{created,processing}` 的 intents——CNY 走 `GET /getOrder?orderId=`，state∈{1,2} 即按同一 settle-once 路径入账；USDT 走 GET invoice 查 Settled。webhook 与轮询**双路汇聚同一幂等点**；notify 返回非 success 仅 log+metric | §5 | G-46/G-34/G-20 |
 | **P4** | **迟到支付** | CNY: intent TTL = V免签 `timeOut`（createOrder 响应字段，默认 5min，存 `intent.expires_at`）；过期后 V免签订单同步过期（码失效），用户再付款会成为 V免签侧「**无订单转账**」记录、**不会回调**——只能人工对账（runbook §6.1）。closeOrder 为可选降级操作（PHP 版路由缺失，失败仅 log）。USDT: invoice `expirationMinutes` = intent TTL = **30min**；BTCPay 过期后到账（PaidLate）由 poller 识别 → `quarantine(late_after_expire)` | §1.3/§2.4/§4.4/§6 | G-19/G-52 |
@@ -198,8 +198,10 @@ type vmqOrderData struct {
                             is_auto: resp.isAuto,
                             expires_at: to_timestamptz(resp.date)+resp.timeOut*60s},
              provision_attempts=attempt
-      INSERT amount_locks(intent_id, currency='CNY', locked_amount=reallyPrice, state='held',
-                          expires_at=intent.expires_at)
+      仅 V免签(VMQ) 轨：INSERT amount_locks(intent_id, currency='CNY', locked_amount=reallyPrice,
+                          state='held', expires_at=intent.expires_at)
+      （官方 微信支付 Native 轨跳过此锁：out_trade_no 已唯一区分订单，无金额尾差消歧需求，
+            故同金额并发待支付订单互不冲突；release/sweep 对无锁订单天然幂等）
       INSERT outbox(PaymentIntentCreated{intent_id, order_no, provider, expected_amount, expires_at})
       → 201 {intent_id, provider_ref, pay_info, expires_at}
       （EXCLUDE 冲突＝V免签全局唯一性与本地锁罕见漂移 → 视同 (d) 失败，且 best-effort closeOrder）
@@ -217,6 +219,7 @@ type vmqOrderData struct {
 - `PaymentIntentCreated` 事件**移至 tx2 发出**（payload 才含最终 expected_amount/expires_at；回写 payment L3 §4.1，见 §7）。
 - USDT 轨同链路，差异：(a) tx1 内完成 δ 分配 + `amount_locks(currency='USDT')`（分配查询含 24h 宽限排除，见 §4.1）、expected=base+δ 定稿；(b) 调 BTCPay 开票（§2.2）；(c) 回写 `provider_ref=invoiceId`、`pay_info={pay_amount: expected(base+δ, 6dp), checkout_link, expires_at}`（✅B2）、`expires_at=invoice.expirationTime`；(d) 失败释放 δ 槽（`released_at=now()`，24h 内不复用）。
 - **重试纪律（全轨）**：同 intent 任何重试不复用 payId；BTCPay 开票无此问题（可传幂等性自然由 orderId metadata 对账兜底），但同样不在 tx 内重试。
+- **USDT 整数取整（✅站主裁决 2026-06-13，关联充值自填金额改造）**：USDT 应付**基数取整为整数 U** = `floor(rmb / FX)`（FX=6；夹 1 U 下限），渲染为 6dp（如 `833.000000`）以便叠加 δ。规则单源 = `backend/internal/shared/pricing.USDTPayableU`，`payment/domain.USDTBase` 委托之；TRON（BTCPay）与 BSC（自建 watcher）两轨共用同一基数函数。**δ 唯一性在整数基数上不变**：`expected = 整数基数 + δ`（δ∈1..999 µU，占 µU 小数位，如 `833.000123`），`amount_locks(currency='USDT')` 池与 24h 宽限纪律（§4.1）完全照旧。整数化后更多不同 ¥ 金额会落到同一整数基数（如 ¥4998/¥4999/¥5000→833 U），碰撞增多但每基数 999 槽足够，且匹配键已是 invoiceId/provider_ref 精确反查（P2/§5），金额仅作 settle 前校验与人工取证；**到账积分按人民币额×折扣算，与 USDT 取整无关**。
 
 ---
 
@@ -476,6 +479,7 @@ ORDER BY d.delta LIMIT 1;   -- 空集 → ErrAmountSlotExhausted (503 busy)
 ```
 
 - CNY 行的 `locked_amount` = createOrder 返回的 reallyPrice（**非我方分配**）；EXCLUDE 在 CNY 域是对 V免签侧唯一性的本地镜像 + fork 漂移防线。
+- **金额锁仅适用于 V免签(VMQ) 轨**（✅站主修复 2026-06-13）：CNY 金额锁的存在意义是 V免签 靠金额尾差区分付款人。**官方 微信支付 Native 轨（`wechat_vmq` 行但适配器为 WechatPay）与 BTCPay/BSC 轨以 `out_trade_no` / 发票 invoiceId / 链上地址 区分订单，不加 CNY 金额锁** → 同金额并发待支付订单互不冲突（此前官方轨复用 V免签 锁导致第二笔虽拿到 code_url 仍因插锁冲突整笔 503）。轨别由 CNY 适配器经 `provider.CNYAmountLocker.NeedsCNYAmountLock()` 声明（VMQ=true / WechatPay=false）；无锁订单的 release/sweep 天然幂等（按 intent_id 释放 0 行，不报错）。
 
 ### 4.2 payment_intents：+failed_provision、+late_after_expire、provider 列说明（P2/P4/P5）
 

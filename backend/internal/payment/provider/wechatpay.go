@@ -171,6 +171,11 @@ func (w *WechatPay) GetOrder(ctx context.Context, providerOrderID string) (Order
 	return status, nil
 }
 
+// NeedsCNYAmountLock: the official Native rail identifies each order by
+// out_trade_no, so it skips the V免签 (currency, locked_amount) held lock —
+// concurrent same-amount intents no longer collide.
+func (w *WechatPay) NeedsCNYAmountLock() bool { return false }
+
 func (w *WechatPay) CreateInvoice(context.Context, CreateInvoiceRequest) (CreateInvoiceResult, error) {
 	return CreateInvoiceResult{}, &Error{Msg: "wechatpay adapter does not issue invoices"}
 }

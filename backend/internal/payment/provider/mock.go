@@ -19,6 +19,11 @@ type Mock struct {
 	CreateOrderErr   error
 	CreateInvoiceErr error
 
+	// NoCNYAmountLock simulates the official 微信支付 Native rail, which
+	// skips the CNY amount lock (out_trade_no disambiguates orders). The
+	// zero value keeps the V免签-like behaviour (lock held).
+	NoCNYAmountLock bool
+
 	seq      int
 	orders   map[string]*OrderStatus     // by providerOrderID
 	invoices map[string]*InvoiceStatus   // by invoiceID
@@ -49,6 +54,8 @@ func (m *Mock) CreateOrder(_ context.Context, payID, price string) (CreateOrderR
 		ExpiresAt:       m.Now().UTC().Add(5 * time.Minute),
 	}, nil
 }
+
+func (m *Mock) NeedsCNYAmountLock() bool { return !m.NoCNYAmountLock }
 
 func (m *Mock) GetOrder(_ context.Context, providerOrderID string) (OrderStatus, error) {
 	m.mu.Lock()

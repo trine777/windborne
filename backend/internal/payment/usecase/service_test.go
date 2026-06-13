@@ -59,6 +59,51 @@ func TestCreateIntentCNYHappyPath(t *testing.T) {
 	}
 }
 
+func TestCreateIntentCNYOfficialRailSkipsAmountLock(t *testing.T) {
+	svc, repo, mock, _ := newService(t)
+	mock.NoCNYAmountLock = true // official 微信支付 Native rail
+	ctx := context.Background()
+
+	// Two pending orders at the SAME amount must both provision: the
+	// official rail disambiguates by out_trade_no, no amount lock.
+	first, err := svc.CreateIntent(ctx, CreateIntentInput{OrderNo: "ORD-W1", ExpectedAmount: "8.50", Provider: domain.ProviderWechatVMQ})
+	if err != nil || first.State != domain.IntentStateProcessing {
+		t.Fatalf("first = %#v err=%v", first, err)
+	}
+	second, err := svc.CreateIntent(ctx, CreateIntentInput{OrderNo: "ORD-W2", ExpectedAmount: "8.50", Provider: domain.ProviderWechatVMQ})
+	if err != nil || second.State != domain.IntentStateProcessing {
+		t.Fatalf("second = %#v err=%v (official rail must allow same-amount concurrency)", second, err)
+	}
+	if repo.HeldLocks() != 0 {
+		t.Fatalf("held locks = %d, want 0 (official rail skips amount lock)", repo.HeldLocks())
+	}
+
+	// Release path is lock-free safe: settling an official intent settles
+	// cleanly even though there is no amount lock to release.
+	res, err := svc.ApplyProviderPaid(ctx, domain.ProviderWechatVMQ, first.ProviderRef, "8.50", "webhook", "wh1")
+	if err != nil || res.Decision.Outcome != domain.OutcomeSettled {
+		t.Fatalf("settle official = %+v err=%v", res.Decision, err)
+	}
+}
+
+func TestCreateIntentCNYVMQSameAmountIsExclusive(t *testing.T) {
+	svc, repo, _, _ := newService(t) // mock defaults to V免签-like lock
+	ctx := context.Background()
+
+	first, err := svc.CreateIntent(ctx, CreateIntentInput{OrderNo: "ORD-V1", ExpectedAmount: "8.50", Provider: domain.ProviderWechatVMQ})
+	if err != nil || first.State != domain.IntentStateProcessing {
+		t.Fatalf("first = %#v err=%v", first, err)
+	}
+	// A second pending order at the same amount collides on the CNY lock.
+	_, err = svc.CreateIntent(ctx, CreateIntentInput{OrderNo: "ORD-V2", ExpectedAmount: "8.50", Provider: domain.ProviderWechatVMQ})
+	if !errors.Is(err, domain.ErrProviderUnavailable) {
+		t.Fatalf("second err = %v, want ErrProviderUnavailable (CNY lock exclusivity)", err)
+	}
+	if repo.HeldLocks() != 1 {
+		t.Fatalf("held locks = %d, want 1 (only the first VMQ order holds it)", repo.HeldLocks())
+	}
+}
+
 func TestCreateIntentUSDTDeltaSlots(t *testing.T) {
 	svc, repo, _, _ := newService(t)
 	ctx := context.Background()

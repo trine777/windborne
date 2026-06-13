@@ -124,7 +124,10 @@ func (s *Service) CreateIntent(ctx context.Context, input CreateIntentInput) (do
 
 // createCNYIntent: tx1 inserts created (no lock — expected is decided by
 // the provider's reallyPrice), createOrder runs outside any tx with the
-// payId retry discipline, tx2 registers reallyPrice + CNY lock + event.
+// payId retry discipline, tx2 registers reallyPrice + event and, on the
+// V免签 rail only, the CNY amount lock (the official 微信支付 Native rail
+// disambiguates orders by out_trade_no and skips it, so concurrent
+// same-amount intents never collide).
 func (s *Service) createCNYIntent(ctx context.Context, input CreateIntentInput) (domain.PaymentIntent, error) {
 	now := s.now().UTC()
 	intent := domain.PaymentIntent{
@@ -172,13 +175,24 @@ func (s *Service) createCNYIntent(ctx context.Context, input CreateIntentInput) 
 			ExpiresAt: expiresAt,
 		},
 		Attempts:      attempt,
-		InsertCNYLock: true,
+		InsertCNYLock: s.cnyRailNeedsLock(),
 	}, s.now().UTC())
 	if err != nil {
 		return domain.PaymentIntent{}, s.failProvision(ctx, intent, attempt, err)
 	}
 	s.metrics.IntentCreated(domain.ProviderWechatVMQ)
 	return finished, nil
+}
+
+// cnyRailNeedsLock reports whether the wired CNY adapter requires the
+// (currency, locked_amount) held lock. V免签 (VMQ) does; the official
+// 微信支付 Native rail does not. Adapters that do not declare the
+// capability default to needing it (the historical CNY behaviour).
+func (s *Service) cnyRailNeedsLock() bool {
+	if r, ok := s.adapter.(provider.CNYAmountLocker); ok {
+		return r.NeedsCNYAmountLock()
+	}
+	return true
 }
 
 // createUSDTIntent: tx1 allocates the δ slot (base = round(rmb/fx, 6dp),

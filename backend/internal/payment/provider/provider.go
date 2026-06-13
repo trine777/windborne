@@ -59,6 +59,16 @@ type Adapter interface {
 	GetInvoice(ctx context.Context, invoiceID string) (InvoiceStatus, error)
 }
 
+// CNYAmountLocker is the optional capability a CNY-rail adapter implements
+// to declare whether its intents need the (currency, locked_amount) held
+// uniqueness lock. V免签 (VMQ) requires it because it disambiguates payers
+// by the CNY 尾差; the official 微信支付 Native rail does not, because
+// out_trade_no already identifies each order uniquely. Adapters that do not
+// implement it default to requiring the lock (the historical CNY behaviour).
+type CNYAmountLocker interface {
+	NeedsCNYAmountLock() bool
+}
+
 // Error classifies provider failures for the P5 retry discipline:
 // Retryable errors get exactly one in-request retry with a fresh payId.
 type Error struct {

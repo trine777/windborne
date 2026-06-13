@@ -110,6 +110,11 @@ func (v *VMQ) GetOrder(ctx context.Context, providerOrderID string) (OrderStatus
 	return OrderStatus{State: int(state), ReallyPrice: order.ReallyPrice.String()}, nil
 }
 
+// NeedsCNYAmountLock: V免签 disambiguates payers by the CNY 尾差, so the
+// (currency, locked_amount) held lock is required (payment_integration_spec
+// §4.1).
+func (v *VMQ) NeedsCNYAmountLock() bool { return true }
+
 func (v *VMQ) CreateInvoice(context.Context, CreateInvoiceRequest) (CreateInvoiceResult, error) {
 	return CreateInvoiceResult{}, &Error{Msg: "vmq adapter does not issue invoices"}
 }
