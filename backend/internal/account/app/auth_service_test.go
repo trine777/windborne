@@ -89,7 +89,7 @@ func TestWalletChallengeVerifyConsumesNonceOnce(t *testing.T) {
 		t.Fatalf("register wallet identity: %v", err)
 	}
 
-	nonce, _, err := auth.WalletChallenge(ctx, address, "tron")
+	nonce, _, _, err := auth.WalletChallenge(ctx, address, "tron")
 	if err != nil {
 		t.Fatalf("challenge: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestWalletVerifyBurnsNonceEvenOnBadSignature(t *testing.T) {
 
 	pub, _, _ := ed25519.GenerateKey(nil)
 	address := base64.RawURLEncoding.EncodeToString(pub)
-	nonce, _, err := auth.WalletChallenge(ctx, address, "tron")
+	nonce, _, _, err := auth.WalletChallenge(ctx, address, "tron")
 	if err != nil {
 		t.Fatalf("challenge: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestExpiredNonceRejected(t *testing.T) {
 
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	address := base64.RawURLEncoding.EncodeToString(pub)
-	nonce, _, err := auth.WalletChallenge(ctx, address, "tron")
+	nonce, _, _, err := auth.WalletChallenge(ctx, address, "tron")
 	if err != nil {
 		t.Fatalf("challenge: %v", err)
 	}
@@ -198,18 +198,19 @@ func TestResetTokenFlow(t *testing.T) {
 	}
 }
 
-// S11.1 (R2-2): account identifiers must be email- or phone-shaped.
-func TestRegisterRejectsNonEmailPhoneUID(t *testing.T) {
+// S11.1 (R3): account identifiers must be email-shaped; phone numbers
+// are rejected (owner decision 2026-06-13: email-only).
+func TestRegisterRejectsNonEmailUID(t *testing.T) {
 	store := NewMemStore()
 	auth := newTestAuth(t, store)
 	ctx := context.Background()
 
-	for _, uid := range []string{"alice", "alice@", "@example.com", "a b@example.com", "12800138000", "1380013800"} {
+	for _, uid := range []string{"alice", "alice@", "@example.com", "a b@example.com", "12800138000", "1380013800", "13800138000", "17665043359"} {
 		if _, _, err := auth.Register(ctx, domain.ProviderAccount, uid, "valid-password-1"); !errors.Is(err, ErrValidation) {
 			t.Fatalf("register(%q) = %v, want ErrValidation", uid, err)
 		}
 	}
-	for _, uid := range []string{"alice@example.com", "13800138000"} {
+	for _, uid := range []string{"alice@example.com"} {
 		if _, _, err := auth.Register(ctx, domain.ProviderAccount, uid, "valid-password-1"); err != nil {
 			t.Fatalf("register(%q) = %v, want nil", uid, err)
 		}
@@ -249,12 +250,12 @@ func TestRequestPasswordResetFlow(t *testing.T) {
 	if err := auth.RequestPasswordReset(ctx, ""); !errors.Is(err, ErrValidation) {
 		t.Fatalf("empty uid = %v, want ErrValidation", err)
 	}
-	// Unknown email and phone-shaped identifiers: success, no mail.
+	// Unknown email and non-email identifiers: success, no mail.
 	if err := auth.RequestPasswordReset(ctx, "nobody@example.com"); err != nil || mailer.sent != 0 {
 		t.Fatalf("unknown email = (%v, sent=%d), want (nil, 0)", err, mailer.sent)
 	}
 	if err := auth.RequestPasswordReset(ctx, "13800138000"); err != nil || mailer.sent != 0 {
-		t.Fatalf("phone uid = (%v, sent=%d), want (nil, 0)", err, mailer.sent)
+		t.Fatalf("non-email uid = (%v, sent=%d), want (nil, 0)", err, mailer.sent)
 	}
 
 	if err := auth.RequestPasswordReset(ctx, "gus@example.com"); err != nil {

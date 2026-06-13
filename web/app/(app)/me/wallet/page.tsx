@@ -34,6 +34,7 @@ import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
+import { OnchainWalletCard } from "@/components/wallet/OnchainWalletCard";
 
 export default function WalletPage() {
   const router = useRouter();
@@ -146,6 +147,7 @@ export default function WalletPage() {
             [
               ["wechat_vmq", "微信支付"],
               ["usdt_btcpay", "USDT-TRON"],
+              ["usdt_bsc", "USDT-BSC"],
             ] as const
           ).map(([p, label]) => (
             <button
@@ -163,6 +165,21 @@ export default function WalletPage() {
             </button>
           ))}
         </div>
+
+        {provider === "usdt_btcpay" ? (
+          <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
+            USDT 走 TRON 链（TRC-20），下单后跳收银台扫码或复制地址转账。
+            MetaMask / 币安 Web3 钱包扩展不支持 TRON 链，请使用支持 TRON 的钱包
+            （如 TronLink、币安 App 内 TRON 网络）完成转账；或改选 USDT-BSC
+            用 MetaMask / 币安钱包一键直付。
+          </p>
+        ) : null}
+        {provider === "usdt_bsc" ? (
+          <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
+            USDT 走 BNB Smart Chain（BEP-20），下单后在收银台可用 MetaMask /
+            币安钱包扩展一键直付（自动切链、自动带入精确金额），也可复制地址手动转账。
+          </p>
+        ) : null}
 
         {view ? (
           <div
@@ -197,6 +214,9 @@ export default function WalletPage() {
           </Button>
         </div>
       </section>
+
+      {/* 链上钱包（MetaMask / 币安 Web3 钱包连接 + 地址绑定） */}
+      <OnchainWalletCard />
 
       {/* 流水（账本词系；金额中性色 + 等宽右对齐） */}
       <section>

@@ -51,7 +51,7 @@ export default function ResetPage() {
       <hr className="my-5 border-[var(--ws-line)]" />
       <RedeemStep />
       <p className="mt-5 text-center text-xs text-[var(--ws-ink-soft)]">
-        手机号注册的账号暂不支持自助找回，请{" "}
+        收不到邮件或遇到其他问题？请{" "}
         <a
           href={SITE_CONTACT_MAILTO}
           className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"

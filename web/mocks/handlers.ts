@@ -102,17 +102,18 @@ const authHandlers = [
     const body = (await request.json()) as {
       provider?: string;
       provider_uid?: string;
-      credential?: string;
+      credential?: string | { password?: string };
     };
-    if (!body.provider_uid || !body.credential) {
-      return err("ValidationError", "provider_uid and credential are required", 400);
+    // provider 闭集 = account|wallet（与后端 Register/migration 0001 CHECK 同源）；
+    // 2026-06-13 修复：旧前端误发 "password" 在真后端必 400，mock 不再放行
+    const password =
+      typeof body.credential === "string" ? body.credential : body.credential?.password;
+    if (body.provider !== "account" || !body.provider_uid || !password) {
+      return err("ValidationError", "provider/provider_uid/credential are required", 400);
     }
-    // ✅R2-2：邮箱/大陆手机形约束（与后端 Register 同源；S11.1）
-    if (
-      !/^\S+@\S+\.\S+$/.test(body.provider_uid) &&
-      !/^1[3-9]\d{9}$/.test(body.provider_uid)
-    ) {
-      return err("ValidationError", "provider_uid must be an email or phone number", 400);
+    // ✅R3：仅邮箱形约束（与后端 Register 同源；S11.1，裁决 2026-06-13 取消手机号）
+    if (!/^\S+@\S+\.\S+$/.test(body.provider_uid)) {
+      return err("ValidationError", "provider_uid must be an email", 400);
     }
     // 固定触发位：provider_uid = "taken@example.com" 演示已注册分支
     if (body.provider_uid === "taken@example.com") {
@@ -199,7 +200,7 @@ const authHandlers = [
   }),
 
   // POST /v1/auth/password/forgot → 恒 200 {} 防枚举（✅R2-3，S11.2）：
-  // 已注册/未注册邮箱、手机号账号响应同形；仅缺字段 ValidationError
+  // 已注册/未注册邮箱、非邮箱标识响应同形；仅缺字段 ValidationError
   http.post("/v1/auth/password/forgot", async ({ request }) => {
     await delay(LATENCY_MS);
     const body = (await request.json()) as { provider_uid?: string };

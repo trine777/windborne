@@ -138,14 +138,11 @@ function useIdempotentMutation<TIn, TOut>(fn: (v: TIn, key: string) => Promise<T
 const password = z.string()
   .min(10, "密码至少 10 个字符")     // SECURITY_DESIGN：最小 10，NIST 风格无复杂度规则
   .max(256, "密码最长 256 字符");    // 最长 256
-// ✅站主裁决 R2-2（2026-06-11，SECURITY_DESIGN S11.1）：注册标识必须为邮箱或大陆手机号
-// （标识即找回通道）。前端 zod + 后端 Register ValidationError 双闸；登录侧不收紧（任意
-// provider_uid 精确匹配，存量账号可登录）。
+// ✅站主裁决 R2-2（2026-06-11）+ 2026-06-13 修订「取消手机号登录」（SECURITY_DESIGN S11.1）：
+// 注册标识仅限邮箱（标识即找回通道，v0.2 只有邮件通道）。前端 zod + 后端 Register
+// ValidationError 双闸；登录侧不收紧（任意 provider_uid 精确匹配，存量账号可登录）。
 const providerUid = z.string().trim().max(254, "账号最长 254 字符")
-  .refine(
-    (v) => /^\S+@\S+\.\S+$/.test(v) || /^1[3-9]\d{9}$/.test(v),
-    "请输入邮箱或 11 位手机号",
-  );
+  .refine((v) => /^\S+@\S+\.\S+$/.test(v), "邮箱格式不正确");
 const registerSchema = z.object({
   provider_uid: providerUid,
   credential: password,
@@ -157,13 +154,13 @@ const registerSchema = z.object({
 
 | 转移 | 触发 | API | UI 反馈 |
 |---|---|---|---|
-| idle→submitting | 表单通过 zod 校验后提交 | `POST /v1/auth/register` body `{provider:"password", provider_uid, credential}` | 按钮 loading，禁重复提交（isPending） |
+| idle→submitting | 表单通过 zod 校验后提交 | `POST /v1/auth/register` body `{provider:"account", provider_uid, credential:{password}}`（2026-06-13 修复：provider 闭集 = account\|wallet，旧值 `"password"` 在真后端必 400） | 按钮 loading，禁重复提交（isPending） |
 | submitting→authed | `201 {account_id, jwt, refresh}` | — | **双 token 落地**：①store.access=jwt（内存）②localStorage["wb_refresh"]=refresh ③status="authed" → 跳转 `searchParams.next ?? "/forge"` |
 | submitting→error | 非 2xx | — | 见下 |
 
 **错误分支全集**（api_spec §1.1 register 错误码列）：
 - `IdentityConflict`(409) → 表单顶部 alert「该账号已注册」+「去登录」链接（携 provider_uid 预填、透传 next）。
-- `ValidationError`(400) → 按 `detail` 就地映射字段错；无 detail 时表单顶部通用文案。
+- `ValidationError`(400) → 按 `detail` 就地映射字段错；无 detail 时表单顶部「邮箱格式不正确，或密码不符合要求（至少 10 个字符）」（2026-06-13 修订：注册场景不再裸露「请求内容不合法」——该 400 几乎只有标识/密码不合规两类成因）。
 
 ### §1.2 密码登录
 
@@ -237,7 +234,7 @@ zod：`{provider_uid: z.string().trim().min(1, "请输入注册邮箱").refine(v
 | requesting→idle | 网络层错 | — | `NetworkError` 文案（UX §5.2 #15），可重试 |
 
 防枚举纪律：**成功提示永远同形**，不区分账号存在性；60s 冷却后才可重发（本地计时，防误触多发）。
-辅注（页面常驻次级文案）：「手机号注册的账号暂不支持自助找回，请联系站主」（mailto，H1 单源）+「已有重置码？直接填写下方表单」。
+辅注（页面常驻次级文案）：「收不到邮件或遇到其他问题？请联系站主」（mailto，H1 单源）+「已有重置码？直接填写下方表单」。
 
 **第二步 · 兑换（redeem 段，原 M5 规格不变）**
 

@@ -112,14 +112,14 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
 
 ## S11. 账号标识收紧与邮箱自助找回（✅站主裁决 2026-06-11 · R2-2/R2-3，关 G-66 找回半边）
 
-### S11.1 账号标识 = 邮箱或手机号（R2-2）
+### S11.1 账号标识 = 仅邮箱（R2-2 · ✅站主裁决 2026-06-13 修订「取消手机号登录」）
 
-- `provider=account` 的注册/登录标识 `provider_uid` **必须是邮箱或大陆手机号**：
-  邮箱 = 基本形 `^\S+@\S+\.\S+$`（不做 RFC 全量校验，发信成败即最终校验）；
-  手机号 = `^1[3-9]\d{9}$`（11 位大陆段；国际号 P1 再议）。
+- `provider=account` 的注册标识 `provider_uid` **必须是邮箱**：
+  邮箱 = 基本形 `^\S+@\S+\.\S+$`（不做 RFC 全量校验，发信成败即最终校验）。
+  ~~手机号~~：**已取消**（2026-06-13 裁决；v0.2 无短信通道，手机号标识无法承担找回职责，前端文案曾承诺「邮箱 / 手机号」与生产行为不一致——统一收口为仅邮箱）。
 - **双闸**：前端 zod 内联错误（INTERACTION §1.1）+ 后端 `Register` 校验 `ValidationError`（防绕过表单直打 API）。登录端点**不收紧**（按任意 `provider_uid` 精确匹配——存量/钱包账号不受影响）。
-- 不加独立 email/phone 列——`identities.provider_uid` 即标识本体，**零迁移**；标识同时是找回通道地址。
-- 存量非邮箱/手机账号（dev 阶段样本）不迁移不阻断，仅失去自助找回能力（走 operator 兜底）。
+- 不加独立 email 列——`identities.provider_uid` 即标识本体，**零迁移**；标识同时是找回通道地址。
+- 存量非邮箱账号（dev 阶段样本）不迁移不阻断，仅失去自助找回能力（走 operator 兜底）。
 
 ### S11.2 忘记密码 = 邮箱验证自助链（R2-3）
 
@@ -128,13 +128,32 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
   → POST /v1/auth/password/forgot {provider_uid}   恒 200 {}（防枚举）
       账号存在且形如邮箱 → 签发 one_time_token(purpose=password_reset, TTL 30min, 单次)
                           → SMTP 发重置码邮件（含 ${PUBLIC_BASE_URL}/reset 指引）
-      账号不存在 / 手机号账号(v0.2 无短信通道) → 不发信，响应同形
+      账号不存在 / 非邮箱标识 → 不发信，响应同形
   → /reset 第二步: 重置码 + 新密码 → POST /v1/auth/password/reset（既有端点不变）
 ```
 
-- **令牌复用既有机制**：与 operator `reset-credential`（§9.2/O10）同一张 `one_time_tokens` 表、同一purpose、同一兑换端点——operator 签发链保留为兜底（手机号账号、邮箱不可达场景）。重复 forgot 请求 = 重新签发新码，旧码并存至各自 TTL 自然过期（单次消费互斥不变）。
+- **令牌复用既有机制**：与 operator `reset-credential`（§9.2/O10）同一张 `one_time_tokens` 表、同一purpose、同一兑换端点——operator 签发链保留为兜底（邮箱不可达场景）。重复 forgot 请求 = 重新签发新码，旧码并存至各自 TTL 自然过期（单次消费互斥不变）。
 - **防枚举**：响应恒 `200 {}`，不区分账号存在性；发信失败（SMTP 故障）同样恒 200，仅记 ERROR 日志 + `account_reset_mail_failures_total` 计数。
 - **限频**：`/v1/auth/password/forgot` 纳入 gateway 登录族限流（S6：5 req/min/IP）。
 - **发信通道**：SMTP（S7 键）；`ENV=prod` 时 account 服务 SMTP 键必填（与 payment provider secrets 同模式）；dev 未配置 → 重置码落 INFO 日志（仅 dev 取码用，prod 永不落日志）。
 - **邮件内容**：纯文本，重置码 + 30 分钟时效说明 + `/reset` 页指引；不含任何账户敏感信息。
-- **P1 预留**：手机号短信通道（含国际号）；邮箱验证扩展到注册激活（v0.2 注册不验邮箱，错邮箱后果=收不到找回信，自担）。
+- **P1 预留**：邮箱验证扩展到注册激活（v0.2 注册不验邮箱，错邮箱后果=收不到找回信，自担）。（原「手机号短信通道」预留随 2026-06-13 裁决一并取消，若未来恢复需重过 S11.1 裁决。）
+
+## S12. 钱包签名登录与地址绑定（✅2026-06-13 钱包绑定波；EVM=MetaMask/币安 Web3 钱包）
+
+- **挑战消息单源**：`/v1/auth/login/wallet/challenge` 返回服务端构造的规范文本 `message` =
+  **域名（PUBLIC_BASE_URL host，反钓鱼锚）+ 地址 + nonce + 过期时间（RFC3339）**；verify/bind 侧由
+  nonce 行（地址、expires_at）按同一模板重建——客户端无法篡改签名语义。
+- **验签分派**（`ChainVerifier`，account svc 内）：`chain="evm"` → EIP-191 personal_sign 信封
+  `keccak256("\x19Ethereum Signed Message:\n"+len+msg)` + **secp256k1 ecrecover**（decred/secp256k1 纯 Go 实现，
+  无 cgo/go-ethereum 依赖），恢复公钥推导地址（`keccak256(pub[1:])[12:]`）与声称地址大小写不敏感比对；
+  其余 chain 回退 v0.2 ed25519 占位（**TRON/TronLink 的 secp256k1+TRON 前缀适配仍是 P1 缺口**——现存
+  TronLink 登录 tab 验签必失败，见 OPEN_ISSUES）。
+- **防重放**：nonce 单次消费（ConsumeOnce，验签失败也先烧掉）+ TTL（`NONCE_TTL` 默认 5min）+
+  消息含过期时间；登录/绑定共用同一 nonces 表与时序。爆破计入 S6 锁定（地址为锁定键）。
+- **地址归一化**：EVM 地址强制 `^0x[0-9a-f]{40}$` 小写落库（`identities.provider_uid`）,
+  `uq_identity_provider` 唯一约束 = **一地址至多属一账号**（一账号可绑多地址）；同账号重绑幂等。
+- **绑定面**：`POST /me/profile/identities`（jwt）→ account `/v1/profile/identities`
+  （gateway 注入 `X-Account-Id`，主体永远来自 JWT sub）；绑定后该地址可走钱包签名登录。
+- **零私钥接触**：前端只调 EIP-1193 `eth_requestAccounts` + `personal_sign`，不收集助记词/私钥；
+  签名仅证地址所有权，不发起任何链上交易。USDT 充值仍走 BTCPay 收银台（TRON 链，与本节登录/绑定无耦合）。

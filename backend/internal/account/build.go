@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/windborne/backend/internal/account/app"
@@ -23,6 +24,15 @@ const (
 	minSweepInterval = 30 * time.Second
 	maxSweepInterval = time.Minute
 )
+
+// challengeDomain extracts the host from PUBLIC_BASE_URL for the
+// wallet challenge message (S-wallet anti-phishing domain binding).
+func challengeDomain(baseURL string) string {
+	if u, err := url.Parse(baseURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return ""
+}
 
 // Build is the service.Run builder for the account service.
 func Build(rt *service.Runtime, mux *http.ServeMux) ([]func(context.Context), error) {
@@ -66,6 +76,7 @@ func Build(rt *service.Runtime, mux *http.ServeMux) ([]func(context.Context), er
 		LockoutThreshold: rt.Cfg.LoginLockoutThreshold,
 		LockoutDuration:  time.Duration(rt.Cfg.LoginLockoutMinutes) * time.Minute,
 		Mailer:           mailer,
+		ChallengeDomain:  challengeDomain(rt.Cfg.PublicBaseURL),
 	})
 	wallets := app.NewWalletService(store, m, rt.Logger, rt.Cfg.ReservationTTL)
 

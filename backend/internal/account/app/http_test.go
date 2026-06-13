@@ -155,7 +155,7 @@ func TestRegistrationEmitsOutboxEventsAndWallet(t *testing.T) {
 }
 
 // S11.2: past field validation, forgot is indistinguishable for known
-// email / unknown email / phone identifiers — always 200 {}.
+// email / unknown email / non-email identifiers — always 200 {}.
 func TestPasswordForgotAlwaysAnswers200(t *testing.T) {
 	mux, _ := newTestServer(t)
 	postJSON(t, mux, "/v1/auth/register", `{"provider":"account","provider_uid":"gail@example.com","credential":{"password":"gail-password"}}`, http.StatusCreated)

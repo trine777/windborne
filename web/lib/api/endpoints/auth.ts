@@ -4,13 +4,23 @@
  * refresh/logout 的调用入口在 lib/auth/refresh.ts（单飞行/会话清理职责内聚），此处不重复导出。
  */
 import { apiFetch } from "@/lib/api/client";
-import type { AuthTokens, Profile, WalletChallenge } from "@/lib/api/types";
+import type {
+  AuthTokens,
+  BoundIdentity,
+  Profile,
+  WalletChain,
+  WalletChallenge,
+} from "@/lib/api/types";
 
-/** POST /v1/auth/register → 201 {account_id, jwt, refresh} */
+/**
+ * POST /v1/auth/register → 201 {account_id, jwt, refresh}
+ * provider 闭集 = account|wallet（identities.provider CHECK，migration 0001）。
+ * 2026-06-13 修复：此前误发 "password" 被后端 ValidationError 全量拒绝。
+ */
 export function register(input: {
-  provider: "password";
+  provider: "account";
   provider_uid: string;
-  credential: string;
+  credential: { password: string };
 }): Promise<AuthTokens> {
   return apiFetch<AuthTokens>("/v1/auth/register", { method: "POST", body: input });
 }
@@ -26,10 +36,10 @@ export function loginPassword(input: {
   });
 }
 
-/** POST /v1/auth/login/wallet/challenge → 200 {nonce, expires_at} */
+/** POST /v1/auth/login/wallet/challenge → 200 {nonce, message, expires_at} */
 export function walletChallenge(input: {
   address: string;
-  chain: "tron";
+  chain: WalletChain;
 }): Promise<WalletChallenge> {
   return apiFetch<WalletChallenge>("/v1/auth/login/wallet/challenge", {
     method: "POST",
@@ -40,11 +50,29 @@ export function walletChallenge(input: {
 /** POST /v1/auth/login/wallet/verify → 200 {jwt, refresh} */
 export function walletVerify(input: {
   address: string;
-  chain: "tron";
+  chain: WalletChain;
   nonce: string;
   signature: string;
 }): Promise<AuthTokens> {
   return apiFetch<AuthTokens>("/v1/auth/login/wallet/verify", {
+    method: "POST",
+    body: input,
+  });
+}
+
+/**
+ * POST /me/profile/identities → 200 {provider, provider_uid, linked_at}
+ * 登录态绑定钱包地址（api_spec §7.2 linkIdentity）：同一 challenge/签名族,
+ * 一地址只属于一个账号（409 IdentityConflict）,同账号重绑幂等。
+ */
+export function bindWalletIdentity(input: {
+  provider: "wallet";
+  address: string;
+  chain: WalletChain;
+  nonce: string;
+  signature: string;
+}): Promise<BoundIdentity> {
+  return apiFetch<BoundIdentity>("/me/profile/identities", {
     method: "POST",
     body: input,
   });

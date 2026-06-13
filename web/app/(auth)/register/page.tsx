@@ -44,9 +44,9 @@ function RegisterInner() {
     setSubmitting(true);
     try {
       const tokens = await apiRegister({
-        provider: "password",
+        provider: "account",
         provider_uid: values.provider_uid,
-        credential: values.credential,
+        credential: { password: values.credential },
       });
       setSession(tokens.jwt, tokens.refresh); // ①store ②localStorage ③status
       router.replace(next);
@@ -54,7 +54,8 @@ function RegisterInner() {
       if (e instanceof ApiError && e.code === "IdentityConflict") {
         setConflict(values.provider_uid);
       } else if (e instanceof ApiError && e.code === "ValidationError") {
-        setFormError("请求内容不合法"); // detail 字段映射由后端 wire 收口后细化
+        // 注册场景的 400 几乎只有标识/密码不合规两类，给人话而非通用文案
+        setFormError("邮箱格式不正确，或密码不符合要求（至少 10 个字符）");
       } else {
         setFormError(errorView(e).message); // L1：兜底文案走 errors.ts 单源
       }
@@ -88,15 +89,17 @@ function RegisterInner() {
             {formError}
           </p>
         ) : null}
-        <form onSubmit={onSubmit} className="flex flex-col gap-3">
-          {/* ✅R2-2：标识即找回通道（邮箱/手机），S11.1 */}
+        {/* noValidate：格式提示单源走 zod（「邮箱格式不正确」），不出浏览器原生气泡 */}
+        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+          {/* ✅R3：标识即找回通道，仅邮箱（S11.1，裁决 2026-06-13） */}
           <label htmlFor="reg_uid" className="text-xs text-[var(--ws-ink-soft)]">
-            邮箱 / 手机号
+            邮箱
           </label>
           <input
             id="reg_uid"
             className="ws-input max-md:min-h-11"
-            autoComplete="username"
+            type="email"
+            autoComplete="email"
             {...register("provider_uid")}
           />
           {formState.errors.provider_uid ? (

@@ -249,7 +249,7 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 │   ┌─────────────┬───────────────┐  │
 │   │  密码        │  钱包签名      │  │  Radix Tabs
 │   ├─────────────┴───────────────┤  │
-│   │  邮箱 / 手机号                │  │
+│   │  邮箱                         │  │
 │   │  [____________________]     │  │
 │   │  密码                        │  │
 │   │  [____________________]     │  │
@@ -264,7 +264,7 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 ```
 
 - **核心元素**：居中单卡（`--ws-paper-2` + hairline 边，max-width 400px）；双 tab——`密码`（`POST /v1/auth/login/password`）与 `钱包签名`（TronLink：`POST /v1/auth/login/wallet/challenge` → signMessage → `POST /v1/auth/login/wallet/verify`）；/register 同布局换文案（`POST /v1/auth/register`），底部互链。**无微信登录入口**（范围闸，S8 P1 不渲染）。
-- **账号标识（✅站主裁决 R2-2，2026-06-11）**：注册标识字段 = **邮箱或大陆手机号**（label「邮箱 / 手机号」，标识即找回通道，SECURITY_DESIGN S11.1）；zod 内联错误「请输入邮箱或 11 位手机号」（INTERACTION §1.1）。登录侧字段同 label 但**不收紧校验**（存量账号可登录）。密码 tab 表单底部「忘记密码？用重置码找回 →」→ `/reset`（✅R2-1，邮箱两步找回见 §3.12）。
+- **账号标识（✅站主裁决 R2-2，2026-06-11；2026-06-13 修订「取消手机号登录」）**：注册标识字段 = **仅邮箱**（label「邮箱」，input type=email，标识即找回通道，SECURITY_DESIGN S11.1）；zod 内联错误「邮箱格式不正确」（INTERACTION §1.1）。登录侧字段同 label 但 zod **不收紧校验**（存量账号可登录）。注册场景后端 `ValidationError`(400) 前端翻译为「邮箱格式不正确，或密码不符合要求（至少 10 个字符）」，不再裸露「请求内容不合法」。密码 tab 表单底部「忘记密码？用重置码找回 →」→ `/reset`（✅R2-1，邮箱两步找回见 §3.12）。
 - **状态变体**：钱包 tab 三步态——未检测到 TronLink（提示安装，按钮禁用）/ 待签名（按钮 loading「等待钱包签名…」）/ 验签失败（`NonceExpired` → 「签名已过期，重新发起」自动刷新 challenge；`NonceReplay` → 同文案重新发起）。登录失败统一 `AuthFailed` 文案（§5，不泄露账号存在性与锁定状态）。成功 → 双写 token → `next` 跳转（默认 /forge）。
 - **空态**：无。
 - **文案基调**：注册页 info 条是「注册即送首免」唯一卖点位：「注册即得 1 次免费锻造——先看看炉火」。不堆营销话术，一行结束。
@@ -348,7 +348,7 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
   - abandon 按钮：`POST /v1/forge/:id/abandon`，**全站唯一确认弹窗**（§4.4）。
 - **状态变体（终态三变体，整块替换 timeline 下方区域）**：
   - **done**：`status=done` **即解锁下载 CTA**——沉淀节点播放收尾补完动画后六点全亮静止，动画不阻塞 CTA（✅裁决 M1）→ 成功区：`--ws-success` 状态点 + 「锻成：{manifest.name} v{manifest.version}」（✅裁决 M4：skill 名/版本从 `GET /me/skills/:id` 的 `manifest` jsonb 取 `manifest.name`/`manifest.version`，`/me/skills` 列表缓存命中时兜底展示）+ 主 CTA「下载技能包」（Wind=accent 变体按钮，走 owner 路径 `GET /me/skills/:id/download`）+ 次链接「在我的技能中查看 →」(/me/skills)。doc_status=pending 时加 warning chip「说明文档补充中——不影响使用」。
-  - **failed**：`--ws-error` 点 + `fail_reason` 一行 + **不扣费安抚**：「本次锻造失败，未扣除任何 credits（免费额度也未消耗）」（PRICING §3 release 语义）+ Secondary「回工作台再试」。
+  - **failed**：`--ws-error` 点 + `fail_reason` 一行 + **不扣费安抚**：「本次锻造失败，未扣除任何 credits（免费额度也未消耗）」（PRICING §3 release 语义）+ Secondary「回工作台再试」。fail_reason 文案表 = `timeline.ts FAIL_REASON_TEXT` 单源；✅R3-G③ 补 confirm 监工驳回两值（forge_order_loop_spec §8.3，均零扣费）：`insufficient_materials`→「原料不足，本次锻造未进火——补充相关原料后可重新锻造」；`plan_rejected`→「锻造计划未通过确认，本次未进火——调整意图后可重新锻造」。
   - **rejected**：`--ws-error` 点 + 按拒绝原因给引导文案（D0-D5 对外语义 → §5 对照表：余额不足→充值 CTA；意图过大→回工作台精简；主动放弃→「你放弃了本次锻造，未计费」）。
 - **空态**：`ErrNotFound`（404）→ 通用 404 变体「没有这个炉次」。
 - **错误态**（✅R2-4 补：此前缺失 = dead-end）：非 404 查询错误 → 错误文案 + Secondary「重试」+ 文字链「返回工作台」；已有数据时轮询失败保持 stale 渲染不打断。
@@ -426,18 +426,22 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 ┌──────────────────────────────────────────────────────┐
 │  资产库                                               │  H1
 │ ┌──────────────────────────────────────────────────┐ │
-│ │ ▣ asset_9f3c…（等宽）        [说明文档补充中] chip │ │
+│ │ ▣ 成套钉装文件包             [说明文档补充中] chip │ │  友好标题主行
+│ │   独立工坊理论 · 一次买断，载入自己的 agent 无限用 │ │  定位句(仅 nail_pack)
+│ │   nail_packs/…tar.gz（等宽次行）                  │ │
 │ │   入库于 2026-06-09                               │ │
+│ │   ▸ 内容物清单（行内展开，不跳销售页）             │ │  nail_pack 才有
 │ │                                  [   下 载   ]   │ │  accent 变体按钮(7态)
 │ ├──────────────────────────────────────────────────┤ │
-│ │ ▣ asset_a11b…                 （doc 完整,无 chip） │ │
+│ │ ▣ blocker-list                （doc 完整,无 chip） │ │
+│ │   assets/blocker-list.tar.gz                      │ │
 │ │   入库于 2026-05-30                               │ │
 │ │                                  [ 准备中… ◌ ]   │ │  preparing 态
 │ └──────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────┘
 ```
 
-- **核心元素**：`GET /me/library`（items: `{asset_ref, granted_at}`，v0.2 **无技能名**——`source_skill_name` 已删，P1 由 BFF 关联；卡片主标识 = asset_ref 截断等宽展示）。`doc_status` chip：`complete` 不显 chip；`pending` 显 `--ws-warning` chip「说明文档补充中」+ tooltip「文件包可正常使用，说明文档稍后自动补齐」（水铁律：doc 缺失**从不阻塞下载**）。
+- **核心元素**：`GET /me/library`（items: `{asset_ref, granted_at}`，v0.2 **无技能名**——`source_skill_name` 已删，P1 由 BFF 关联）。卡片主行 = **友好标题**（✅R3-UX1：前端 `catalog.libraryItemView(asset_ref)` 单源映射——nail_pack 形 ref → 商品名「成套钉装文件包」+ 定位句 `NAIL_PACK_POSITIONING`「独立工坊理论 · 一次买断，载入自己的 agent 无限用」+ **内容物清单行内 `<details>` 展开**（`NAIL_PACK_CONTENTS` 单源，与商品页共用）；其余取 ref 末段文件名去扩展名）；asset_ref 降为次行等宽小字（仍是权威标识）。原「主标识 = 裸 asset_ref」呈现作废——用户实测反馈「资产看不到详情」；原「查看内容物 → 跳 /buy 销售页」作废——已购资产跳销售页错位（✅站主反馈 2026-06-12：包 = 独立工坊理论，一次性买断内容商品，不是软件服务）。`doc_status` chip：`complete` 不显 chip；`pending` 显 `--ws-warning` chip「说明文档补充中」+ tooltip「文件包可正常使用，说明文档稍后自动补齐」（水铁律：doc 缺失**从不阻塞下载**）。
 - **下载按钮 7 态视觉**（`useAssetDownload(asset_ref)` hook；态名 = INTERACTION §4.1 hook 枚举 ✅裁决 C；状态机权威 = SYSTEM_DESIGN 水域 §3-4；端点 `GET /v1/assets/:asset_ref/download`）：
 
 | 态（hook 枚举） | 触发 | 按钮视觉 | 文案 |
@@ -576,7 +580,7 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 │   │  [____________________]      │ │
 │   │  [       重置密码        ]    │ │  Primary
 │   │                               │ │
-│   │  手机号账号？联系站主找回      │ │  次级 mailto
+│   │  收不到邮件？联系站主          │ │  次级 mailto
 │   └──────────────────────────────┘ │
 └────────────────────────────────────┘
 ```
@@ -584,7 +588,7 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 - **核心元素**：单卡两段（同 §3.2 布局，max-width 400px，无 tab 无营销内容）。**第一步**：注册邮箱输入 + 「发送重置码」→ `POST /v1/auth/password/forgot {provider_uid}`（恒 200 防枚举，重置码 SMTP 发信，TTL 30min 单次，SECURITY_DESIGN S11.2）。**第二步**：`one_time_token` + 新密码（zod 10-256，同 INTERACTION §1.1 password 规则）→ `POST /v1/auth/password/reset`。已有重置码的用户（含 operator 兜底签发）可跳过第一步直接填第二步。
 - **状态变体**：第一步 sent → info 条「如果该邮箱已注册，重置码已发送（30 分钟内有效），请查收邮件」（**同形提示防枚举**，60s 冷却重发）。第二步成功 `200 {}` → 成功 toast「密码已重置，请用新密码登录」→ 跳 `/login`（后端已吊销全部 refresh family，不自动登录）；`AuthFailed`（token 无效/过期/已用）→ 表单顶错误条「重置码无效或已过期，请重新发送或联系站主」；`ValidationError` → 字段就地错。
 - **空态**：无。
-- **文案基调**：工具页零修饰。卡底次级文案「手机号注册的账号暂不支持自助找回，请联系站主」mailto（v0.2 无短信通道，H1 联系出口单源 `lib/site.ts`）。交互状态机 = INTERACTION §1.6。
+- **文案基调**：工具页零修饰。卡底次级文案「收不到邮件或遇到其他问题？请联系站主」mailto（2026-06-13 裁决取消手机号后无手机号账号场景，H1 联系出口单源 `lib/site.ts`）。交互状态机 = INTERACTION §1.6。
 - **入口（✅裁决 R2-1，2026-06-11 补）**：§3.2 登录页密码 tab 表单底部挂「忘记密码？用重置码找回 →」文字链（次级视觉，同「注册 →」样式）指向 `/reset`。此前两页互不可达——可达性缺口收口。
 
 ---

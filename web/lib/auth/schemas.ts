@@ -10,17 +10,17 @@ export const password = z
   .max(256, "密码最长 256 字符");
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
-const CN_PHONE_RE = /^1[3-9]\d{9}$/;
 
 /**
- * ✅R2-2（SECURITY_DESIGN S11.1）：注册标识必须为邮箱或大陆手机号——标识即找回通道。
- * 前端 zod + 后端 Register ValidationError 双闸；登录侧不收紧（存量账号可登录）。
+ * ✅R3（SECURITY_DESIGN S11.1，裁决 2026-06-13「取消手机号登录」）：注册标识仅限邮箱——
+ * 标识即找回通道，v0.2 只有邮件通道。前端 zod + 后端 Register ValidationError 双闸；
+ * 登录侧不收紧（存量账号可登录）。
  */
 export const providerUid = z
   .string()
   .trim()
   .max(254, "账号最长 254 字符")
-  .refine((v) => EMAIL_RE.test(v) || CN_PHONE_RE.test(v), "请输入邮箱或 11 位手机号");
+  .refine((v) => EMAIL_RE.test(v), "邮箱格式不正确");
 
 /** §1.1 注册 */
 export const registerSchema = z

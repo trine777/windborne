@@ -39,6 +39,8 @@ func (s *Server) Install(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/auth/password/reset", s.passwordReset)
 	mux.HandleFunc("POST /v1/auth/password/forgot", s.passwordForgot)
 	mux.HandleFunc("GET /internal/profile", s.profile)
+	// §7.2 linkIdentity downstream (gateway BFF POST /me/profile/identities)
+	mux.HandleFunc("POST /v1/profile/identities", s.bindIdentity)
 
 	// §1.2 wallet
 	mux.HandleFunc("POST /v1/wallet/reserve", s.reservePaid)
@@ -79,6 +81,14 @@ type walletChallengeRequest struct {
 }
 
 type walletVerifyRequest struct {
+	Address   string `json:"address"`
+	Chain     string `json:"chain"`
+	Nonce     string `json:"nonce"`
+	Signature string `json:"signature"`
+}
+
+type bindIdentityRequest struct {
+	Provider  string `json:"provider"`
 	Address   string `json:"address"`
 	Chain     string `json:"chain"`
 	Nonce     string `json:"nonce"`
@@ -166,13 +176,14 @@ func (s *Server) walletChallenge(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	nonce, expiresAt, err := s.auth.WalletChallenge(r.Context(), req.Address, req.Chain)
+	nonce, message, expiresAt, err := s.auth.WalletChallenge(r.Context(), req.Address, req.Chain)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
 	httpapi.JSON(w, http.StatusOK, map[string]any{
 		"nonce":      nonce,
+		"message":    message,
 		"expires_at": expiresAt.UTC(),
 	})
 }
@@ -250,6 +261,31 @@ func (s *Server) passwordForgot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.JSON(w, http.StatusOK, map[string]any{})
+}
+
+// bindIdentity links a signature-verified wallet address to the
+// authenticated account (subject = X-Account-Id injected by the
+// gateway). v0.2 only accepts provider=wallet.
+func (s *Server) bindIdentity(w http.ResponseWriter, r *http.Request) {
+	accountID := r.Header.Get("X-Account-Id")
+	var req bindIdentityRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Provider != domain.ProviderWallet {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "provider must be wallet")
+		return
+	}
+	identity, err := s.auth.BindWalletIdentity(r.Context(), accountID, req.Address, req.Chain, req.Nonce, req.Signature)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"provider":     identity.Provider,
+		"provider_uid": identity.ProviderUID,
+		"linked_at":    identity.LinkedAt.UTC(),
+	})
 }
 
 func (s *Server) profile(w http.ResponseWriter, r *http.Request) {

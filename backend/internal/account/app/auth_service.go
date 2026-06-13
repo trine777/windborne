@@ -38,24 +38,28 @@ type AuthConfig struct {
 	LockoutDuration  time.Duration
 	Verifier         SignatureVerifier
 	Mailer           Mailer
+	// ChallengeDomain is the domain embedded in the wallet challenge
+	// message (anti-phishing scope; defaults to windborneos.com).
+	ChallengeDomain string
 }
 
 type AuthService struct {
-	store          Store
-	metrics        *Metrics
-	logger         *slog.Logger
-	privateKey     ed25519.PrivateKey
-	keyID          string
-	accessTTL      time.Duration
-	refreshTTL     time.Duration
-	nonceTTL       time.Duration
-	resetTokenTTL  time.Duration
-	passwordParams PasswordParams
-	lockout        *Lockout
-	verifier       SignatureVerifier
-	mailer         Mailer
-	now            func() time.Time
-	newID          func() string
+	store           Store
+	metrics         *Metrics
+	logger          *slog.Logger
+	privateKey      ed25519.PrivateKey
+	keyID           string
+	accessTTL       time.Duration
+	refreshTTL      time.Duration
+	nonceTTL        time.Duration
+	resetTokenTTL   time.Duration
+	passwordParams  PasswordParams
+	lockout         *Lockout
+	verifier        SignatureVerifier
+	mailer          Mailer
+	challengeDomain string
+	now             func() time.Time
+	newID           func() string
 }
 
 func NewAuthService(store Store, m *Metrics, logger *slog.Logger, cfg AuthConfig) *AuthService {
@@ -78,28 +82,32 @@ func NewAuthService(store Store, m *Metrics, logger *slog.Logger, cfg AuthConfig
 		cfg.ResetTokenTTL = 30 * time.Minute
 	}
 	if cfg.Verifier == nil {
-		cfg.Verifier = Ed25519Verifier{}
+		cfg.Verifier = NewChainVerifier()
 	}
 	if cfg.Mailer == nil {
 		cfg.Mailer = disabledMailer{}
 	}
+	if cfg.ChallengeDomain == "" {
+		cfg.ChallengeDomain = "windborneos.com"
+	}
 	now := func() time.Time { return time.Now().UTC() }
 	return &AuthService{
-		store:          store,
-		metrics:        m,
-		logger:         logger,
-		privateKey:     cfg.PrivateKey,
-		keyID:          cfg.KeyID,
-		accessTTL:      cfg.AccessTTL,
-		refreshTTL:     cfg.RefreshTTL,
-		nonceTTL:       cfg.NonceTTL,
-		resetTokenTTL:  cfg.ResetTokenTTL,
-		passwordParams: normalizePasswordParams(cfg.PasswordParams),
-		lockout:        NewLockout(cfg.LockoutThreshold, cfg.LockoutDuration, now),
-		verifier:       cfg.Verifier,
-		mailer:         cfg.Mailer,
-		now:            now,
-		newID:          newUUID,
+		store:           store,
+		metrics:         m,
+		logger:          logger,
+		privateKey:      cfg.PrivateKey,
+		keyID:           cfg.KeyID,
+		accessTTL:       cfg.AccessTTL,
+		refreshTTL:      cfg.RefreshTTL,
+		nonceTTL:        cfg.NonceTTL,
+		resetTokenTTL:   cfg.ResetTokenTTL,
+		passwordParams:  normalizePasswordParams(cfg.PasswordParams),
+		lockout:         NewLockout(cfg.LockoutThreshold, cfg.LockoutDuration, now),
+		verifier:        cfg.Verifier,
+		mailer:          cfg.Mailer,
+		challengeDomain: cfg.ChallengeDomain,
+		now:             now,
+		newID:           newUUID,
 	}
 }
 
@@ -111,9 +119,10 @@ func (s *AuthService) Register(ctx context.Context, provider, providerUID, passw
 		return domain.Account{}, TokenPair{}, ErrValidation
 	}
 	if provider == domain.ProviderAccount && (password == "" || !validAccountProviderUID(providerUID)) {
-		// S11.1 (R2-2): account identifiers must be an email or a
-		// mainland phone number — the identifier is the recovery
-		// channel. Wallet identities (addresses) are untouched.
+		// S11.1 (R3): account identifiers must be email-shaped — the
+		// identifier is the recovery channel and v0.2 only has a mail
+		// channel (phone support dropped by owner decision 2026-06-13).
+		// Wallet identities (addresses) are untouched.
 		return domain.Account{}, TokenPair{}, ErrValidation
 	}
 	if password != "" && !validNewPassword(password) {
@@ -234,18 +243,20 @@ func (s *AuthService) LoginPassword(ctx context.Context, providerUID, password s
 	return pair, err
 }
 
-// WalletChallenge issues a single-use nonce for the address.
-func (s *AuthService) WalletChallenge(ctx context.Context, address, chain string) (string, time.Time, error) {
-	if address == "" {
-		return "", time.Time{}, ErrValidation
-	}
-	_ = chain
-	nonce, err := randomToken()
+// WalletChallenge issues a single-use nonce for the address and
+// returns the canonical message to sign (domain + address + nonce +
+// expiry; the verify step rebuilds the same text server-side).
+func (s *AuthService) WalletChallenge(ctx context.Context, address, chain string) (nonce, message string, expiresAt time.Time, err error) {
+	address, err = normalizeWalletAddress(chain, address)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
+	}
+	nonce, err = randomToken()
+	if err != nil {
+		return "", "", time.Time{}, err
 	}
 	now := s.now()
-	expiresAt := now.Add(s.nonceTTL)
+	expiresAt = now.Add(s.nonceTTL)
 	err = s.store.InTx(ctx, func(tx Tx) error {
 		return tx.InsertNonce(ctx, domain.Nonce{
 			Address:   address,
@@ -255,24 +266,16 @@ func (s *AuthService) WalletChallenge(ctx context.Context, address, chain string
 		})
 	})
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
-	return nonce, expiresAt, nil
+	return nonce, buildWalletMessage(s.challengeDomain, address, nonce, expiresAt), expiresAt, nil
 }
 
-// WalletVerify burns the nonce first (ConsumeOnce, even if the signature
-// later fails), then verifies the signature and logs the wallet identity
-// in. Unknown identities fail closed with AuthFailed.
-func (s *AuthService) WalletVerify(ctx context.Context, address, chain, nonce, signature string) (TokenPair, error) {
-	if address == "" || nonce == "" || signature == "" {
-		return TokenPair{}, ErrValidation
-	}
-	if s.lockout.Locked(address) {
-		s.metrics.LoginFailures.WithLabelValues("locked").Inc()
-		return TokenPair{}, ErrAuthFailed
-	}
-
-	// tx1: consume-once. Burning commits even when verification fails.
+// consumeChallenge burns the nonce (ConsumeOnce; the burn commits even
+// when the later signature check fails) and returns the consumed row
+// so callers can rebuild the canonical message.
+func (s *AuthService) consumeChallenge(ctx context.Context, address, nonce string) (domain.Nonce, error) {
+	var row domain.Nonce
 	err := s.store.InTx(ctx, func(tx Tx) error {
 		n, err := tx.GetNonce(ctx, address, nonce)
 		if errors.Is(err, ErrNotFound) {
@@ -286,16 +289,38 @@ func (s *AuthService) WalletVerify(ctx context.Context, address, chain, nonce, s
 		if !s.now().Before(n.ExpiresAt) {
 			return ErrNonceExpired
 		}
+		row = n
 		return tx.ConsumeNonce(ctx, address, nonce, s.now())
 	})
 	if err != nil {
 		if errors.Is(err, ErrNonceReplay) {
 			s.metrics.LoginFailures.WithLabelValues("nonce_replay").Inc()
 		}
+		return domain.Nonce{}, err
+	}
+	return row, nil
+}
+
+// WalletVerify burns the nonce first (ConsumeOnce, even if the signature
+// later fails), then verifies the signature and logs the wallet identity
+// in. Unknown identities fail closed with AuthFailed.
+func (s *AuthService) WalletVerify(ctx context.Context, address, chain, nonce, signature string) (TokenPair, error) {
+	address, err := normalizeWalletAddress(chain, address)
+	if err != nil || nonce == "" || signature == "" {
+		return TokenPair{}, ErrValidation
+	}
+	if s.lockout.Locked(address) {
+		s.metrics.LoginFailures.WithLabelValues("locked").Inc()
+		return TokenPair{}, ErrAuthFailed
+	}
+
+	n, err := s.consumeChallenge(ctx, address, nonce)
+	if err != nil {
 		return TokenPair{}, err
 	}
 
-	if err := s.verifier.Verify(chain, address, nonce, signature); err != nil {
+	message := buildWalletMessage(s.challengeDomain, address, nonce, n.ExpiresAt)
+	if err := s.verifier.Verify(chain, address, nonce, message, signature); err != nil {
 		s.recordLoginOutcome(address, ErrAuthFailed)
 		return TokenPair{}, ErrAuthFailed
 	}
@@ -321,6 +346,78 @@ func (s *AuthService) WalletVerify(ctx context.Context, address, chain, nonce, s
 	})
 	s.recordLoginOutcome(address, err)
 	return pair, err
+}
+
+// BindWalletIdentity links a verified wallet address to the logged-in
+// account (api_spec §7.2 linkIdentity, downstream of POST
+// /me/profile/identities). Same challenge family as wallet login:
+// nonce ConsumeOnce + signature over the canonical message.
+//
+// Binding rules: one address belongs to at most one account
+// (uq_identity_provider); one account may bind several addresses.
+// Re-binding the same address to the same account is idempotent (the
+// existing identity is returned, no new outbox row).
+func (s *AuthService) BindWalletIdentity(ctx context.Context, accountID, address, chain, nonce, signature string) (domain.Identity, error) {
+	if accountID == "" {
+		return domain.Identity{}, ErrAuthFailed
+	}
+	address, err := normalizeWalletAddress(chain, address)
+	if err != nil || nonce == "" || signature == "" {
+		return domain.Identity{}, ErrValidation
+	}
+
+	n, err := s.consumeChallenge(ctx, address, nonce)
+	if err != nil {
+		return domain.Identity{}, err
+	}
+
+	message := buildWalletMessage(s.challengeDomain, address, nonce, n.ExpiresAt)
+	if err := s.verifier.Verify(chain, address, nonce, message, signature); err != nil {
+		s.metrics.LoginFailures.WithLabelValues("bad_credentials").Inc()
+		return domain.Identity{}, ErrAuthFailed
+	}
+
+	var identity domain.Identity
+	err = s.store.InTx(ctx, func(tx Tx) error {
+		account, err := tx.GetAccount(ctx, accountID)
+		if errors.Is(err, ErrNotFound) {
+			return ErrAuthFailed
+		} else if err != nil {
+			return err
+		}
+		if account.Status == domain.AccountStatusSuspended {
+			return ErrAccountSuspended
+		}
+		if existing, err := tx.FindIdentity(ctx, domain.ProviderWallet, address); err == nil {
+			if existing.AccountID == accountID {
+				identity = existing // idempotent re-bind
+				return nil
+			}
+			return ErrIdentityConflict
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		now := s.now()
+		identity = domain.Identity{
+			ID:          s.newID(),
+			AccountID:   accountID,
+			Provider:    domain.ProviderWallet,
+			ProviderUID: address,
+			LinkedAt:    now,
+		}
+		if err := tx.InsertIdentity(ctx, identity); err != nil {
+			return err
+		}
+		return tx.AppendOutbox(ctx, s.newID(), accountID, events.EventIdentityLinked, events.IdentityLinked{
+			AccountID:   accountID,
+			Provider:    domain.ProviderWallet,
+			ProviderUID: address,
+		}, now)
+	})
+	if err != nil {
+		return domain.Identity{}, err
+	}
+	return identity, nil
 }
 
 // Refresh rotates the ledger-style refresh token (S2): one-shot
@@ -475,8 +572,8 @@ func (s *AuthService) ResetPassword(ctx context.Context, oneTimeToken, newPasswo
 // RequestPasswordReset is the S11.2 self-service email chain behind
 // POST /v1/auth/password/forgot. Anti-enumeration: every outcome past
 // field validation is success — unknown identities, suspended accounts
-// and phone identifiers (no SMS channel in v0.2) silently no-op, and
-// mail delivery failures are swallowed (ERROR log + counter only).
+// and non-email identifiers silently no-op, and mail delivery failures
+// are swallowed (ERROR log + counter only).
 func (s *AuthService) RequestPasswordReset(ctx context.Context, providerUID string) error {
 	providerUID = strings.TrimSpace(providerUID)
 	if providerUID == "" {
@@ -622,19 +719,17 @@ func (s *AuthService) recordLoginOutcome(identifier string, err error) {
 	}
 }
 
-// S11.1 identifier shapes: basic email form (delivery is the real
-// validation) or an 11-digit mainland phone number.
-var (
-	emailUIDPattern = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
-	phoneUIDPattern = regexp.MustCompile(`^1[3-9]\d{9}$`)
-)
+// S11.1 identifier shape: basic email form only (delivery is the real
+// validation). Phone identifiers were dropped (owner decision
+// 2026-06-13: email-only registration/login).
+var emailUIDPattern = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 
 func emailShapedUID(uid string) bool {
 	return len(uid) <= 254 && emailUIDPattern.MatchString(uid)
 }
 
 func validAccountProviderUID(uid string) bool {
-	return emailShapedUID(uid) || phoneUIDPattern.MatchString(uid)
+	return emailShapedUID(uid)
 }
 
 func hashToken(token string) string {

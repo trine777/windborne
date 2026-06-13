@@ -26,8 +26,8 @@ export const profileFixture: Profile = {
   status: "active",
   identities: [
     {
-      provider: "password",
-      provider_uid: "windrider",
+      provider: "account",
+      provider_uid: "windrider@example.com",
       linked_at: "2026-05-01T08:00:00Z",
     },
   ],

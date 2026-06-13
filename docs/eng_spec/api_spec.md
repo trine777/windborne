@@ -84,16 +84,17 @@
 
 | Method | Path | Auth | Idempotency-Key | tx | Error codes | Req → Resp |
 |---|---|---|---|---|---|---|
-| POST | `/v1/auth/register` | public | `body:provider+provider_uid` (unique floor) | `serializable / single_aggregate` (Account) | `IdentityConflict`, `ValidationError` | `{provider, provider_uid, credential?}` → `201 {account_id, jwt, refresh}`（✅R2-2：`provider=account` 时 `provider_uid` 必须为**邮箱或大陆手机号**，形约束见 SECURITY_DESIGN S11.1，违形 `ValidationError`；登录端点不收紧） |
+| POST | `/v1/auth/register` | public | `body:provider+provider_uid` (unique floor) | `serializable / single_aggregate` (Account) | `IdentityConflict`, `ValidationError` | `{provider, provider_uid, credential?}` → `201 {account_id, jwt, refresh}`（✅R2-2 / 2026-06-13 修订：`provider=account` 时 `provider_uid` 必须为**邮箱**（手机号已取消），形约束见 SECURITY_DESIGN S11.1，违形 `ValidationError`；登录端点不收紧） |
 | POST | `/v1/auth/login/password` | public | n/a (read-verify) | none | `AuthFailed`, `AccountSuspended` | `{provider_uid, password}` → `200 {jwt, refresh}` |
-| POST | `/v1/auth/login/wallet/challenge` | public | `body:address` (nonce single-use) | `read_committed / single_aggregate` (Nonce issue) | `ValidationError` | `{address, chain}` → `200 {nonce, expires_at}` |
-| POST | `/v1/auth/login/wallet/verify` | public | `body:address+nonce` (consumeOnce) | `serializable / single_aggregate` (Nonce consume) | `NonceReplay`, `NonceExpired`, `AuthFailed`, `AccountSuspended` | `{address, chain, nonce, signature}` → `200 {jwt, refresh}` |
+| POST | `/v1/auth/login/wallet/challenge` | public | `body:address` (nonce single-use) | `read_committed / single_aggregate` (Nonce issue) | `ValidationError` | `{address, chain}` → `200 {nonce, message, expires_at}`（✅2026-06-13 钱包绑定波：`message` = 服务端构造的规范签名文本 **域名+地址+nonce+过期时间**，verify 侧按同一模板重建后验签；`chain="evm"` 时地址必须为 `0x`+40hex，归一化小写存储） |
+| POST | `/v1/auth/login/wallet/verify` | public | `body:address+nonce` (consumeOnce) | `serializable / single_aggregate` (Nonce consume) | `NonceReplay`, `NonceExpired`, `AuthFailed`, `AccountSuspended` | `{address, chain, nonce, signature}` → `200 {jwt, refresh}`（验签按 `chain` 分派：`evm` = EIP-191 personal_sign secp256k1 ecrecover（MetaMask / 币安 Web3 钱包）；其余回退 v0.2 ed25519 占位；TRON(TronLink) 适配 P1 待补） |
+| POST | `/v1/profile/identities` | gateway 注入 `X-Account-Id`（BFF `POST /me/profile/identities` 下游，§7.2） | `body:address+nonce` (consumeOnce + uq_identity_provider) | `serializable / single_aggregate` (Nonce consume; Identity insert) | `ValidationError`(provider≠wallet/地址违形), `NonceReplay`, `NonceExpired`, `AuthFailed`(验签失败), `IdentityConflict`(409 地址已属他号), `AccountSuspended` | `{provider:"wallet", address, chain, nonce, signature}` → `200 {provider, provider_uid, linked_at}`（✅2026-06-13 钱包绑定波：登录态绑定钱包地址。**一地址至多属一账号**（uq_identity_provider），一账号可绑多地址；同账号重绑幂等返回既有行；写 IdentityLinked outbox） |
 | POST | `/v1/auth/login/wechat` **「P1 deferred（个人主体资质前置, SECURITY_DESIGN S8）」** | public | `provider:code` | `serializable / single_aggregate` (Account) | `AuthFailed`, `ProviderUnavailable`, `AccountSuspended` | `{code}` → `200 {jwt, refresh, account_id}` |
 | POST | `/v1/auth/refresh` | public | `body:refresh` (账本式轮换 — 一次一换，旧 refresh 立刻失效, `rotated_to` 消耗标记; SECURITY_DESIGN S2) | `serializable / single_aggregate` (refresh_tokens rotate) | `AuthFailed` (过期/未知; **重用检测**: 已消耗/已吊销 refresh → 该 family 整族吊销 + 401) | `{refresh}` → `200 {jwt, refresh}` |
 | POST | `/v1/auth/logout` | public | `body:refresh` (revoke 幂等 — replay 返回 `200`) | `read_committed / single_aggregate` (refresh_tokens revoke) | (none — 幂等 `200`; SECURITY_DESIGN S2) | `{refresh}` → `200 {}` |
 | POST | `/v1/auth/password/change` | jwt | n/a（验旧即守卫 — replay 时旧密码已失效 → `AuthFailed`） | `serializable / single_aggregate` (Credential + refresh_tokens family revoke) | `AuthFailed`(旧密码错), `ValidationError` | `{old_password, new_password}` → `200 {}`（验旧 → argon2id 写新 → **吊销该账号全部 refresh family** ✅已裁决 O10） |
 | POST | `/v1/auth/password/reset` | public | `body:one_time_token`（单次消耗） | `serializable / single_aggregate` (Credential + refresh_tokens family revoke) | `AuthFailed`(token 无效/过期/已用), `ValidationError` | `{one_time_token, new_password}` → `200 {}`（token 由 **§S11 邮箱自助链或** operator `reset-credential` 签发，TTL **30min** 单次有效，见 §9.2；写新密码后同样吊销全部 refresh family ✅已裁决 O10） |
-| POST | `/v1/auth/password/forgot` | public | `body:provider_uid`（重复请求=重签新码，旧码并存至各自 TTL；单次消费互斥不变） | `read_committed / single_aggregate` (OneTimeToken issue) | `ValidationError`（仅缺字段；**账号存在性永不泄露**） | `{provider_uid}` → 恒 `200 {}`（✅站主裁决 R2-3，SECURITY_DESIGN S11.2：邮箱账号→签发重置码+SMTP 发信；账号不存在/手机号账号（v0.2 无短信通道）→不发信响应同形；纳入 gateway 登录族限流 S6） |
+| POST | `/v1/auth/password/forgot` | public | `body:provider_uid`（重复请求=重签新码，旧码并存至各自 TTL；单次消费互斥不变） | `read_committed / single_aggregate` (OneTimeToken issue) | `ValidationError`（仅缺字段；**账号存在性永不泄露**） | `{provider_uid}` → 恒 `200 {}`（✅站主裁决 R2-3，SECURITY_DESIGN S11.2：邮箱账号→签发重置码+SMTP 发信；账号不存在/非邮箱标识→不发信响应同形；纳入 gateway 登录族限流 S6） |
 | GET | `/internal/profile` | internal (gateway BFF `/me/profile` 下游读) | n/a (read) | none | `ErrNotFound` | `?account_id` → `200 {account_id, status, identities:[{provider, provider_uid, linked_at}]}`（★ ✅已裁决 关 G-01 收口：`/me/profile` 此前无下游契约，现开列） |
 
 > `refresh` follows the **账本式轮换 (ledger-style rotating) `refresh_tokens`** semantics — one-shot rotation
@@ -165,13 +166,22 @@
 | Method | Path | Auth | Idempotency-Key | tx | Error codes | Req → Resp |
 |---|---|---|---|---|---|---|
 | POST | `/internal/intents` | internal (Commerce→Payment sync) | `body:order_no` → `payment_intents` | `serializable / single_aggregate` (PaymentIntent + AmountLock); provider 开票 = `per_external_call`，**tx 外** | `ErrAmountSlotExhausted`, `ProviderUnavailable` (503: 开票失败 → intent 置 `failed_provision` + 释放 amount_lock，✅已裁决 payment_integration_spec P5/X14 §1.7) | `{order_no, expected_amount, provider}` → `201 {intent_id, provider_ref, pay_info, expires_at}` |
-| GET | `/webhooks/wechat` | webhook-sig (md5) | `provider:payId` | `serializable / single_aggregate` (PaymentIntent) | `SignatureInvalid`, `ErrAmountMismatch`→quarantine | V免签 GET query params → **literal `success`** body (UTF-8)（方法 POST→**GET** ✅已裁决 O12，X3 实锤：V免签 notify 以 GET query string 传参，payment_integration_spec §1.5；front-proxy/gateway 直通 raw query 不重写） |
+| GET | `/webhooks/wechat` | webhook-sig (md5) | `provider:payId` | `serializable / single_aggregate` (PaymentIntent) | `SignatureInvalid`, `ErrAmountMismatch`→quarantine | V免签 GET query params → **literal `success`** body (UTF-8)（方法 POST→**GET** ✅已裁决 O12，X3 实锤：V免签 notify 以 GET query string 传参，payment_integration_spec §1.5；front-proxy/gateway 直通 raw query 不重写）；**仅 V免签兜底轨使用** |
+| POST | `/webhooks/wechatpay` | webhook-sig (微信支付公钥 RSA-SHA256 头签 + APIv3 AES-256-GCM resource 解密) | `provider:out_trade_no`（= CNY 轨 payId） | `serializable / single_aggregate` (PaymentIntent) | 401 验签失败（微信将重试）、404 官方轨未配置 | 官方微信支付 APIv3 notify（`TRANSACTION.SUCCESS` 加密 envelope）→ `200 {"code":"SUCCESS"}`；验签头 `Wechatpay-Serial/Timestamp/Nonce/Signature`（±5min 时间窗）；解密后 `out_trade_no` 反查 intent，`amount.total`（分→2dp 元）入 settle-once；重放 = noop ack（2026-06-13 官方接入，gateway raw 反代不重写 body） |
 | POST | `/webhooks/usdt` | webhook-sig (HMAC-SHA256 raw bytes) | `provider:invoiceId` | `serializable / single_aggregate` (PaymentIntent) | `SignatureInvalid`, `ErrAmountMismatch`→quarantine | BTCPay `InvoiceSettled` raw body → `200` |
 | GET | `/internal/intents/:intent_id` | internal | n/a (read) | none | `ErrNotFound` | → `200 PaymentIntent{state, paid_amount?, mismatch_kind?}` |
 
 > Webhook settle invariants: **settle-once** + **exact amount-match** + **signature-verified**. A sig-valid but
 > non-exact payment goes to `mismatched (quarantine)` + `PaymentAmountMismatched{kind}` + operator escalation —
 > **silent settle is forbidden** (financial control, v3 ADR-010). On settle, emits `PaymentSettled{order_no}`.
+>
+> **CNY 轨双适配器（2026-06-13 官方接入）**: provider wire 名保持 `wechat_vmq` 不变（commerce 入参/DB CHECK/前端
+> 不动），payment 进程内按 WECHATPAY_* 配置选择适配器：官方微信支付 APIv3 Native（优先）或 V免签（兜底）。官方轨
+> `out_trade_no = payId`（intent uuid base64url + attempt 后缀，≤32 字符），下单 = `POST /v3/pay/transactions/native`
+> → `code_url` 进 `pay_info.qr`；金额精确无尾差（`pay_amount == order.amount`，`is_auto=0`）；查单兜底 =
+> `GET /v3/pay/transactions/out-trade-no/:id`（poller 同 VMQ 走 `GetOrder` 端口，`SUCCESS/REFUND`→paid、
+> `CLOSED/REVOKED/PAYERROR`→镜像过期）。退款 = 适配器层骨架（`POST /v3/refund/domestic/refunds` 已签名实现，
+> 无 HTTP 路由，v0.2 人工触发）。
 
 ### 3.2 Payout (USDT, first-class P1)
 
@@ -246,6 +256,12 @@
   version, manifest jsonb, artifact_ref, publish_state, list_price, created_at)`. The **artifact bytes** live in
   the **shared object store** (key = `artifact_ref`); the DB stores only the handle (zero extra storage — the same
   blob is the buyer's `asset_ref`). See `migration_plan.md §6`.
+- **包形态交付**（forge_order_loop_spec §11，v0.6）：产物 = nail 包（agent 可运维项目文件夹）。对象布局
+  `skills/<forge_id>/` 前缀逐文件（`SKILL.md` 任务契约 + `AGENTS.md` agent 运维上下文 + `README.md` 人类层 +
+  可选附加文件）+ Go 产 `manifest.json`（`{name, version, forge_id, entry, agent_context, files:[{path,bytes,sha256}],
+  spec, generated_at}`）+ **`nail_pack.zip`**（整包归档）。`artifact_ref` 指 zip——owner/buyer 两条下载路径外形不变
+  （单 URL = 整包）；water 成功后同 key 重打 zip（含 README），`artifact_ref` 不变。旧产物 `bundle.json` 退役，
+  既有 skill 行的 artifact_ref 不迁移（照常签名）。
 - **Two authorization paths to the same signed URL** — distinct authority, same delivery:
 
   | Path | Endpoint | Authority predicate | Signs URL when |
@@ -275,8 +291,10 @@
 | POST | `/internal/distill` | **forge-worker** 进程（:8090），internal token（质源蒸馏 job，§10.4——独立轻管线，复用 worker LLM client/key pool/Tier0，无计费语义） | n/a（重复蒸馏产新 pending_review 矿，复核面去重） | none（写回走 nailforge ops 端点） | `400`（缺 domain/gap）/ `422 no_source_ore`（检索不到同域 domain_reference——不凭空生产）/ `502`（LLM 失败） | `{request_id?: uuid, domain, gap, query?, top_n?=8}` → `200 {material_id, title, review_status:'pending_review', origin:'machine_distilled', distilled_from:[uuid...], sources:int}`；成功且带 request_id 时回写工单 `fulfilled` |
 
 > Closed sets (FORGE_DOMAIN_RESOLUTION R1, extended by forge_order_loop_spec): `enum6` (phase) = `clarifying(wind) ·
-> forging(fire) · auditing(earth) · documenting(water) · done · failed`; node closed set (was `enum9`, now 11) =
-> `wind · materials · confirm · reserve · fire · earth · engrave · water · void · escalate · fail_release`;
+> forging(fire) · auditing(earth) · documenting(water) · done · failed`; node closed set (was `enum9`, now 12) =
+> `wind · materials · confirm · reserve · fire · lint · earth · engrave · water · void · escalate · fail_release`
+> (`lint` = worker 侧 fire 后确定性守门：符号覆盖 + 包结构，forge_order_loop_spec §11.4；forge-0007 收口——此前
+> worker 已上报该节点但闭集未含，真实 lint 驳回会 422 → redelivery 循环);
 > ForgeJob.status = `pending → queued → forging → done | failed | rejected`. Phase callback body additionally
 > carries `flag?: "materials_retrieved"|"plan_confirmed"|"forged"|"audited"|"engraved"|"documented"|"accepted"`
 > (merged into `forge_jobs.flags jsonb`; the first 5 are the pre-commit guard set — commit refused and the hold
@@ -339,7 +357,7 @@ id, so a user can only ever reach **their own** resources (`jwt+owner` is implic
 | GET | `/me/skills/:id/download` | **jwt+owner** | n/a (read; signs URL) | forge `/internal/skills/:id/artifact-url` after owner check | `SkillNotOwned` (403), `ErrNotFound` |
 | POST | `/me/skills/:id/publish` | jwt+owner | `header:Idempotency-Key` | forge `/v1/skills/:id/publish` | `SkillNotOwned`, `SkillNotForged` |
 | POST | `/me/skills/:id/unpublish` | jwt+owner | `header:Idempotency-Key` | forge `/v1/skills/:id/unpublish` | `SkillNotOwned` |
-| POST | `/me/profile/identities` | jwt | `header:Idempotency-Key` | account `linkIdentity` | `IdentityConflict` (409) |
+| POST | `/me/profile/identities` | jwt | `body:nonce` (consumeOnce；天然幂等键，Idempotency-Key header 不再要求) | account `/v1/profile/identities`（钱包地址绑定，✅2026-06-13 已落地，见 §1.1） | `IdentityConflict` (409), `NonceReplay`, `NonceExpired`, `AuthFailed`, `ValidationError` |
 
 > **Owner retrieval (`/me/skills/:id/download`) vs buyer download (`/v1/assets/:asset_ref/download`)**: the BFF
 > owner path authorizes on **ownership of the skill row** (`skills.account_id == self`) and never consults

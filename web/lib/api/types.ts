@@ -69,7 +69,18 @@ export interface AuthTokens {
 
 export interface WalletChallenge {
   nonce: string;
+  /** 服务端构造的规范签名消息（域名 + 地址 + nonce + 过期时间），EVM 链 personal_sign 的签名载荷 */
+  message: string;
   expires_at: string;
+}
+
+/** 钱包登录/绑定支持的链：tron=TronLink（P1 验签待补）；evm=MetaMask/币安钱包等 EIP-1193 注入 */
+export type WalletChain = "tron" | "evm";
+
+export interface BoundIdentity {
+  provider: string;
+  provider_uid: string;
+  linked_at: string;
 }
 
 export interface Profile {
@@ -158,7 +169,7 @@ export interface ForgeJobListItem {
 // Commerce / Payment（api_spec §2；pay_info 统一形 ✅裁决 B1）
 // ---------------------------------------------------------------------------
 
-export type Provider = "wechat_vmq" | "usdt_btcpay";
+export type Provider = "wechat_vmq" | "usdt_btcpay" | "usdt_bsc";
 export type ProductKind = "credits_pack" | "nail_pack";
 export type Currency = "CNY" | "USDT";
 export type OrderStatus = "placed" | "paid" | "fulfilled" | "expired";
@@ -173,6 +184,9 @@ export interface PayInfo {
   checkout_link?: string;
   is_auto?: 0 | 1;
   expires_at: string;
+  /** 自建链上轨（usdt_bsc）：静态池收款地址 + 链标记（"bsc"） */
+  address?: string;
+  chain?: string;
 }
 
 export interface OrderSnapshot {
@@ -271,6 +285,37 @@ export interface LibraryItem {
   asset_ref: string;
   granted_at: string;
   doc_status?: DocStatus;
+}
+
+// ---------------------------------------------------------------------------
+// 用户反馈（admin_console_spec §3 A1/U1/U2）
+// ---------------------------------------------------------------------------
+
+export type FeedbackCategory =
+  | "general"
+  | "bug"
+  | "billing"
+  | "feature"
+  | "abuse";
+
+export type FeedbackStatus = "new" | "triaged" | "resolved";
+
+/** 用户侧投影（U1/U2）：reply 映射自 admin_note，站主未回复时整字段缺省 */
+export interface FeedbackItem {
+  id: string;
+  category: FeedbackCategory;
+  content: string;
+  status: FeedbackStatus;
+  reply?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** POST /v1/feedback → 201 */
+export interface FeedbackCreated {
+  feedback_id: string;
+  status: FeedbackStatus;
+  created_at: string;
 }
 
 // ---------------------------------------------------------------------------
