@@ -19,6 +19,7 @@ release:
 	for svc in $(SERVICES); do \
 		docker build --build-arg SERVICE=$$svc -t windborne/$$svc:$(TAG) backend/ || exit 1; \
 	done
+	docker build -t windborne/web:$(TAG) web/
 	@echo "built tag $(TAG); set IMAGE_TAG=$(TAG) in .env then: make up"
 
 build-%:
