@@ -43,9 +43,25 @@ done
 curl -fsS "$GW/healthz" > /dev/null || fail "gateway never became healthy"
 sleep 5   # let stateful services finish migrate + jetstream ensure
 
-step "9.x register + login"
+step "9.x register + login (email verification flow)"
+SMOKE_EMAIL="smoke@example.com"
+# Registration now requires a verified email code (account email-verification
+# closure): request a code, read it from the dev LogMailer INFO line (SMTP is
+# unset in the test stack), then register with it.
+curl -fsS -X POST "$GW/v1/auth/email/verification/start" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$SMOKE_EMAIL\"}" > /dev/null || fail "email verification start"
+VCODE=""
+for _ in $(seq 1 10); do
+  VCODE=$($COMPOSE logs account 2>/dev/null \
+    | grep 'dev email-verification code' | grep "$SMOKE_EMAIL" | tail -1 \
+    | grep -o '"verification_code":"[0-9]*"' | tail -1 | cut -d'"' -f4)
+  [ -n "$VCODE" ] && break
+  sleep 1
+done
+[ -n "$VCODE" ] || fail "no dev verification code in account logs"
+echo "verification_code=$VCODE"
 REG=$(curl -fsS -X POST "$GW/v1/auth/register" -H 'Content-Type: application/json' \
-  -d '{"provider":"account","provider_uid":"smoke@example.com","credential":{"password":"Sm0ke-test-pass!"}}') \
+  -d "{\"provider\":\"account\",\"provider_uid\":\"$SMOKE_EMAIL\",\"credential\":{\"password\":\"Sm0ke-test-pass!\"},\"email_verification_code\":\"$VCODE\"}") \
   || fail "register"
 ACCOUNT_ID=$(echo "$REG" | jqr "['account_id']")
 JWT=$(echo "$REG" | jqr "['jwt']")
@@ -207,6 +223,77 @@ PYEOF
 rm -rf "$PKG_TMP"
 echo "nail package delivery ok (zip carries SKILL.md + AGENTS.md + README.md + manifest)"
 
+step "9.4f forge intake: attachment upload + clarify loop + nail provenance (forge-0008)"
+# upload a text attachment as extra user ore (no draft_id -> server mints one).
+ATT=$(printf '# Brand voice notes\nTone: calm, precise. Avoid hype words. Prefer short declaratives.\n' \
+  | curl -fsS -X POST "$GW/v1/forge/attachments" -H "Authorization: Bearer $JWT" \
+    -F 'file=@-;filename=brand_notes.md;type=text/markdown') || fail "attachment upload"
+DRAFT_ID=$(echo "$ATT" | jqr "['draft_id']")
+ATT_ID=$(echo "$ATT" | jqr "['attachment']['id']")
+echo "draft_id=$DRAFT_ID attachment_id=$ATT_ID kind=$(echo "$ATT" | jqr "['attachment']['kind']")"
+[ -n "$DRAFT_ID" ] && [ -n "$ATT_ID" ] || fail "attachment upload shape: $ATT"
+# draft listing (account-scoped) must surface the just-uploaded attachment.
+LST=$(curl -fsS "$GW/v1/forge/attachments?draft_id=$DRAFT_ID" -H "Authorization: Bearer $JWT") || fail "attachment list"
+echo "$LST" | grep -q "$ATT_ID" || fail "uploaded attachment not in draft list: $LST"
+# submit a forge that binds the draft + trips the clarify sentinel.
+FORGE2=$(curl -fsS -X POST "$GW/v1/forge" -H "Authorization: Bearer $JWT" \
+  -H 'Content-Type: application/json' -H "Idempotency-Key: smoke-forge-intake-1" \
+  -d "{\"intent_brief\":\"MOCK_NEEDS_CLARIFY Forge a nail that applies my brand voice notes.\",\"attachment_draft_id\":\"$DRAFT_ID\"}") \
+  || fail "create intake forge"
+FORGE2_ID=$(echo "$FORGE2" | jqr "['forge_id']")
+echo "intake forge_id=$FORGE2_ID"
+# poll until the forge pauses for clarification (pre-charge waiting state).
+TURN_ID=""
+JOB=""
+for _ in $(seq 1 40); do
+  JOB=$(curl -fsS "$GW/v1/forge/$FORGE2_ID" -H "Authorization: Bearer $JWT" || true)
+  ST=$(echo "$JOB" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
+  echo "  poll: status=${ST:-?}"
+  if [ "$ST" = "clarifying" ]; then
+    TURN_ID=$(echo "$JOB" | python3 -c "import sys,json;print(json.load(sys.stdin)['pending_clarify']['turn_id'])")
+    echo "$JOB" | grep -q '"questions":\[' || fail "pending_clarify questions missing: $JOB"
+    break
+  fi
+  echo "$JOB" | grep -Eq '"status":"(done|failed|rejected)"' && fail "forge went terminal before clarifying: $JOB"
+  sleep 2
+done
+[ -n "$TURN_ID" ] || fail "forge never entered clarifying"
+echo "clarifying turn=$TURN_ID"
+# the bound attachment must be visible on the owner job view.
+echo "$JOB" | grep -q '"attachments":\[' || fail "bound attachments not surfaced on job view: $JOB"
+echo "$JOB" | grep -q 'brand_notes.md' || fail "attachment filename not on job view: $JOB"
+# answer the clarification -> job re-enqueues from wind (clarify_round bump) -> done.
+curl -fsS -X POST "$GW/v1/forge/$FORGE2_ID/clarify" -H "Authorization: Bearer $JWT" \
+  -H 'Content-Type: application/json' \
+  -d "{\"turn_id\":\"$TURN_ID\",\"answer\":\"Use a calm, precise tone and produce a one-page nail.\"}" \
+  > /dev/null || fail "answer clarify"
+for _ in $(seq 1 60); do
+  JOB=$(curl -fsS "$GW/v1/forge/$FORGE2_ID" -H "Authorization: Bearer $JWT" || true)
+  echo "$JOB" | grep -Eq '"status":"(done|failed|rejected)"' && break
+  sleep 2
+done
+echo "$JOB" | grep -q '"status":"done"' || fail "intake forge did not complete after clarify: $(echo "$JOB" | head -c 300)"
+echo "clarify loop ok (submit -> clarifying -> answer -> done)"
+# nail manifest must carry user_attachments provenance (source = user attachment).
+PKG2_TMP=$(mktemp -d)
+docker run --rm --network windborne-test_default --entrypoint sh minio/mc -c "
+  mc alias set t http://minio:9000 testminio testminio123 >/dev/null &&
+  mc cat t/windborne-artifacts/skills/$FORGE2_ID/nail_pack.zip" > "$PKG2_TMP/nail_pack.zip" \
+  || fail "fetch intake package zip from object store"
+python3 - "$PKG2_TMP/nail_pack.zip" <<'PYEOF' || fail "user_attachments provenance invalid"
+import json, sys, zipfile
+zf = zipfile.ZipFile(sys.argv[1])
+m = json.loads(zf.read("manifest.json"))
+atts = m.get("user_attachments")
+assert atts, f"manifest missing user_attachments: {sorted(m)}"
+a = next((x for x in atts if x.get("filename") == "brand_notes.md"), None)
+assert a is not None, f"brand_notes.md not in provenance: {atts}"
+assert a.get("machine_read") is True, f"text attachment must be machine_read=true: {a}"
+print("user_attachments provenance ok:", atts)
+PYEOF
+rm -rf "$PKG2_TMP"
+echo "intake provenance ok (nail manifest notes source=user attachment, machine_read=true)"
+
 step "9.5 seed sample nail-pack blob into minio"
 docker run --rm --network windborne-test_default --entrypoint sh minio/mc -c "
   mc alias set t http://minio:9000 testminio testminio123 >/dev/null &&
@@ -281,8 +368,21 @@ curl -fsS "$ADMIN/admin/llm/keys" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q '"k
 curl -fsS "$ADMIN/admin/overview" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q '"groups"' || fail "admin overview"
 
 step "cross-account isolation spot check"
+EMAIL_B="smoke-b@example.com"
+curl -fsS -X POST "$GW/v1/auth/email/verification/start" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL_B\"}" > /dev/null || fail "email verification start (B)"
+VCODE_B=""
+for _ in $(seq 1 10); do
+  VCODE_B=$($COMPOSE logs account 2>/dev/null \
+    | grep 'dev email-verification code' | grep "$EMAIL_B" | tail -1 \
+    | grep -o '"verification_code":"[0-9]*"' | tail -1 | cut -d'"' -f4)
+  [ -n "$VCODE_B" ] && break
+  sleep 1
+done
+[ -n "$VCODE_B" ] || fail "no dev verification code for B in account logs"
 REG_B=$(curl -fsS -X POST "$GW/v1/auth/register" -H 'Content-Type: application/json' \
-  -d '{"provider":"account","provider_uid":"smoke-b@example.com","credential":{"password":"Sm0ke-test-pass!"}}')
+  -d "{\"provider\":\"account\",\"provider_uid\":\"$EMAIL_B\",\"credential\":{\"password\":\"Sm0ke-test-pass!\"},\"email_verification_code\":\"$VCODE_B\"}") \
+  || fail "register (B)"
 JWT_B=$(echo "$REG_B" | jqr "['jwt']")
 ISO_CODE=$(curl -s -o /dev/null -w '%{http_code}' "$GW/v1/orders/$ORDER_NO" -H "Authorization: Bearer $JWT_B")
 case "$ISO_CODE" in 403|404) ;; *) fail "isolation breach: B reads A order -> $ISO_CODE";; esac

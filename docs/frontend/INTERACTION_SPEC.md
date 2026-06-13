@@ -5,6 +5,8 @@
 > 契约权威: `eng_spec/api_spec.md`（端点/错误码 O4/分页 O3/202 语义）· `SYSTEM_DESIGN.md` ②水域 §3-4（下载 7 态/6 态）+ ②风域（D0-D5 对外语义）· `eng_spec/payment_integration_spec.md` §1.1/§2.2（reallyPrice/checkoutLink）· `PRICING_AND_BILLING.md`（¥5/500c/首免/折扣档）· `FORGE_DOMAIN_RESOLUTION.md` R7（fail_reason 闭集）。
 > 设计语言权威: 风隐蓝紫纸面（`--ws-*` token 逐字引用，见 UX_DESIGN §1；2026-06-11 换肤裁决 K1-K7，旧深空版已废止）。
 > **v0.2 范围闸**（FRONTEND_TECH_DESIGN §9，本文严格遵守）: 不含微信登录、SSE、clarify 多轮澄清 UI、skill publish/unpublish、Discovery/推荐、退款入口。`GET /v1/forge/:id` 的 `pending_clarify?` 字段 v0.2 **忽略不渲染**（wind one-shot，后端不路由 clarify）。
+>
+> **⚠ v0.7 增量解闸（2026-06-13，forge-0008，本文末 §10 为权威增订）**：附件上传与意图澄清 UI **已落地**——上文 v0.2 范围闸中「附件上传入口」「clarify 澄清 UI / `pending_clarify` 忽略」两条**作废**，以 §10 为准（SSE 仍 deferred，clarify 走 poll）。§2.1 的「无附件入口」、§2.2 的 `UPLOAD_NOT_SUPPORTED` 纯防御、§2.3 的「不渲染提问交互」均被 §10 覆盖。
 
 记法约定：状态机一律给 `状态枚举 / 转移触发 / API 调用 / UI 反馈 / 错误分支全集` 五件；错误分支以 `error.code` 为真相（HTTP 状态仅载体，api_spec §0.1）；DTO 字段 snake_case 透传（FRONTEND_TECH_DESIGN §7）。
 
@@ -353,7 +355,7 @@ pending ──▶ queued ──▶ forging[clarifying → forging → auditing �
 
 ### §2.5 abandon 交互
 
-- 入口：进度页右上 Danger Ghost 按钮「放弃本次锻造」，仅 `status ∈ {pending, queued, forging}` 时渲染（✅裁决 C：补 pending 态，按 queued 同等）。
+- 入口：进度页右上 Danger Ghost 按钮「放弃本次锻造」，仅 `status ∈ {pending, queued, forging, clarifying}` 时渲染（✅裁决 C：补 pending 态，按 queued 同等；v0.7：`clarifying` 等待澄清时亦可放弃，零扣费）。
 - 确认弹窗以 **UX_DESIGN §4.4 为准**（✅裁决 C：Radix **AlertDialog**，`--ws-paper` 底 + hairline 边 + `--ws-shadow-lg` + `--ws-radius-md`）：标题「放弃这一炉？」· 正文「锻造将立即终止。进行中的炉次放弃后不会扣费。」· [继续锻造]（Secondary，默认焦点）· [放弃]（Danger）。
 - 确认 → `POST /v1/forge/:id/abandon` body `{}`：
   - **乐观更新**：立即 `setQueryData(['forge','job',id], …status:"rejected")` 并停轮询、按钮转禁用。
@@ -623,6 +625,54 @@ useInfiniteQuery({
 | `GET /me/skills/:id/download` | SkillNotOwned(403) / ErrNotFound(404) | §4.2（6 态） |
 | `/me/*` 列表读 | （分页读，无业务错误码） | §5.3 错误态兜底 |
 | 范围闸外不触达 | ForgeSessionClosed / ClarifyTurnStale / Gone（clarify 族，P1）、ErrAmountMismatch（webhook 侧）、RecommendationUnavailable（P2 不部署） | §0.2 仅列闭集 |
+
+---
+
+## §10 锻造进件补全（v0.7 增量 · 2026-06-13 forge-0008 · 附件上传 + 意图澄清 UI）
+
+> 解 §0 v0.2 范围闸两条（附件入口、clarify UI）。SSE 仍 deferred——clarify 走既有进度轮询（§2.3）。契约权威 api_spec §5（`/v1/forge/attachments` 族 + `/v1/forge/:id/clarify`）。
+
+### §10.1 附件上传（提交页 /forge · 组件 `components/forge/AttachmentUploader`）
+
+- **状态枚举**：`idle / uploading / listed / deleting`；组件内部持 `draftId`（首次上传由 `201` 响应回种，后续复用）。
+- **转移触发**：选文件 → 客户端预校验（数量 ≤ `FORGE_ATTACHMENT_MAX_COUNT`=5、单文件 ≤ `FORGE_ATTACHMENT_MAX_BYTES`=5MiB、类型在闭集内）→ `uploadForgeAttachment(FormData{file, draft_id?})`。
+- **API 调用**：`POST /v1/forge/attachments`（multipart，**不手设 Content-Type**，由浏览器带 boundary）→ `201 {draft_id, attachment{id, filename, content_type, kind, size_bytes}}`；列表 `GET /v1/forge/attachments?draft_id`；删除 `DELETE /v1/forge/attachments/:id`。
+- **UI 反馈**：上传中 spinner；列表逐项 chip（filename + size + `kind` 标签：text=「可解析」/ binary=「仅登记」）+ 删除按钮；提交锻造时把 `draftId` 作为 `attachment_draft_id` 并入 `POST /v1/forge` body（§2.2 扩字段）。
+- **错误分支全集**：
+
+| error.code | HTTP | UI 反馈 |
+|---|---|---|
+| `UPLOAD_NOT_SUPPORTED` | 400 | toast「不支持的文件类型」（类型闭集外）/「文件过大」（>5MiB）——客户端预校验先拦，此为后端兜底 |
+| `ValidationError` | 400 | inline「附件无效，请重试」 |
+| `ObjectStoreUnavailable` | 503 | toast「附件服务暂不可用，可不带附件直接锻造」（**附件非阻断**——可空提交）|
+| 数量超限（客户端） | — | 选择被拒 + caption「最多 5 个附件」 |
+
+- **provenance 提示**（输入区 caption）：「附件作为本次锻造的参考原料，文本类会被解析引用，图片/PDF 仅登记来源，产物会标注引用出处」——对齐转换器范式不无声吞掉。
+
+### §10.2 意图澄清（进度页 /forge/[id] · 组件 `components/forge/ClarifyPanel`）
+
+- **状态枚举**（扩 §2.3 status 闭集）：+`clarifying`——pre-charge 等待态，位于进度时间轴「解析」节点（`activeNodeIndex=2`）。
+- **触发**：轮询 `GET /v1/forge/:id` 返 `status="clarifying"` 且带 `pending_clarify:{turn_id, questions:[], asked_at}` → 渲染 `ClarifyPanel`（取代通用进度展示）。
+- **API 调用**：用户填答 → `answerForgeClarify(forgeId, {turn_id, answer})`；或点跳过 → `{turn_id, skip:true}`。`POST /v1/forge/:id/clarify` → `200 ForgeJob`（job 回 `queued`，轮询续接）。
+- **UI 反馈**：`ClarifyPanel` 列出 `questions[]`（逐条），单文本域回答 + [提交回答]（Primary）/ [跳过澄清]（Ghost）/ [放弃本次锻造]（Danger，走 §2.5 abandon，`clarifying` 纳入 abandonable 闭集——零扣费）。提交后面板转 loading，轮询见 `queued/forging` 切回进度时间轴。
+- **错误分支全集**：
+
+| error.code | HTTP | UI 反馈 |
+|---|---|---|
+| `ClarifyTurnStale` | 409 | toast「该澄清已更新，正在刷新」+ refetch（拿最新 turn）|
+| `ForgeSessionClosed` | 409 | toast「锻造状态已变更」+ refetch（多为已超时/已终态）|
+| `ValidationError` | 400 | inline「请填写回答或选择跳过」|
+| `ErrNotFound` | 404 | §2.3 空态 |
+
+- **计费提示**（面板 caption / `--ws-ink-soft`）：「澄清阶段不扣费——回答或跳过后才进入正式锻造计费」——对齐零扣费纪律。
+- **超时**：单轮 `CLARIFY_DEADLINE`（默认 24h）未答，后端 sweeper 置 `rejected(clarify_timeout)`；轮询见终态 → §2.4 失败面板，`clarify_timeout` 文案「澄清超时未回答，本次锻造已取消（未扣费）」。
+- **「一把过」不破**：意图清晰时后端路由判定不澄清，进度页**永不进 `clarifying`**——澄清是例外路径，非常态打断。
+
+### §10.3 时间轴/失败原因增订（`lib/forge/timeline.ts`）
+
+- `statusChip`：+`clarifying` → 「待澄清」（warning tone）。
+- `activeNodeIndex`：`clarifying` → 2（解析节点）。
+- `FAIL_REASON_TEXT`：+`clarify_timeout` →「澄清超时未回答，本次锻造已取消（未扣费）」。
 
 ---
 

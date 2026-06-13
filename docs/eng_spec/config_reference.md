@@ -128,7 +128,9 @@
 |---|---|---|---|---|---|
 | `COMMERCE_HTTP_ADDR` | `:8082` | | commerce | → 容器内 `HTTP_ADDR` | SC§1 |
 
-> commerce 无其它专属键：下单 provider 由请求体传入（O5），价格/折扣档在 products seed（含 `grant_spec` 列，O7），placed 兜底 expire sweep 周期为代码常量（P§1.7-d 注）。
+> commerce 无其它专属键：下单 provider 由请求体传入（O5），placed 兜底 expire sweep 周期为代码常量（P§1.7-d 注）。
+>
+> **充值定价（✅站主裁决 2026-06-13，自填金额）**：折扣阶梯表、充值额上下限（¥5–¥50000）、USDT 整数取整规则均为**代码常量单源** = `backend/internal/shared/pricing`（`Ladder` / `MinRechargeFen` / `MaxRechargeFen` / `USDTPayableU`），非 env——站主改档/改边界改这一处即可，account（结算入账）与 commerce（`/v1/recharge/preview` 预览 + 下单定价）共用同一函数。`FX_USDT_CNY`（§8）仍是 payment 侧汇率权威；`pricing.FXUSDTCNY` 常量镜像其默认值 6，仅供预览展示。
 
 ## 8. payment（:8083）
 
@@ -155,7 +157,7 @@
 | `BSC_USDT_ADDRESSES` | — | ‡ | payment | BEP-20 USDT 静态收款地址池（逗号分隔 0x 地址，站主自持私钥）；USDT-BSC 轨开关之二 | P§2A.4 |
 | `BSC_USDT_CONTRACT` | `0x55d398326f99059fF775485246999027B3197955` | | payment | 主网 BEP-20 USDT 合约（**18 decimals**；TRON USDT 是 6）；测试网覆写用 | P§2A.2 |
 | `BSC_CONFIRMATIONS` | `15` | | payment | BSC watcher 终局确认块数（~45s） | P§2A.1 |
-| `FX_USDT_CNY` | `6` | | payment | 固定汇率 1 USDT = ¥6；USDT expected = `round(rmb/6, 6dp) + δ`（TRON/BSC 两轨同率同 δ 池） | SC§3.4 |
+| `FX_USDT_CNY` | `6` | | payment | 固定汇率 1 USDT = ¥6；USDT expected = `floor(rmb/6) U + δ`（✅2026-06-13 整数取整：基数为整数 U,δ 叠加在 µU 位;TRON/BSC 两轨同率同 δ 池;规则单源 `shared/pricing.USDTPayableU`） | SC§3.4 |
 | `INTENT_TTL_CNY` | `5m` | | payment | **仅 tx1 暂值/回退**：CNY 轨权威 TTL 跟随 createOrder 响应 `timeOut`（V免签后台配置，默认 5min），tx2 以 `date+timeOut*60s` 覆写，payment 不另设权威常量（P4） | P§0.2/§1.1/§1.7 |
 | `INTENT_TTL_USDT` | `30m` | | payment | = invoice `expirationMinutes:30`（逐票覆盖店铺默认）；USDT intent TTL | P§0.2/§2.2 |
 | `PROVIDER_POLL_INTERVAL` | `30s` | | payment | provider_poll_reconciler 周期（webhook 是加速器，poller 是地板，P3） | P§0.2/§5.1 |
@@ -184,6 +186,11 @@
 | `EMBEDDING_URL` | 空 | | nailforge-control | embedding 服务基址（compose 服务名 `http://embedding:80`，TEI `/embed` 协议）；**空=语义通道禁用**，检索/入料走纯 FTS（启动 INFO 登记） | forge_order_loop_spec §9 |
 | `EMBEDDING_MODEL` | `BAAI/bge-m3` | | nailforge-control | embedding 模型标识（落库 `materials.embedding_model` 供模型升级重算判定） | forge_order_loop_spec §9 |
 | `EMBEDDING_DIM` | `1024` | | nailforge-control | 向量维度，须与 forge-0005 `vector(1024)` 列一致；服务返回维度不符 → 该次调用判错并降级 | forge_order_loop_spec §9 |
+| `FORGE_ATTACHMENT_MAX_BYTES` | `5242880`（5 MiB） | | nailforge | 单个进件附件字节上限；超 → 400 UPLOAD_NOT_SUPPORTED | forge_order_loop_spec §12 |
+| `FORGE_ATTACHMENT_MAX_COUNT` | `5` | | nailforge | 每 draft 附件数上限；超 → 400 | forge_order_loop_spec §12 |
+| `CLARIFY_ENABLED` | `true` | | nailforge + forge-worker | 意图澄清总开关；false → 路由直通不提问（「一把过」） | forge_order_loop_spec §12 |
+| `CLARIFY_MAX_ROUNDS` | `2` | | nailforge + forge-worker | 单炉最大澄清轮次；用尽 → 直通 confirm | forge_order_loop_spec §12 |
+| `CLARIFY_DEADLINE` | `24h` | | nailforge | 单轮澄清未答超时；clarify sweeper 释放预留 + rejected(clarify_timeout)，零扣费 | forge_order_loop_spec §12 |
 
 ## 10. forge-worker
 
@@ -234,8 +241,8 @@
 | 键 | 阶段 | 说明 | 来源 |
 |---|---|---|---|
 | `TRON_HOT_WALLET_PRIVATE_KEY` | P1 | payout 签名；小额热钱包 only；与 MINIO 凭证同级保护 | SC§2.2 + HF§3 |
-| `WIND_IDLE_TIMEOUT` / `WIND_HARD_TIMEOUT` | P1 | `10m` / `30m`；多轮澄清启用后生效（v0.2 wind one-shot） | SD④C17 |
-| `CLARIFY_MAX_TURNS` | P1 | `8`；澄清轮数上限 | SD④C17 |
+| `WIND_IDLE_TIMEOUT` / `WIND_HARD_TIMEOUT` | P1 | `10m` / `30m`；**SSE 多轮交互**启用后生效（clarify 本体已落地走 poll，见 §9/§10 `CLARIFY_*`） | SD④C17 |
+| ~~`CLARIFY_MAX_TURNS`~~ | ~~P1~~ | **已落地（forge-0008）**——实键为 `CLARIFY_MAX_ROUNDS`（§9/§10，默认 2），本占位行作废 | SD④C17 |
 | `WM_ENDPOINT` | P2 | World-Model 地址（discovery rerank）；v0.2 无 discovery 不配 | HF§3 |
 | `DISCOVERY_HTTP_ADDR` | P2 | `:8086` | SC§1 |
 

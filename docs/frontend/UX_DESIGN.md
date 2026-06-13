@@ -5,6 +5,8 @@
 > 设计语言唯一权威: 本文 §1（token 名 `--ws-*` 逐字引用；旧深空版风隐设计系统已废止）。
 > 后端契约权威: [eng_spec/api_spec.md](../eng_spec/api_spec.md)（端点/错误码 O4/分页 O3/202 语义）；下载状态机权威: [SYSTEM_DESIGN.md](../SYSTEM_DESIGN.md) ②水域 §3-4；拒绝栈对外语义: ②风域 D0-D5；收银台事实基础: [eng_spec/payment_integration_spec.md](../eng_spec/payment_integration_spec.md) §1.1/§2.2；价格事实: [PRICING_AND_BILLING.md](../PRICING_AND_BILLING.md)。
 > **v0.2 范围闸**（FRONTEND_TECH_DESIGN §9，本文严格遵守）: 不画微信登录入口、不画 SSE、不画 clarify 多轮澄清 UI（wind one-shot）、不画 skill publish/unpublish 入口、不画 Discovery/推荐、不画退款入口、只有冷月白纸面亮色主题、响应式到 768px 即可。
+>
+> **⚠ v0.7 增量解闸（2026-06-13，forge-0008）**：锻造**附件上传**与**意图澄清 UI** 已落地——上文范围闸中「不画 clarify 澄清 UI」「附加材料 v0.2 不渲染」两条**作废**；§3.3（附件上传控件）、§3.4（`clarifying` 态澄清面板，`pending_clarify` 渲染）下方已增订。SSE 推流仍 deferred（clarify 走进度轮询）。交互状态机权威见 INTERACTION_SPEC §10。
 > 总气质判据: **静风表面，内核风暴** —— 安静克制的纸面主控台，不是 toB 后台，更不是赛博朋克。
 
 ---
@@ -303,7 +305,8 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 
 - **核心元素**：
   - `intent_brief` 大输入区：上限 4000 字（api_spec §5 `INTENT_MAX_CHARS=4000`），右下角等宽计数器，>3600 转 `--ws-warning`，超限转 `--ws-error` 且提交禁用（zod 前置校验，错误码兜底 `INTENT_TOO_LONG`）。
-  - 附加材料：**v0.2 不渲染**（✅裁决 M2：`materials_ref` 不出现在 UI，提交 body 仅 `{intent_brief}`；api_spec §5 入参保留，P1 开放；`UPLOAD_NOT_SUPPORTED` 仅作防御映射）。
+  - 附加材料 `materials_ref`：**v0.2 仍不渲染**（✅裁决 M2：内部检索 ref 不出现在 UI）。
+  - **参考附件上传（v0.7 增量 · `components/forge/AttachmentUploader`）**：输入区下方「参考附件（可选）」区——拖拽/选择上传，逐项 chip 展示 filename + size + `kind` 标签（text=「可解析」/ binary=「仅登记」）+ 删除；客户端预校验数量 ≤5、单文件 ≤5MiB、类型闭集（越界 toast）。上传走 `POST /v1/forge/attachments`（multipart，draft 聚合），提交锻造时携 `attachment_draft_id`。caption 诚实交代 provenance：「文本附件会被解析并在产物标注引用，图片/PDF 仅登记来源」。附件服务不可用（503）不阻断——可空提交。详见 INTERACTION §10.1。
   - 「首锻免费」徽章：`GET /me/wallet` 的 `free_forge_quota > 0` 时显示（chip·4px 圆角，`--ws-info` 边），点击 tooltip「首次锻造免费，失败不消耗」。
   - 提交按钮报价随徽章联动：quota>0 →「开始锻造 · 免费」；否则「开始锻造 · 500c」。提交 = `POST /v1/forge {intent_brief}`（带 Idempotency-Key，✅裁决 M2），`202 {forge_id}` → 跳 `/forge/[id]`。
   - 历史炉次列表：`GET /me/forge-jobs`（cursor 无限滚动），卡片 = **炉次短码**（`…`+末 8 位（R1-1 修订: uuid_v7 前缀同日趋同，取随机尾段；R1.5-F6：前缀省略号示意尾段），等宽）+ 相对时间 + 状态 chip（进行中=`--ws-accent` 脉动，终态=语义色静止，K5）+（done 且 `/me/skills` 缓存命中时）skill 名，整卡点击 → `/forge/[id]`（✅裁决 M3：`/me/forge-jobs` items 无意图摘要字段，短码为主标识；`brief_excerpt` 已登记文末开口清单 P1）。
@@ -344,7 +347,8 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
   - **炉次短码复制**：头部炉次号 = 短码按钮（GitHub copy-SHA 模式），点击复制完整 id，「✓ 已复制」2s 反馈。
   - **标签页 title 随状态**：「锻造中… / 已锻成 · 炉次 ab12cd34 · windborne」——挂后台也能感知进度（「可以离开此页」承诺补完）。
   - 当前 phase 文案（enum6 → 展示名映射见 §1.5 表 + 一句进行说明）；`estimated_wait` 有值才显示，无值显示时长预期句。
-  - `pending_clarify` 字段 v0.2 **忽略不渲染**（clarify UI 范围闸外，wind one-shot）。
+  - **意图澄清面板（v0.7 增量 · `components/forge/ClarifyPanel`）**：`status=clarifying` 且带 `pending_clarify:{turn_id, questions[], asked_at}` 时，取代通用进度展示，渲染澄清问答——逐条列 `questions[]` + 单文本域回答 + [提交回答]（Primary）/ [跳过澄清]（Ghost）/ [放弃本次锻造]（Danger）。面板 caption 交代计费纪律：「澄清阶段不扣费——回答或跳过后才进入正式锻造计费」。提交走 `POST /v1/forge/:id/clarify`，job 回 `queued` 后轮询续接进度时间轴。澄清是例外路径，意图清晰时永不出现（「一把过」不破）。详见 INTERACTION §10.2。
+  - 已绑定附件经 `components/forge/AttachmentDigest` 只读展示（filename + kind 标签），供用户确认本炉引用了哪些参考原料。
   - abandon 按钮：`POST /v1/forge/:id/abandon`，**全站唯一确认弹窗**（§4.4）。
 - **状态变体（终态三变体，整块替换 timeline 下方区域）**：
   - **done**：`status=done` **即解锁下载 CTA**——沉淀节点播放收尾补完动画后六点全亮静止，动画不阻塞 CTA（✅裁决 M1）→ 成功区：`--ws-success` 状态点 + 「锻成：{manifest.name} v{manifest.version}」（✅裁决 M4：skill 名/版本从 `GET /me/skills/:id` 的 `manifest` jsonb 取 `manifest.name`/`manifest.version`，`/me/skills` 列表缓存命中时兜底展示）+ 主 CTA「下载技能包」（Wind=accent 变体按钮，走 owner 路径 `GET /me/skills/:id/download`）+ 次链接「在我的技能中查看 →」(/me/skills)。doc_status=pending 时加 warning chip「说明文档补充中——不影响使用」。
@@ -658,7 +662,8 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 | 10 | `AssetGone` (410) | 买家下载 | 下载已停止——该文件已不可用，你的权益仍在，请联系站主恢复（✅裁决 M7：采纳 INTERACTION 措辞） | 按钮转 gone 态 + [联系站主] |
 | 11 | `ProviderUnavailable` (503) | 下单 | 支付通道暂时不可用，本次下单未生效——请稍后重新下单 | [重试下单] |
 | 12 | `ErrAmountSlotExhausted` (503) | 下单 | 这个金额档位现在有点拥挤，请稍等片刻再下单 | [稍后重试] |
-| 13 | `ValidationError` (400) | 各表单 | 默认「请求内容不合法」；子码细化：`INTENT_REQUIRED`「先写下你的意图」· `INTENT_TOO_LONG`「意图描述超过 4000 字上限」· `UPLOAD_NOT_SUPPORTED`「暂不支持上传附件」 | 内联到对应字段 |
+| 13 | `ValidationError` (400) | 各表单 | 默认「请求内容不合法」；子码细化：`INTENT_REQUIRED`「先写下你的意图」· `INTENT_TOO_LONG`「意图描述超过 4000 字上限」· `UPLOAD_NOT_SUPPORTED`「不支持的文件类型或文件过大（单文件 ≤5MiB）」（v0.7：附件上传已开放，此为类型/大小越界文案） | 内联到对应字段 |
+| 16 | `ClarifyTurnStale` / `ForgeSessionClosed` (409) | 提交澄清回答 | 「该澄清已更新，正在刷新」/「锻造状态已变更」（v0.7 clarify，refetch 取最新态） | toast + refetch |
 | 14 | 限流 429（gateway，无业务 code） | 任意 | 操作太频繁了，请稍候再试（有 Retry-After 时显示秒数） | 自动退避 |
 | 15 | 网络错误（fetch 失败/超时，无响应体） | 任意 | 网络不稳，没能联系上主控台——检查连接后重试 | [重试]；轮询场景静默退避，连续 3 次失败才提示 |
 
@@ -666,7 +671,7 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 
 补充两条**非错误码**的高频定稿文案（与上表同源维护）：
 
-- 锻造 `failed` 终态安抚：「本次锻造失败：{fail_reason}。未扣除任何 credits，免费额度也未消耗。」
+- 锻造 `failed` 终态安抚：「本次锻造失败：{fail_reason}。未扣除任何 credits，免费额度也未消耗。」（v0.7 新增 fail_reason `clarify_timeout`→「澄清超时未回答，本次锻造已取消（未扣费）」，单源 timeline.ts `FAIL_REASON_TEXT`）。
 - doc_status=pending chip：「说明文档补充中」+ tooltip「文件包可正常使用，文档补齐后自动更新」。
 
 ---
