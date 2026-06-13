@@ -44,7 +44,12 @@ var allowedTransitions = map[string]map[string]bool{
 type FeedbackStore interface {
 	Insert(ctx context.Context, fb Feedback) error
 	Get(ctx context.Context, id string) (Feedback, error)
+	// GetForAccount returns the row only when it belongs to accountID;
+	// foreign rows surface as ErrNotFound (no existence leak).
+	GetForAccount(ctx context.Context, id, accountID string) (Feedback, error)
 	List(ctx context.Context, status string, cursor *httpapi.Cursor, limit int) ([]Feedback, error)
+	// ListByAccount is the user-side read: rows owned by accountID only.
+	ListByAccount(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]Feedback, error)
 	// UpdateStatus applies a validated transition and returns the row.
 	UpdateStatus(ctx context.Context, id, status, note string) (Feedback, error)
 }
@@ -81,6 +86,41 @@ func (s *PGStore) Get(ctx context.Context, id string) (Feedback, error) {
 		return Feedback{}, ErrNotFound
 	}
 	return fb, err
+}
+
+func (s *PGStore) GetForAccount(ctx context.Context, id, accountID string) (Feedback, error) {
+	fb, err := scanFeedback(s.pool.QueryRow(ctx,
+		`SELECT `+feedbackCols+` FROM feedback WHERE id = $1 AND account_id = $2`, id, accountID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Feedback{}, ErrNotFound
+	}
+	return fb, err
+}
+
+func (s *PGStore) ListByAccount(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]Feedback, error) {
+	args := []any{accountID}
+	query := `SELECT ` + feedbackCols + ` FROM feedback WHERE account_id = $1`
+	if cursor != nil {
+		args = append(args, cursor.CreatedAt, cursor.ID)
+		query += " AND (created_at, id) < ($2, $3)"
+	}
+	args = append(args, limit+1)
+	query += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d", len(args))
+
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Feedback
+	for rows.Next() {
+		fb, err := scanFeedback(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fb)
+	}
+	return out, rows.Err()
 }
 
 func (s *PGStore) List(ctx context.Context, status string, cursor *httpapi.Cursor, limit int) ([]Feedback, error) {

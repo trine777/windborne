@@ -114,19 +114,36 @@
 
 | 键 | 默认值 | 必填? | 属主服务 | 说明 | 来源 |
 |---|---|---|---|---|---|
-| `PAYMENT_HTTP_ADDR` | `:8083` | | payment | → 容器内 `HTTP_ADDR`；webhook 公网入口走 front-proxy→gateway raw 反代（S4），`/webhooks/wechat` 为 **GET**（O12/P§1.5 X3） | SC§1 |
-| `VMQ_BASE_URL` | — | ✓ | payment | V免签部署地址（vmqphp 自托管，部署归属见 ops_and_deploy.md） | P§1.0 + CFG |
-| `VMQ_KEY` | — | ✓ | payment | V免签通讯密钥（md5 验签共享秘密）；绝不入库/日志/前端。✅已裁决 旧名 `VMQ_COMM_KEY` 作废（§14-1） | P§1.0 + CFG |
+| `PAYMENT_HTTP_ADDR` | `:8083` | | payment | → 容器内 `HTTP_ADDR`；webhook 公网入口走 front-proxy→gateway raw 反代（S4），`/webhooks/wechat` 为 **GET**（O12/P§1.5 X3），`/webhooks/wechatpay` 为 **POST**（官方 APIv3 notify） | SC§1 |
+| `WECHATPAY_MCHID` | — | CNY 轨二选一† | payment | 官方微信支付商户号（直连模式）；WECHATPAY_* 七键配齐时 CNY 轨优先走官方 Native 适配器（2026-06-13 官方接入） | 微信 APIv3 + CFG |
+| `WECHATPAY_APPID` | — | 同上† | payment | 与商户号完成绑定的 appid（已认证小程序/服务号/移动应用任一）；Native 下单必填 | 同上 |
+| `WECHATPAY_MCH_SERIAL` | — | 同上† | payment | 商户 API 证书序列号（请求签名 serial_no） | 同上 |
+| `WECHATPAY_MCH_PRIVATE_KEY` | — | 同上† | payment | 商户 API 证书私钥；env 单行限制 → base64 扁平化 DER（PKCS#8/PKCS#1）或 PEM；绝不入库/日志/前端 | 同上 |
+| `WECHATPAY_APIV3_KEY` | — | 同上† | payment | APIv3 密钥（恰好 32 字节）；notify resource AES-256-GCM 解密 | 同上 |
+| `WECHATPAY_WXPUB_KEY` | — | 同上† | payment | 微信支付公钥（base64 DER / PEM）；响应/回调 RSA-SHA256 验签（公钥模式，免平台证书轮换） | 同上 |
+| `WECHATPAY_WXPUB_KEY_ID` | — | 同上† | payment | 微信支付公钥 ID（`PUB_KEY_ID_` 开头）；与 `Wechatpay-Serial` 头比对 | 同上 |
+| `WECHATPAY_BASE_URL` | `https://api.mch.weixin.qq.com` | | payment | 官方 API 基址（测试/mock 时可覆写） | 同上 |
+| `WECHATPAY_DESCRIPTION` | `windborne 数字商品` | | payment | Native 下单 `description`（用户账单可见的商品描述） | 同上 |
+| `VMQ_BASE_URL` | — | CNY 轨二选一† | payment | V免签部署地址（vmqphp 自托管，部署归属见 ops_and_deploy.md）；**兜底轨**：WECHATPAY_* 未配齐时回落至此 | P§1.0 + CFG |
+| `VMQ_KEY` | — | 同上† | payment | V免签通讯密钥（md5 验签共享秘密）；绝不入库/日志/前端。✅已裁决 旧名 `VMQ_COMM_KEY` 作废（§14-1） | P§1.0 + CFG |
 | `BTCPAY_URL` | — | ✓ | payment | BTCPay Server 基址。✅已裁决 以骨架键名为准，P§2.1 行文 `BTCPAY_BASE_URL` 归一至此（§14-2） | CFG + P§2.1 |
 | `BTCPAY_STORE_ID` | — | ✓ | payment | Greenfield store id | P§2.1 + CFG |
 | `BTCPAY_API_KEY` | — | ✓ | payment | 权限最小集 cancreateinvoice+canviewinvoices（+bootstrap webhooks）；鉴权头 `Authorization: token …` | P§2.1 + CFG |
 | `BTCPAY_WEBHOOK_SECRET` | — | ✓ | payment | webhook 创建仅返一次的 secret；`BTCPay-Sig` HMAC-SHA256 raw-body 验签 | P§2.1/§2.3 + CFG |
 | `BTCPAY_SPEED_POLICY` | `LowMediumSpeed` | | payment | TRON 重映射 ≥12 块（≈36s）；可改 `MediumSpeed`（≥6 块） | P§0.2/§2.2 |
-| `FX_USDT_CNY` | `6` | | payment | 固定汇率 1 USDT = ¥6；USDT expected = `round(rmb/6, 6dp) + δ` | SC§3.4 |
+| `BSC_RPC_URL` | — | ‡ | payment | BSC JSON-RPC 端点（公共 `https://bsc-dataseed.binance.org` 即可，只读）；USDT-BSC 自建轨开关之一 | P§2A.4 |
+| `BSC_USDT_ADDRESSES` | — | ‡ | payment | BEP-20 USDT 静态收款地址池（逗号分隔 0x 地址，站主自持私钥）；USDT-BSC 轨开关之二 | P§2A.4 |
+| `BSC_USDT_CONTRACT` | `0x55d398326f99059fF775485246999027B3197955` | | payment | 主网 BEP-20 USDT 合约（**18 decimals**；TRON USDT 是 6）；测试网覆写用 | P§2A.2 |
+| `BSC_CONFIRMATIONS` | `15` | | payment | BSC watcher 终局确认块数（~45s） | P§2A.1 |
+| `FX_USDT_CNY` | `6` | | payment | 固定汇率 1 USDT = ¥6；USDT expected = `round(rmb/6, 6dp) + δ`（TRON/BSC 两轨同率同 δ 池） | SC§3.4 |
 | `INTENT_TTL_CNY` | `5m` | | payment | **仅 tx1 暂值/回退**：CNY 轨权威 TTL 跟随 createOrder 响应 `timeOut`（V免签后台配置，默认 5min），tx2 以 `date+timeOut*60s` 覆写，payment 不另设权威常量（P4） | P§0.2/§1.1/§1.7 |
 | `INTENT_TTL_USDT` | `30m` | | payment | = invoice `expirationMinutes:30`（逐票覆盖店铺默认）；USDT intent TTL | P§0.2/§2.2 |
 | `PROVIDER_POLL_INTERVAL` | `30s` | | payment | provider_poll_reconciler 周期（webhook 是加速器，poller 是地板，P3） | P§0.2/§5.1 |
 | `AMOUNT_LOCK_GRACE` | `24h` | | payment | δ 槽释放后不复用宽限期；与 BTCPay monitoringExpiration 1440min 对齐 | P§0.2/§4.1 |
+
+> ‡ **USDT-BSC 轨可选规则（2026-06-13 多链增补）**：`BSC_RPC_URL` 与 `BSC_USDT_ADDRESSES` **两键都配才启用** `usdt_bsc` 轨（prod 不强制——没配就不开 BSC 轨，下单选 BSC 返回 503 ProviderUnavailable）；TRON 轨（BTCPAY_*）不受影响。
+>
+> † **CNY 轨必填规则（ENV=prod fail-fast，2026-06-13 官方接入）**：`WECHATPAY_*` 七个无默认键全配 → 官方轨成立，`VMQ_BASE_URL`/`VMQ_KEY` 可省；任一 `WECHATPAY_*` 已设但不全 → 启动失败并列出缺失键；`WECHATPAY_*` 全空 → 回落要求 VMQ 两键。适配器选择优先级：官方微信支付 > V免签 > mock（仅 dev/test）。官方轨回调为 `POST /webhooks/wechatpay`（验签=微信支付公钥 RSA-SHA256，解密=APIv3 密钥 AES-256-GCM）；官方轨金额精确无尾差（`is_auto=0`、reallyPrice=标价），CNY 金额锁仍按 reallyPrice 落锁，语义不变。
 
 ## 9. nailforge-control（:8085）
 
@@ -172,7 +189,7 @@
 | `ADMIN_HTTP_ADDR` | `:8087` | | admin | compose 注入容器内 `HTTP_ADDR`（§14#10 模式）；`:8086` 已被 P2 discovery 占坑 | admin_console_spec §1 |
 | `ADMIN_TOKEN` | — | ✓ | admin | `/admin/**` 鉴权头 `X-Admin-Token`；64hex，**独立于 `INTERNAL_TOKEN`**（管理面与服务间令牌隔离） | admin_console_spec §2 |
 | `PROMETHEUS_URL` | `http://prometheus:9090` | | admin | A5/A6 指标聚合数据源（instant query）；不可达时端点逐项降级仍 200 | admin_console_spec §5 |
-| `ADMIN_URL` | `http://admin:8087` | | gateway | mesh 路由 `/v1/feedback` 目标；gateway 永不路由 `/admin/**` | admin_console_spec §3 |
+| `ADMIN_URL` | `http://admin:8087` | | gateway | mesh 路由 `/v1/feedback*` 目标（A1 提交 + U1/U2 用户读取，均 JWT 门）；gateway 永不路由 `/admin/**` | admin_console_spec §3 |
 | `GRAFANA_ADMIN_PASSWORD` | — | ✓(部署层) | grafana 容器 | Grafana 登录口令；宿主仅回环发布 `127.0.0.1:3001`，SSH 隧道访问 | admin_console_spec §5 |
 
 > admin 进程同时读取既有键 `DEEPSEEK_KEYS`（仅做掩码展示：idx/sha256 前 8 hex/尾 4 位，明文绝不出响应/日志）与全局 `INTERNAL_TOKEN`。
@@ -181,9 +198,9 @@
 
 | 键 | 默认值 | 必填? | 属主服务 | 说明 | 来源 |
 |---|---|---|---|---|---|
-| `TELEGRAM_BOT_TOKEN` | — | ✓ | alert 转发器（Alertmanager webhook，容器清单见 ops_and_deploy.md） | 单用户站无 on-call：page/ticket 一律推送站主本人 Telegram（④C22 降级裁决落地） | SD④C22 + ops_and_deploy §3.2 |
-| `TELEGRAM_PAGE_CHAT_ID` | — | ✓ | 同上 | page 级告警目标会话 id（默认可与 `TELEGRAM_TICKET_CHAT_ID` 同值） | ops_and_deploy §3.2 |
-| `TELEGRAM_TICKET_CHAT_ID` | — | ✓ | 同上 | ticket 级告警目标会话 id（默认可与 `TELEGRAM_PAGE_CHAT_ID` 同值） | ops_and_deploy §3.2 |
+| `DISCORD_WEBHOOK_URL` | — | ✓(prod 必填) | alertmanager 容器（compose entrypoint sed 渲染，容器清单见 ops_and_deploy.md） | 单用户站无 on-call：page/ticket 一律推送站主 Discord 频道（④C22 降级裁决延续）；单键单 webhook，消息 title 前缀 `[prod][PAGE]`/`[prod][ticket]` 区分；空值时 alertmanager 起不来（配置校验拒绝空 URL） | ops_and_deploy §3.2（2026-06-12 Discord 改裁） |
+
+> 旧 `TELEGRAM_BOT_TOKEN` / `TELEGRAM_PAGE_CHAT_ID` / `TELEGRAM_TICKET_CHAT_ID` 三键 **作废**（§14 #12）。
 
 ## 12. 备份
 
@@ -216,7 +233,8 @@
 | 8 | `RETENTION_DAYS`（B6 任务速记） | **`BACKUP_RETENTION_DAYS`** | 扁平命名空间消歧（裸名易撞 outbox/idempotency 保留期语义） |
 | 9 | `DEEPSEEK_API_KEY`（P§3.1 行文，单数） | **`DEEPSEEK_KEYS`**（池） | P§3.4 池化配置为准；§3.1 仅描述单请求鉴权头取池中一把 |
 | 10 | `HTTP_ADDR`（CFG 容器内单键） | **`<SVC>_HTTP_ADDR` 六键**（各服务节） | 同 #4 模式：.env 全局键 → compose 注入容器内 `HTTP_ADDR` |
-| 11 | `TELEGRAM_CHAT_ID`（§11 旧单键） | **`TELEGRAM_PAGE_CHAT_ID` + `TELEGRAM_TICKET_CHAT_ID`**（双键，默认可同值） | ✅已裁决 ops_and_deploy §3.2（page/ticket 双 channel 收口） |
+| 11 | `TELEGRAM_CHAT_ID`（§11 旧单键） | ~~`TELEGRAM_PAGE_CHAT_ID` + `TELEGRAM_TICKET_CHAT_ID`~~（已被 #12 二次作废） | 历史裁决 ops_and_deploy §3.2 旧版（page/ticket 双 channel 收口） |
+| 12 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_PAGE_CHAT_ID` / `TELEGRAM_TICKET_CHAT_ID`（§11 旧三键） | **`DISCORD_WEBHOOK_URL`**（单键） | ✅已裁决 2026-06-12 站主改裁告警通道 Telegram→Discord（ops_and_deploy §3.2；page/ticket 分级保留，靠消息 title 区分） |
 
 ## 15. 锁定常量备忘（**不入 .env**，防「找不到键」误判）
 
@@ -252,7 +270,7 @@
 | `VMQ_BASE_URL` / `VMQ_KEY` | 测试收款通道 | GL-1 微信轨（配合 staging-only 低价测试商品，§8.2） |
 | `SMTP_*` 五键 | 可指生产同源或测试邮箱 | 找回邮件链路验证 |
 | `STAGING_BASE_URL` | `http://<host>:8080` | 仅 `staging_goldline.sh` 读取（shell env，不进服务容器） |
-| `TELEGRAM_*` 三键 | **不配** | staging 通道 = Discord（§8.3），Telegram 模板不挂载 |
+| `DISCORD_WEBHOOK_URL` | **不配**（staging 用 `STAGING_DISCORD_WEBHOOK_URL` 独立键/频道） | staging 通道 = Discord（§8.3）；生产模板不挂载，挂 alertmanager.staging.yml |
 
 ---
 

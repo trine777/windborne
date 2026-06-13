@@ -27,6 +27,7 @@ const ACCOUNT_ITEMS: ReadonlyArray<readonly [string, string]> = [
   ["钱包", "/me/wallet"],
   ["我的技能", "/me/skills"],
   ["订单", "/me/orders"],
+  ["意见反馈", "/me/feedback"],
   ["设置", "/me/settings"],
 ];
 

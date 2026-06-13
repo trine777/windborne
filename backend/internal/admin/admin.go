@@ -65,6 +65,10 @@ func New(cfg config.Config, store FeedbackStore, idemStore IdemStore, prom PromQ
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/feedback", h.createFeedback)
+	// User-side read-back (admin_console_spec §3 U1/U2): same trust model
+	// as the intake endpoint -- gateway-verified X-Account-Id.
+	mux.HandleFunc("GET /v1/feedback", h.listMyFeedback)
+	mux.HandleFunc("GET /v1/feedback/{id}", h.getMyFeedback)
 	mux.HandleFunc("GET /admin/feedback", h.listFeedback)
 	mux.HandleFunc("GET /admin/feedback/{id}", h.getFeedback)
 	mux.HandleFunc("POST /admin/feedback/{id}/status", h.updateFeedbackStatus)
@@ -173,6 +177,76 @@ func (h *Handler) createFeedback(w http.ResponseWriter, r *http.Request) {
 		_ = h.idem.Complete(r.Context(), key, resp)
 	}
 	httpapi.JSON(w, http.StatusCreated, resp)
+}
+
+// userFeedback is the submitter-facing projection: no account_id and no
+// contact echo; admin_note surfaces as `reply` and the field is omitted
+// entirely while no operator note exists yet.
+type userFeedback struct {
+	ID        string    `json:"id"`
+	Category  string    `json:"category"`
+	Content   string    `json:"content"`
+	Status    string    `json:"status"`
+	Reply     string    `json:"reply,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func toUserFeedback(fb Feedback) userFeedback {
+	return userFeedback{
+		ID:        fb.ID,
+		Category:  fb.Category,
+		Content:   fb.Content,
+		Status:    fb.Status,
+		Reply:     fb.AdminNote,
+		CreatedAt: fb.CreatedAt,
+		UpdatedAt: fb.UpdatedAt,
+	}
+}
+
+func (h *Handler) listMyFeedback(w http.ResponseWriter, r *http.Request) {
+	accountID := strings.TrimSpace(r.Header.Get("X-Account-Id"))
+	if accountID == "" {
+		httpapi.ErrorCode(w, httpapi.CodeAuthFailed, "missing account identity")
+		return
+	}
+	cursor, limit, err := httpapi.ParsePage(r)
+	if err != nil {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, err.Error())
+		return
+	}
+	items, err := h.store.ListByAccount(r.Context(), accountID, cursor, limit)
+	if err != nil {
+		httpapi.Error(w, http.StatusInternalServerError, "InternalError", "internal error")
+		return
+	}
+	page := httpapi.NewPage(items, limit, func(fb Feedback) (time.Time, string) {
+		return fb.CreatedAt, fb.ID
+	})
+	out := httpapi.Page[userFeedback]{
+		Items:  make([]userFeedback, 0, len(page.Items)),
+		Cursor: page.Cursor,
+	}
+	for _, fb := range page.Items {
+		out.Items = append(out.Items, toUserFeedback(fb))
+	}
+	httpapi.JSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) getMyFeedback(w http.ResponseWriter, r *http.Request) {
+	accountID := strings.TrimSpace(r.Header.Get("X-Account-Id"))
+	if accountID == "" {
+		httpapi.ErrorCode(w, httpapi.CodeAuthFailed, "missing account identity")
+		return
+	}
+	// Foreign rows come back as ErrNotFound -> 404, indistinguishable
+	// from a missing id (no existence leak).
+	fb, err := h.store.GetForAccount(r.Context(), r.PathValue("id"), accountID)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, toUserFeedback(fb))
 }
 
 func (h *Handler) listFeedback(w http.ResponseWriter, r *http.Request) {

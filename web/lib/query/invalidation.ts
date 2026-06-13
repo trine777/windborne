@@ -10,6 +10,11 @@ function inv(qc: QueryClient, key: readonly unknown[]): void {
   void qc.invalidateQueries({ queryKey: key });
 }
 
+/** POST /me/profile/identities 成功 → ['profile']（新增钱包绑定行） */
+export function onWalletIdentityBound(qc: QueryClient): void {
+  inv(qc, qk.profile);
+}
+
 /** POST /v1/forge 成功 202 → ['forge','jobs'] ['wallet'] ['dashboard']（新 job + reserve 占用） */
 export function onForgeAccepted(qc: QueryClient): void {
   inv(qc, qk.forgeJobs);
@@ -65,6 +70,11 @@ export function onOrderFulfilled(
 export function onOrderExpired(qc: QueryClient, orderNo: string): void {
   inv(qc, qk.orders);
   inv(qc, qk.order(orderNo));
+}
+
+/** POST /v1/feedback 成功 201 → ['feedback']（新反馈行） */
+export function onFeedbackSubmitted(qc: QueryClient): void {
+  inv(qc, qk.feedback);
 }
 
 /** 改密成功 / 登出 / refresh 终败 / AccountSuspended → 全清（会话边界） */

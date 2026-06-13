@@ -15,6 +15,8 @@
  * | ['dashboard']          | GET /me/dashboard          | query    |
  * | ['profile']            | GET /me/profile            | query    |
  * | ['products', id]       | GET /v1/products/:id       | query    |
+ * | ['feedback']           | GET /v1/feedback           | infinite |
+ * | ['feedback', id]       | GET /v1/feedback/:id       | query    |
  */
 export const qk = {
   wallet: ["wallet"] as const,
@@ -25,8 +27,10 @@ export const qk = {
   library: ["library"] as const,
   dashboard: ["dashboard"] as const,
   profile: ["profile"] as const,
+  feedback: ["feedback"] as const,
   forgeJob: (id: string) => ["forge", "job", id] as const,
   order: (orderNo: string) => ["orders", orderNo] as const,
   skill: (id: string) => ["skills", id] as const,
   product: (id: string) => ["products", id] as const,
+  feedbackItem: (id: string) => ["feedback", id] as const,
 };

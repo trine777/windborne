@@ -176,11 +176,42 @@ echo "$POST_REVIEW" | grep -q "$MAT_ID" || fail "approved distilled ore not retr
 $ICURL "$NF/internal/ops/material-requests?status=fulfilled" | grep -q "$REQ_ID" || fail "ticket not fulfilled"
 echo "supply loop ok (gap -> ticket -> distill -> review -> retrievable)"
 
+step "9.4e nail package delivery (forge_order_loop_spec §11: owner download = zip)"
+SKILLS=$(curl -fsS "$GW/me/skills" -H "Authorization: Bearer $JWT") || fail "list my skills"
+SKILL_ID=$(echo "$SKILLS" | python3 -c "import sys,json;print(json.load(sys.stdin)['items'][0]['id'])") \
+  || fail "no skill row from the smoke forge: $SKILLS"
+DL_BODY=$(curl -fsS "$GW/me/skills/$SKILL_ID/download" -H "Authorization: Bearer $JWT") || fail "owner download"
+SIGNED=$(echo "$DL_BODY" | jqr "['signed_url']")
+case "$SIGNED" in
+  *"/skills/$FORGE_ID/nail_pack.zip"*) echo "artifact_ref -> package zip ok" ;;
+  *) fail "owner download is not the package zip: $SIGNED" ;;
+esac
+PKG_TMP=$(mktemp -d)
+docker run --rm --network windborne-test_default --entrypoint sh minio/mc -c "
+  mc alias set t http://minio:9000 testminio testminio123 >/dev/null &&
+  mc cat t/windborne-artifacts/skills/$FORGE_ID/nail_pack.zip" > "$PKG_TMP/nail_pack.zip" \
+  || fail "fetch package zip from object store"
+python3 - "$PKG_TMP/nail_pack.zip" <<'PYEOF' || fail "package zip content invalid"
+import json, sys, zipfile
+zf = zipfile.ZipFile(sys.argv[1])
+names = set(zf.namelist())
+required = {"manifest.json", "SKILL.md", "AGENTS.md", "README.md"}
+missing = required - names
+assert not missing, f"missing package members: {missing}"
+m = json.loads(zf.read("manifest.json"))
+assert m["entry"] == "SKILL.md" and m["agent_context"] == "AGENTS.md", m
+listed = {f["path"] for f in m["files"]}
+assert {"SKILL.md", "AGENTS.md", "README.md"} <= listed, listed
+print("package ok:", sorted(names))
+PYEOF
+rm -rf "$PKG_TMP"
+echo "nail package delivery ok (zip carries SKILL.md + AGENTS.md + README.md + manifest)"
+
 step "9.5 seed sample nail-pack blob into minio"
 docker run --rm --network windborne-test_default --entrypoint sh minio/mc -c "
   mc alias set t http://minio:9000 testminio testminio123 >/dev/null &&
   mc mb -p t/windborne-artifacts >/dev/null 2>&1 || true &&
-  echo '{\"sample\":\"nail-pack\"}' | mc pipe t/windborne-artifacts/assets/sample-nail-pack" \
+  echo '{\"sample\":\"nail-pack\"}' | mc pipe t/windborne-artifacts/nail_packs/workshop-theory-pack-v1.tar.gz" \
   || fail "seed minio blob"
 
 step "9.5 nail pack order + entitlement + download"
@@ -193,7 +224,7 @@ curl -fsS -X POST "$VMQ/_test/pay" -H 'Content-Type: application/json' \
 DL_CODE=000
 for _ in $(seq 1 30); do
   DL_CODE=$(curl -s -o /dev/null -w '%{http_code}' \
-    "$GW/v1/assets/$(python3 -c "import urllib.parse;print(urllib.parse.quote('assets/sample-nail-pack',safe=''))")/download" \
+    "$GW/v1/assets/$(python3 -c "import urllib.parse;print(urllib.parse.quote('nail_packs/workshop-theory-pack-v1.tar.gz',safe=''))")/download" \
     -H "Authorization: Bearer $JWT")
   [ "$DL_CODE" = "200" ] || [ "$DL_CODE" = "302" ] && break
   sleep 2
@@ -203,11 +234,13 @@ case "$DL_CODE" in 200|302|202) ;; *) fail "asset download returned $DL_CODE";; 
 
 step "9.5b signed url host = MINIO_PUBLIC_ENDPOINT (OPEN_ISSUES 7.5 dual endpoint)"
 DL_URL=$(curl -fsS \
-  "$GW/v1/assets/$(python3 -c "import urllib.parse;print(urllib.parse.quote('assets/sample-nail-pack',safe=''))")/download" \
+  "$GW/v1/assets/$(python3 -c "import urllib.parse;print(urllib.parse.quote('nail_packs/workshop-theory-pack-v1.tar.gz',safe=''))")/download" \
   -H "Authorization: Bearer $JWT" | jqr "['signed_url']") || fail "download body"
+# Must match the compose.test default (browser-reachable host mapping).
+PUB_EP="${MINIO_PUBLIC_ENDPOINT:-http://127.0.0.1:19000}"
 case "$DL_URL" in
-  http://storage.windborne.test:9000/windborne-artifacts/*) echo "signed url host ok: ${DL_URL%%\?*}" ;;
-  *) fail "signed url not on public endpoint: $DL_URL" ;;
+  "$PUB_EP"/windborne-artifacts/*) echo "signed url host ok: ${DL_URL%%\?*}" ;;
+  *) fail "signed url not on public endpoint ($PUB_EP): $DL_URL" ;;
 esac
 
 step "metrics surface"
@@ -233,6 +266,17 @@ TRIAGED=$(curl -fsS -X POST "$ADMIN/admin/feedback/$FB_ID/status" -H "X-Admin-To
   -H 'Content-Type: application/json' -d '{"status":"triaged","note":"smoke triage"}') \
   || fail "feedback transition"
 echo "$TRIAGED" | grep -q '"status":"triaged"' || fail "feedback not triaged: $TRIAGED"
+# user-side read-back (admin_console_spec U1/U2): resolve with a note,
+# then the submitter reads it back as `reply` through the gateway.
+RESOLVED=$(curl -fsS -X POST "$ADMIN/admin/feedback/$FB_ID/status" -H "X-Admin-Token: $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"status":"resolved","note":"smoke reply: fixed"}') \
+  || fail "feedback resolve"
+echo "$RESOLVED" | grep -q '"status":"resolved"' || fail "feedback not resolved: $RESOLVED"
+MY_FB=$(curl -fsS "$GW/v1/feedback/$FB_ID" -H "Authorization: Bearer $JWT") || fail "user feedback detail"
+echo "$MY_FB" | grep -q '"reply":"smoke reply: fixed"' || fail "reply not visible to user: $MY_FB"
+if echo "$MY_FB" | grep -q '"account_id"'; then fail "user feedback view leaks account_id"; fi
+curl -fsS "$GW/v1/feedback?limit=5" -H "Authorization: Bearer $JWT" | grep -q "$FB_ID" \
+  || fail "user feedback list missing own row"
 curl -fsS "$ADMIN/admin/llm/keys" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q '"keys"' || fail "admin llm keys"
 curl -fsS "$ADMIN/admin/overview" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q '"groups"' || fail "admin overview"
 
@@ -242,6 +286,8 @@ REG_B=$(curl -fsS -X POST "$GW/v1/auth/register" -H 'Content-Type: application/j
 JWT_B=$(echo "$REG_B" | jqr "['jwt']")
 ISO_CODE=$(curl -s -o /dev/null -w '%{http_code}' "$GW/v1/orders/$ORDER_NO" -H "Authorization: Bearer $JWT_B")
 case "$ISO_CODE" in 403|404) ;; *) fail "isolation breach: B reads A order -> $ISO_CODE";; esac
-echo "isolation ok ($ISO_CODE)"
+FB_ISO=$(curl -s -o /dev/null -w '%{http_code}' "$GW/v1/feedback/$FB_ID" -H "Authorization: Bearer $JWT_B")
+[ "$FB_ISO" = "404" ] || fail "isolation breach: B reads A feedback -> $FB_ISO"
+echo "isolation ok ($ISO_CODE, feedback $FB_ISO)"
 
 printf '\nE2E SMOKE PASSED\n'

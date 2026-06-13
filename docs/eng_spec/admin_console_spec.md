@@ -12,7 +12,7 @@
 | 数据库 | **独立 `admin_db`**（init.sh 增建） | 反馈是新聚合，与 account 钱面无外键耦合；database-per-service（ops_and_deploy §1.2）。**存量卷注意**：init.sh 只在首次初始化执行，已有部署需手工 `CREATE DATABASE admin_db OWNER windborne;` |
 | 事件总线 | **不接 NATS/outbox** | admin 是读面 + 反馈落库，不发布领域事件；省去 outbox/dead_events 表与 relay。若未来需要事件（如 FeedbackResolved 通知），按 event_wire_spec 增补 |
 | 启动序 | ping DB → migrate up → listen（标准序去掉 NATS 两步） | ops_and_deploy §2 的合法子集；healthcheck 子命令同其余服务 |
-| 网络 | 仅 `internal` 网；Caddy/gateway 均不路由 `/admin/*` | SECURITY_DESIGN S3/S4：operator 面不经公网；gateway 只代理 `/v1/feedback` 这一个公开端点 |
+| 网络 | 仅 `internal` 网；Caddy/gateway 均不路由 `/admin/*` | SECURITY_DESIGN S3/S4：operator 面不经公网；gateway 只代理 `/v1/feedback*` 用户面端点（A1 提交 + U1/U2 读取） |
 
 ## §2 权限模型
 
@@ -20,7 +20,7 @@
 
 | 面 | 鉴权 | 说明 |
 |---|---|---|
-| `POST /v1/feedback`（用户提交） | 用户 JWT（gateway 校验后注入 `X-Account-Id`） | 与 commerce `/v1/orders` 同模型；core 用户 JWT **不能**访问任何 `/admin/*` |
+| `POST /v1/feedback`（用户提交）+ `GET /v1/feedback*`（用户读取） | 用户 JWT（gateway 校验后注入 `X-Account-Id`） | 与 commerce `/v1/orders` 同模型；读取面只回本人行（归属即权限）；core 用户 JWT **不能**访问任何 `/admin/*` |
 | `/admin/**`（站主管理面） | 头 `X-Admin-Token == env ADMIN_TOKEN`（64hex，独立于 `INTERNAL_TOKEN`） | 缺失/不符 → 403 Forbidden。独立密钥的意义：泄露任一内网服务的共享 `INTERNAL_TOKEN` 不等于拿到管理面 |
 | `/internal/**` | `X-Internal-Token`（S4 既有机制） | admin v0.2 无 internal 端点，guard 保留为防御纵深 |
 | 操作入口 | 站主 SSH 上服务器后内网 curl（同 S3 wbctl 模式）；Grafana 经 `127.0.0.1:3001` 回环端口 + SSH 隧道 | 不开公网子域；P2 做 Web 后台时再升级 |
@@ -32,6 +32,8 @@
 | # | Method/Path | 鉴权 | 入参 | 出参 | 错误 |
 |---|---|---|---|---|---|
 | A1 | `POST /v1/feedback` | JWT | body `{category?, content, contact?}`；头 `Idempotency-Key`（可选，24h 窗口） | 201 `{feedback_id, status:"new", created_at}` | 400 ValidationError |
+| U1 | `GET /v1/feedback?cursor=&limit=` | JWT | O3 游标分页（默认 20/上限 100） | `{items:[UserFeedback], cursor?}` **仅当前 account_id 本人的反馈**，按 (created_at,id) 降序 | 400 ValidationError |
+| U2 | `GET /v1/feedback/{id}` | JWT | — | UserFeedback | 404 ErrNotFound（**非本人与不存在同形**，不泄露存在性） |
 | A2 | `GET /admin/feedback?status=&cursor=&limit=` | ADMIN_TOKEN | status ∈ {new,triaged,resolved}（可选）；O3 游标分页（默认 20/上限 100） | `{items:[Feedback], cursor?}` 按 (created_at,id) 降序 | 400 ValidationError |
 | A3 | `GET /admin/feedback/{id}` | ADMIN_TOKEN | — | Feedback 全量 | 404 ErrNotFound |
 | A4 | `POST /admin/feedback/{id}/status` | ADMIN_TOKEN | `{status, note?}` | 200 Feedback | 404 / 409 IdentityConflict（非法流转）/ 400 |
@@ -41,6 +43,20 @@
 | A8 | `GET /admin/material-requests?status=&limit=` | ADMIN_TOKEN | status ∈ {open,fulfilled,dismissed}（可选，缺省 open）；limit 默认 50/上限 200 | 透传 nailforge `GET /internal/ops/material-requests` 的 `{items:[{id, domain, gap_key, gap_label, detail, status, seen_count, last_forge_id, fulfilled_by, created_at, updated_at}]}`，按 seen_count 降序（运营观测面：哪些领域缺矿最严重） | 502 下游不可达 |
 
 校验：`content` trim 后 1..4000 字符；`category` ∈ {general,bug,billing,feature,abuse}（缺省 general）；`contact` ≤ 200 字符。
+
+### §3.1 用户侧读取视图（UserFeedback · 2026-06-12 补「用户收不到回复」缺口）
+
+U1/U2 与 A1 同一鉴权模型（信任 gateway JWT 校验后注入的 `X-Account-Id`），返回投影 `UserFeedback`：
+
+```json
+{ "id", "category", "content", "status", "reply?", "created_at", "updated_at" }
+```
+
+字段口径：
+- `reply` 映射自 `admin_note`（站主在 A4 流转时填写的 note）；**`admin_note` 为空时整个 `reply` 字段省略**（JSON omitempty），不输出空串。
+- **不暴露** `account_id`、`contact`、`admin_note` 原始字段名——用户视图只含上表七字段。
+- 归属即权限：U1 查询恒带 `account_id = 本人` 谓词；U2 以 `WHERE id AND account_id` 单查，非本人行与不存在的 id 同样返回 404 ErrNotFound（不泄露他人反馈的存在性）。
+- 回复触达限读取面：无站内/邮件通知（若未来需要 FeedbackResolved 通知事件，按 §1 事件总线预留升级）；Web 前端入口已落地（`web/app/(app)/me/feedback`，头像菜单「意见反馈」项——提交表单 + 本人列表 + 详情/回复展示，R3-G⑦ 已收口 2026-06-12）。
 
 反馈状态机（前向 + 重开）：`new→triaged`、`new→resolved`、`triaged→resolved`、`resolved→triaged`（重开）。其余流转 409。
 
@@ -111,7 +127,7 @@ admin 侧据此裁决：
 | `ADMIN_DB_DSN` | — | ✓ | compose 注入容器内 `DATABASE_URL`（§14#4 模式） |
 | `ADMIN_TOKEN` | — | ✓ | `/admin/**` 鉴权，64hex，独立于 INTERNAL_TOKEN |
 | `PROMETHEUS_URL` | `http://prometheus:9090` | | A5/A6 数据源 |
-| `ADMIN_URL` | `http://admin:8087` | | gateway mesh 路由 `/v1/feedback` 目标 |
+| `ADMIN_URL` | `http://admin:8087` | | gateway mesh 路由 `/v1/feedback*`（A1/U1/U2）目标 |
 | `GRAFANA_ADMIN_PASSWORD` | — | ✓(部署层) | Grafana 初始管理密码，不入 Go config |
 
 admin 进程额外读取既有键：`DEEPSEEK_KEYS`（仅做掩码展示）、`INTERNAL_TOKEN`（全局必填）、
@@ -119,6 +135,6 @@ admin 进程额外读取既有键：`DEEPSEEK_KEYS`（仅做掩码展示）、`I
 
 ## §8 验收
 
-- `cd backend && go build ./... && go vet ./... && go test ./...` 全绿（admin 单测：鉴权 403、反馈校验/幂等/流转、游标分页、key 掩码不泄明文、overview 降级）。
+- `cd backend && go build ./... && go vet ./... && go test ./...` 全绿（admin 单测：鉴权 403、反馈校验/幂等/流转、游标分页、key 掩码不泄明文、overview 降级；U1/U2 用户读取：列表归属隔离、详情越权 404 同形、本人分页游走、reply 映射与字段不泄露）。
 - compose（prod + test 两份）入 admin + grafana（healthcheck 齐全）。
-- `SMOKE_SKIP_BUILD=1 ./scripts/e2e_smoke.sh` → `E2E SMOKE PASSED`，新增链路：admin healthz → JWT 提交反馈 → ADMIN_TOKEN 列表可见 → 状态流转 new→triaged。
+- `SMOKE_SKIP_BUILD=1 ./scripts/e2e_smoke.sh` → `E2E SMOKE PASSED`，新增链路：admin healthz → JWT 提交反馈 → ADMIN_TOKEN 列表可见 → 状态流转 new→triaged → resolved 带 note → 用户 GET 读到 `reply`（列表+详情）→ B 户读 A 反馈 404。

@@ -172,6 +172,49 @@ func TestGatewayMeRoutesProxyToInternalReadEndpoints(t *testing.T) {
 	}
 }
 
+func TestGatewayFeedbackRoutesAreJWTGatedAndProxyToAdmin(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	gw := NewWithClock(config.Config{
+		AdminURL:             "http://admin.local",
+		GatewayJWTPublicKeys: auth.PublicKeySetFromPrivate(privateKey, "kid-test"),
+	}, func() time.Time { return time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC) })
+
+	var gotPath string
+	gw.transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "admin.local" {
+			t.Fatalf("host = %q, want admin.local", r.URL.Host)
+		}
+		if r.Header.Get("X-Account-Id") != "acct_real" {
+			t.Fatalf("X-Account-Id = %q, want acct_real", r.Header.Get("X-Account-Id"))
+		}
+		gotPath = r.URL.Path
+		return textResponse(http.StatusOK, ""), nil
+	})
+
+	for _, path := range []string{"/v1/feedback", "/v1/feedback/fb-123"} {
+		// Without a JWT the route is rejected before any proxying.
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s without JWT: status = %d, want 401", path, rec.Code)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+signToken(t, privateKey, "acct_real"))
+		rec = httptest.NewRecorder()
+		gw.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		if gotPath != path {
+			t.Fatalf("proxied path = %q, want %q", gotPath, path)
+		}
+	}
+}
+
 func TestGatewayUnknownMeRouteReturnsNotFound(t *testing.T) {
 	gw, privateKey := testGateway(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("downstream should not be called")

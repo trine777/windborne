@@ -109,7 +109,7 @@ func (h *Handler) routeFor(path string) (route, bool) {
 		return h.mustRoute(h.cfg.AccountURL, false)
 	case path == "/v1/auth" || strings.HasPrefix(path, "/v1/auth/"):
 		return h.mustRoute(h.cfg.AccountURL, true)
-	case path == "/webhooks/wechat" || path == "/webhooks/usdt":
+	case path == "/webhooks/wechat" || path == "/webhooks/wechatpay" || path == "/webhooks/usdt":
 		// Streaming raw reverse proxy, no JWT (S4): raw body/query are
 		// the signature payloads, never rewritten.
 		return h.mustRoute(h.cfg.PaymentURL, true)
@@ -130,9 +130,10 @@ func (h *Handler) routeFor(path string) (route, bool) {
 	case path == "/v1/forge" || strings.HasPrefix(path, "/v1/forge/"),
 		path == "/v1/skills" || strings.HasPrefix(path, "/v1/skills/"):
 		return h.mustRoute(h.cfg.NailforgeURL, false)
-	case path == "/v1/feedback":
-		// Feedback intake lands in the admin service (admin_console_spec
-		// §3 A1); /admin/** itself is never routed here.
+	case path == "/v1/feedback" || strings.HasPrefix(path, "/v1/feedback/"):
+		// Feedback intake + submitter read-back land in the admin service
+		// (admin_console_spec §3 A1/U1/U2); /admin/** itself is never
+		// routed here.
 		return h.mustRoute(h.cfg.AdminURL, false)
 	default:
 		return route{}, false
