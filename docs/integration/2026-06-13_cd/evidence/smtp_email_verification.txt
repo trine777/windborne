@@ -1,0 +1,39 @@
+SMTP / 邮箱验证码注册 —— 线上实测（2026-06-13）
+生产 IMAGE_TAG=f915b65911b2c018337700a71091e3e44860799f
+referent: 阿里云邮件推送 DirectMail, smtpdm.aliyun.com:465 (implicit TLS),
+          发信域 mail.windborneos.com（已验证）。secret 仅在生产 .env（600 ops:ops）。
+
+# 迁移修复
+account schema_migrations: version=2 dirty=f
+to_regclass('public.email_verification_challenges') = email_verification_challenges  (表已建)
+说明：该表原先被追加进已应用的 0001 迁移，prod 不会重跑 0001 → 表缺失 → start 端点 500。
+修复：拆出独立 0002_email_verification 迁移，部署时 migraterunner.Up 前滚应用。
+
+# 邮件投递路径修复
+原 SMTPMailer 走 net/smtp.SendMail（明文 + STARTTLS），无法对接 465 隐式 TLS（SMTPS）。
+改为：端口 465 直接 tls.Dial（隐式 TLS）+ Auth + 发送；其余端口保留 STARTTLS。
+（生产机实测：465 TLS 握手成功；25 出向被封；80 可连但明文。故只能用 465。）
+
+# 端到端实测（测试邮箱用自有域，避免骚扰真实用户）
+TEST_EMAIL=verify-test-<ts>@mail.windborneos.com
+
+1) POST /v1/auth/email/verification/start  (fresh email -> 真实发信)
+   HTTP 200  time=1.374s
+   body: {"expires_in":600,"masked_email":"v***9@mail.windborneos.com","resend_after":60}
+   account 日志: endpoint=POST /v1/auth/email/verification/start status_code=200 latency_ms=764
+   → 发信成功（若 SMTP 投递失败应返回 503 EmailUnavailable，且快速失败）；日志无 mail/smtp error。
+
+2) POST /v1/auth/register  无验证码
+   HTTP 400  {"error":{"code":"EmailVerificationRequired",...}}
+
+3) POST /v1/auth/register  错误验证码 000000
+   HTTP 401  {"error":{"code":"EmailVerificationInvalid",...}}
+
+# 健康
+account / gateway / web 容器: running healthy
+公网 /register 页面: HTTP 200
+
+# 未做项
+- 完整「收码→注册 201」：mail.windborneos.com 仅配置了发信、未配收信，无可读收件箱；
+  以 start 200 + 投递延迟 + 无错误日志作为发信成功证据（符合任务「拿不到收件箱时」的口径）。
+- 未切 ENV=prod（微信/BTCPay 等 prod 必填凭证仍缺；SMTPMailer 由 SMTP_HOST 存在即启用，与 ENV 无关）。

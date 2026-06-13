@@ -24,3 +24,19 @@
 - `evidence/production_health_final.txt`：生产 tag、容器状态、gateway/account/payment/web health。
 - `evidence/origin_pages_final.txt`：源站经 front-proxy 页面路由可达（308 重定向到 https）。
 - `evidence/home.txt`：公网首页 200（较早请求，完整 HTML 响应）。
+- `evidence/smtp_email_verification.txt`：SMTP 上线 + 邮箱验证码注册闭环线上实测（见下）。
+
+## 追加（2026-06-13 下午）· 邮箱验证码注册 + 生产 SMTP
+
+- GitHub `cd-deploy` run `27460000851`：success，`confirm=DEPLOY`，`skip_staging=true`。
+- 生产 `IMAGE_TAG=f915b65911b2c018337700a71091e3e44860799f`。
+- 站主提供阿里云 DirectMail 凭证，已写入生产 `.env`（`SMTP_HOST/PORT/USER/PASS/FROM`，600 ops:ops，未入 Git）。
+- 实测：`start` 200（真实发信成功，无 mail error）；无码注册 400；错码注册 401；account/gateway/web healthy；`/register` 200。
+- Σ1 ✉ SMTP 由「待填」转为「激活」（见 `credentials_manifest.md`）。
+
+### 本轮踩坑（关键）
+
+1. **键名**：`config.Load` 实读 `SMTP_USER`/`SMTP_PASS`（非 `SMTP_USERNAME`/`SMTP_PASSWORD`）。按真实键名写入。
+2. **迁移漏建表**：`email_verification_challenges` 原被追加进已应用的 `0001` 迁移，prod 不重跑 0001 → 表缺失 → `start` 500。拆出独立 `0002_email_verification` 迁移修复，部署时前滚应用（version→2）。
+3. **465 隐式 TLS**：`SMTPMailer` 原走 `net/smtp.SendMail`（STARTTLS），无法对接 Aliyun 465（SMTPS）。改为 465 直接 `tls.Dial` 隐式 TLS、其余端口保留 STARTTLS（生产实测 25 出向被封、80 明文、仅 465 可用）。
+4. **未切 `ENV=prod`**：`SMTPMailer` 由 `SMTP_HOST` 存在即启用，与 `ENV` 解耦；无需为发信强切 prod 触发其它通道 fail-fast。

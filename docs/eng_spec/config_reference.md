@@ -18,6 +18,8 @@
 
 ### 0.1 生产凭证存储策略（2026-06-13 裁决）
 
+> **照填入口**：需站主在真实世界取得并写入生产 `.env` 的凭证类配置，已汇成人类可读的「配置符号清单」`docs/eng_spec/credentials_manifest.md`（按符号学三元结构 能指/所指/指称物 组织，标注态/注入点/作用域/激活后果/安全约束 + P0/可选行动清单）。该清单是**索引**，键的权威定义仍以本表为准。
+
 当前单 VPS 架构不引入 Vault/Doppler/1Password/GitHub Environments 作为运行时 secret store。生产凭证只落生产机 `/home/ops/windborne/.env`，文件权限必须是 `0600`、属主必须是 `ops:ops`，由 Docker Compose 的 `env_file` 注入容器；`.env.example` 只保留键名/空值/注释，不能出现真实值。
 
 证书、私钥等多行材料必须单行化后再写入 `.env`：优先使用 base64 DER（如 `openssl pkcs8 ... -outform DER | base64 | tr -d '\n'`），也可使用代码已支持的单行 PEM/base64 形态。禁止把真实 secret 提交 Git、写进 `.env.example`、暴露给任何 `NEXT_PUBLIC_*`、放入数据库普通业务表、写入日志/指标/截图/PR 描述。备份策略见 §12：普通备份 artifact 不包含 `.env`，如需备份只能做加密离线备份，恢复时人工回填。

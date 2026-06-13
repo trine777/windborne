@@ -69,6 +69,8 @@ risk: high
 
 ## §2 `.env` 生产配置（权威清单 = config_reference.md；权限 600）
 
+> **照填入口**：需站主提供的凭证类配置（SMTP / 微信官方 / BTCPay / Discord / 可选 BSC、VMQ）已按符号学三元结构汇成 `docs/eng_spec/credentials_manifest.md`（每条凭证 = 能指/所指/指称物 + 态/注入点/激活后果 + P0/可选行动清单），可直接照填；本节命令与获取清单为权威操作步骤。
+
 ```
 cd /home/ops/windborne
 install -m 600 -o ops -g ops .env.example /home/ops/windborne/.env
@@ -270,6 +272,16 @@ docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.pr
 > - 首联调修复：`PROD_SSH_KEY` 改为专用 `github-cd` 私钥；CD 改 runner checkout + rsync 同步（不再要求生产机从私库 fetch）；`release.sh --skip-ci` 以 GitHub CI 为发布闸；`make release` 补 web 镜像构建；缺 `DISCORD_WEBHOOK_URL` 时 alertmanager 渲染 no-op receiver，容器保持 healthy。
 > - 发布后验证：邮箱注册 `provider=account` → 201（JWT/refresh 证据已脱敏）；旧 `provider=password` → 400；手机号注册 → 400；gateway/account/payment/web health 均 200；alertmanager 在无 webhook 时 running+healthy 但不发 Discord。证据目录：`docs/integration/2026-06-13_cd/`。
 > - 凭证口径：不强切 `ENV=prod`；主站、payment/account/web/gateway/alertmanager 均保持上线。官方 WeChat Pay / BSC / Discord / SMTP / BTCPay 缺 env 时按代码 fallback/disable 单轨，不阻断发布。
+
+## 执行注记 2026-06-13（生产 SMTP 配置 + 邮箱验证码注册上线）
+
+> - 站主提供阿里云邮件推送 DirectMail 凭证（发信域 `mail.windborneos.com` 已验证），写入生产 `/home/ops/windborne/.env`（`SMTP_HOST/PORT/USER/PASS/FROM`，权限 600 ops:ops，未入 Git，临时备份已清理）。
+> - **键名坑**：`config.Load` 实读 `SMTP_USER`/`SMTP_PASS`（**不是** `SMTP_USERNAME`/`SMTP_PASSWORD`）；按真实键名写入。
+> - **迁移坑**：`email_verification_challenges` 原被追加进已应用的 `0001` 迁移，prod 不重跑 0001 → 表缺失 → `start` 端点 500。拆出独立 `0002_email_verification` 迁移修复，部署后 `schema_migrations` version=2、表已建。
+> - **TLS 坑**：阿里云仅 465（隐式 TLS）可用（生产机实测 25 出向被封、80 明文）；原 `SMTPMailer` 走 STARTTLS 无法对接 465。改为 465 直接 `tls.Dial` 隐式 TLS、其余端口保留 STARTTLS。
+> - 发布：CI run（`f915b65`）全绿 → `cd-deploy` run `27460000851` success（`confirm=DEPLOY`，`skip_staging=true`），生产 `IMAGE_TAG=f915b65911b2c018337700a71091e3e44860799f`。
+> - 线上实测：`POST /v1/auth/email/verification/start`（自有域测试邮箱）→ 200，真实发信成功（latency 764ms，无 mail/smtp error；发信失败应 503 EmailUnavailable）；无验证码注册 → 400 `EmailVerificationRequired`；错码注册 → 401 `EmailVerificationInvalid`；account/gateway/web 容器 healthy；公网 `/register` 页 200。
+> - 未做项：完整「收码→注册 201」——`mail.windborneos.com` 仅配发信、无可读收件箱，以 start 200 + 投递延迟 + 无错误日志作为发信成功证据（符合任务「拿不到收件箱」口径）。未切 `ENV=prod`（`SMTPMailer` 由 `SMTP_HOST` 存在即启用，与 `ENV` 解耦）。证据：`docs/integration/2026-06-13_cd/evidence/smtp_email_verification.txt`。
 
 ## Verify（金线终验）
 
