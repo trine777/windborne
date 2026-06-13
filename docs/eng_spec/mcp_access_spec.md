@@ -98,3 +98,25 @@ fire⇄earth 审查驳回后的回炼轮次(MAX_REFORGE 顶格则 `escalate_abor
 - MCP server 与 web 前端共享同一账号体系与配额——`TooManyActiveSessions`(429)
   对 agent 并发多炉是预期挡板。
 - 生产二进制分发:当前 = 用户自 `go build`(README);打包进 release 工具链留 P1。
+
+## 8. Web 接入说明页(站点前端落地)
+
+> 2026-06-13 落地。站主指令:「添加 MCP 配置页说明」——在登录后账户区给用户一个照着接
+> 入的说明页。
+
+- **落点**:`web/app/(app)/me/mcp/page.tsx`,路由 `/me/mcp`,挂在账户区(`(app)` 组,
+  走现有 AuthGuard——未登录静默 refresh 一次失败跳 `/login`)。入口加在账户菜单与移动
+  抽屉的 `ACCOUNT_ITEMS`(`web/app/(app)/layout.tsx`):「MCP 接入」,位于「订单」与
+  「意见反馈」之间。选账户区而非营销区,因为接入必须用用户自己的账号凭证。
+- **内容**(全部以本 spec 与 `backend/cmd/windborne-mcp/README.md` 为权威,真实性纪律
+  下不编造未实现的功能/分发):MCP 一句话定位 + 5 工具能做什么;一键复制的 mcp.json
+  配置块(Cursor `~/.cursor/mcp.json` 与 Claude Desktop,含 `WINDBORNE_BASE_URL`
+  默认 + 凭证占位);二进制获取以 README 现状为准(用户自 `go build`,未承诺 release
+  分发);鉴权双通道(邮箱+密码推荐 / JWT 短会话)+ 凭证只写本机 mcp.json 安全提示;
+  工具清单表;计费提示(一炉 500 credits / 首免 / 轮询 ≥5s)+ 钱包充值入口链接;常见
+  错误人话说明(`ErrInsufficient` / `insufficient_materials` / `TooManyActiveSessions`)。
+- **复用组件**:新增 `web/components/mcp/CopyBlock.tsx`(复制即 toast,复用站点
+  `--ws-*` token 样式);其余用既有 `Card`/`Chip`/`Button`/`toast`。纯前端新增 +
+  layout 加一个菜单项,未触后端、未触 forge/wallet/pricing/payment 在途文件。
+- **质量门**:web typecheck + vitest(72) + `next build`(`/me/mcp` 预渲染静态)全绿;
+  本地 mock 栈浏览器实测页面渲染与一键复制正常。
