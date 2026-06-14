@@ -27,6 +27,8 @@ func TestLintAtomPlan(t *testing.T) {
 		{ID: "a1", Action: "读取转写全文", Acceptance: "全文载入"},
 		{ID: "a2", Action: "切分发言段", Acceptance: "每段一发言者"},
 		{ID: "a3", Action: "抽取候选信号", Acceptance: "每信号带锚点"},
+		{ID: "a4", Action: "聚类真问题", Acceptance: "同问题归一簇"},
+		{ID: "a5", Action: "按优先级排序", Acceptance: "降序输出"},
 	}}
 	if v := lintAtomPlan(clean); len(v) != 0 {
 		t.Fatalf("clean plan should pass, got: %v", v)

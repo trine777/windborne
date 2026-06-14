@@ -85,24 +85,11 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 		return "", fmt.Errorf("%w: fire 原子计划在 %d 次内未达确定性粒度规约", errFirePlan, planRetry+1)
 	}
 
-	// ── F2 per-atom emit(逐原子各一次调用 = 不一次喷) ──
-	atomOut := make([]string, len(plan.Atoms))
-	for i, atom := range plan.Atoms {
-		prior := strings.Join(atomOut[:i], "\n---\n")
-		out, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAtomPrompt(r, spec, plan, i, prior))
-		if err != nil {
-			return "", err
-		}
-		if gerr := p.fireGuard(r, "per-atom emit"); gerr != nil {
-			return "", gerr
-		}
-		if gerr := p.okAndGate(ctx, r, "fire", "forging", "", tok, map[string]any{"fire_stage": "atom", "atom": atom.ID, "atom_idx": i + 1, "atoms_total": len(plan.Atoms)}); gerr != nil {
-			return "", gerr
-		}
-		atomOut[i] = strings.TrimSpace(out)
-	}
-
-	// ── F3 assemble(逐原子产出 + 其余契约段 → 多文件包) ──
+	// ── F2 assemble(其余契约段)+ 确定性渲染原子步骤 ──
+	// 不再 per-atom 再生成:原 per-atom 阶段让 LLM 把每个原子 elaborate 成步骤,LLM 老把单
+	// 原子又写成多动作粗步骤 → granularity lint 反复打回 → 整轮回炼爆炸。原子分解已在 plan
+	// 一次性产出且过粒度 lint;执行步骤 = Go 确定性渲染 plan 原子(下方 splice),不经 LLM,
+	// 不会被合并、不会爆——这才是「切换格式」而非「重新生成」。
 	fireOut, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAssemblePrompt(r, spec, mat, plan, critique))
 	if err != nil {
 		return "", err
@@ -111,7 +98,7 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 		return "", gerr
 	}
 	// 确定性拼回逐原子执行步骤(防 assemble LLM 把原子又合并成粗步骤)。
-	fireOut = strings.Replace(fireOut, fireStepsPlaceholder, buildAtomSteps(plan, atomOut), 1)
+	fireOut = strings.Replace(fireOut, fireStepsPlaceholder, buildAtomSteps(plan), 1)
 	if gerr := p.okAndGate(ctx, r, "fire", "forging", FlagForged, tok, map[string]any{"fire_stage": "assemble", "atoms": len(plan.Atoms), "fire_calls": r.fireCalls, "one_shot": false}); gerr != nil {
 		return "", gerr
 	}
@@ -180,7 +167,7 @@ func lintAtomPlan(plan atomPlan) []string {
 // coarseConnectors 标记「一步揉多动作」的连接词(伪原子信号)。
 var coarseConnectors = []string{"然后", "接着", "并且", "；", " and then ", " then "}
 
-const minPlanAtoms = 3
+const minPlanAtoms = 5
 
 // maxFireMaterialsChars 截断 fire 阶段的 materials(检索全文可达 ~250k token,
 // 每子调用重复全量会爆 token 预算;top 部分即最相关,完整溯源靠 material id)。
@@ -192,7 +179,10 @@ var errFireRunaway = errors.New("ErrFireRunaway")
 // maxFireCalls 是单炉原子 fire 子调用(plan+atom+assemble,跨回炼累计)的硬上限。
 // 一次健康锻造约 plan(1)+atoms(N)+assemble(1) ≈ 10;允许 ~2 轮后超阈值即熔断,
 // 不再傻磨到 escalate(站主:循环超过~10次开启诊断)。
-const maxFireCalls = 24
+const maxFireCalls = 40
+
+// atomEmitRetry:单原子产出过粗时就地重产上限(局部修,不触发整轮回炼)。
+const atomEmitRetry = 2
 
 // fireStepsPlaceholder 是 assemble 在 Execution Steps 段留的占位,Go 用逐原子步骤
 // 确定性替换(防 assemble LLM 把原子又合并成粗步骤)。
@@ -208,11 +198,16 @@ func (p *Pipeline) fireGuard(r *run, diag string) error {
 	return nil
 }
 
-// buildAtomSteps 把逐原子产出确定性拼成编号 Execution Steps(每原子=一步,不被合并)。
-func buildAtomSteps(plan atomPlan, atomOut []string) string {
+// buildAtomSteps 把 plan 原子确定性渲染成编号 Execution Steps(每原子=一步,纯 Go 不经
+// LLM → 单动作不被合并)。原子的单动作性由 lintAtomPlan 在 plan 阶段保证。
+func buildAtomSteps(plan atomPlan) string {
 	var b strings.Builder
-	for i := range plan.Atoms {
-		fmt.Fprintf(&b, "%d. %s\n\n", i+1, strings.TrimSpace(atomOut[i]))
+	for i, a := range plan.Atoms {
+		fmt.Fprintf(&b, "%d. %s", i+1, strings.TrimSpace(a.Action))
+		if acc := strings.TrimSpace(a.Acceptance); acc != "" {
+			fmt.Fprintf(&b, "(验收:%s)", acc)
+		}
+		b.WriteString("\n\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -239,18 +234,21 @@ func (p *Pipeline) firePlanPrompt(r *run, spec, materials string, attempt int, c
 // fireAtomPrompt 逐原子产步骤。**不带全量 materials**(materials 巨大,每原子重复
 // 会爆 token 预算):per-atom 只就 spec + 本原子 + 上游产出 写「执行步骤的过程逻辑」,
 // 真正的素材绑定/引用留到 assemble 阶段(那里带全量 materials)统一落实。
-func (p *Pipeline) fireAtomPrompt(r *run, spec string, plan atomPlan, i int, prior string) []ChatMessage {
+func (p *Pipeline) fireAtomPrompt(r *run, spec string, plan atomPlan, i int, prior, acrit string) []ChatMessage {
 	atom := plan.Atoms[i]
 	aj, _ := json.Marshal(atom)
 	user := "forge spec:\n" + spec + "\n\nthis atom (emit ONLY this one step):\n" + string(aj)
 	if strings.TrimSpace(prior) != "" {
 		user += "\n\nprior atoms' produced steps (continue from these, do not repeat them):\n" + prior
 	}
+	if strings.TrimSpace(acrit) != "" {
+		user += "\n\n" + acrit
+	}
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
-			"You are the fire stage emitting EXACTLY ONE execution-step atom of the nail (step " + atom.ID + "). " +
-				"Produce only THIS step's content in plain language (a few sentences max): perform exactly the single declared atomic action, advance its one state transition, stay in its one cognitive facet, checkable by its acceptance. " +
-				"NO leading step number (numbering is added mechanically at assembly). Write the step's PROCEDURE; leave source citation for the assembly stage. Do NOT emit other sections, do NOT restate other steps, do NOT surface theory symbols. Output ONLY this step's text. phase=fire")},
+			"You are the fire stage emitting EXACTLY ONE execution-step atom (step " + atom.ID + "). " +
+				"Output ONE single action only, at most 2 short sentences. STRICTLY FORBIDDEN: enumerating or listing multiple items, sub-bullets, or chaining several actions with 并/和/、/分别/然后/接着/;/then. If the declared action looks like it contains several things, emit only its single core action. " +
+				"NO leading step number (added at assembly). No other sections, no restating other steps, no theory symbols. Output ONLY this one step's text. phase=fire")},
 		{Role: "user", Content: user},
 	}
 }
