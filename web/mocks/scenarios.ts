@@ -15,6 +15,7 @@
  *   - download: 按 asset_ref 的尝试序列（"202"|"200"|"403"|"410"|"503"）逐次出牌
  */
 import {
+  assetDetailsFixture,
   dashboardFixture,
   forgeJobsFixture,
   ledgerFixture,
@@ -27,6 +28,7 @@ import {
   walletFixture,
 } from "./fixtures";
 import type {
+  AssetDetail,
   ForgeJobListItem,
   LedgerEntry,
   LibraryItem,
@@ -213,6 +215,8 @@ interface MockState {
   skills: Skill[];
   skillDetails: Map<string, SkillDetail>;
   library: LibraryItem[];
+  /** 资产详情读模型（asset_ref → 资产化表单），entitlement.asset_details 镜像 */
+  assetDetails: Map<string, AssetDetail>;
   /** 下载尝试计数（asset_ref → 已出牌次数） */
   downloadAttempts: Map<string, number>;
   /** refresh 轮换：已消耗 token 集（重用 = 整族吊销）+ 整族吊销标记 */
@@ -234,6 +238,7 @@ function freshState(): MockState {
     skills: [...skillsFixture],
     skillDetails: new Map(Object.entries(skillDetailsFixture)),
     library: [...libraryFixture],
+    assetDetails: new Map(Object.entries(assetDetailsFixture)),
     downloadAttempts: new Map(),
     consumedRefresh: new Set(),
     familyRevoked: false,

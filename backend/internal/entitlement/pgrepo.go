@@ -139,11 +139,20 @@ func (r *PGRepository) AppendAccessLog(ctx context.Context, accountID string, as
 
 func (r *PGRepository) ListEntitlements(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]Entitlement, error) {
 	cursorAt, cursorID := cursorArgs(cursor)
+	// LEFT JOIN asset_details so library rows carry the assetized form
+	// when present (skills_rename_assetize_spec §B); d.title NULL = no
+	// detail filled.
 	rows, err := r.pool.Query(ctx,
-		`SELECT `+entitlementColumns+` FROM entitlements
-		  WHERE account_id = $1 AND kind = 'asset'
-		    AND ($2::timestamptz IS NULL OR (granted_at, id) < ($2::timestamptz, $3::uuid))
-		  ORDER BY granted_at DESC, id DESC
+		`SELECT e.id, e.account_id, e.kind, e.ref, e.validity_from, e.validity_to,
+		        e.status, e.granted_at,
+		        d.title, d.summary, d.category, d.tags, d.positioning,
+		        d.source_skill_id, d.created_at, d.updated_at
+		   FROM entitlements e
+		   LEFT JOIN asset_details d
+		     ON d.account_id = e.account_id AND d.asset_ref = e.ref
+		  WHERE e.account_id = $1 AND e.kind = 'asset'
+		    AND ($2::timestamptz IS NULL OR (e.granted_at, e.id) < ($2::timestamptz, $3::uuid))
+		  ORDER BY e.granted_at DESC, e.id DESC
 		  LIMIT $4`,
 		accountID, cursorAt, cursorID, limit+1)
 	if err != nil {
@@ -153,13 +162,145 @@ func (r *PGRepository) ListEntitlements(ctx context.Context, accountID string, c
 
 	var out []Entitlement
 	for rows.Next() {
-		var ent Entitlement
-		if err := scanEntitlement(rows, &ent); err != nil {
+		var (
+			ent          Entitlement
+			kind, status string
+			title        *string
+			summary      *string
+			category     *string
+			tags         []string
+			positioning  *string
+			sourceSkill  *string
+			detailCreate *time.Time
+			detailUpdate *time.Time
+		)
+		if err := rows.Scan(&ent.ID, &ent.AccountID, &kind, &ent.Ref,
+			&ent.ValidityFrom, &ent.ValidityTo, &status, &ent.GrantedAt,
+			&title, &summary, &category, &tags, &positioning,
+			&sourceSkill, &detailCreate, &detailUpdate); err != nil {
 			return nil, fmt.Errorf("scan entitlement: %w", err)
+		}
+		ent.Kind = Kind(kind)
+		ent.Status = Status(status)
+		if title != nil {
+			if tags == nil {
+				tags = []string{}
+			}
+			ent.Detail = &AssetDetail{
+				AccountID: ent.AccountID, AssetRef: ent.Ref,
+				Title: *title, Summary: deref(summary), Category: deref(category),
+				Tags: tags, Positioning: deref(positioning),
+				SourceSkillID: deref(sourceSkill),
+				CreatedAt:     derefTime(detailCreate), UpdatedAt: derefTime(detailUpdate),
+			}
 		}
 		out = append(out, ent)
 	}
 	return out, rows.Err()
+}
+
+const assetDetailColumns = `account_id, asset_ref, title, summary, category, tags,
+	positioning, source_skill_id, created_at, updated_at`
+
+// Assetize grants the asset entitlement (idempotent, AssetGranted on
+// first insert) and upserts the asset_details form in one transaction
+// (skills_rename_assetize_spec §B).
+func (r *PGRepository) Assetize(ctx context.Context, detail AssetDetail, now time.Time) (AssetDetail, error) {
+	var stored AssetDetail
+	err := r.inTx(ctx, func(tx pgx.Tx) error {
+		id := NewUUID()
+		row := tx.QueryRow(ctx,
+			`INSERT INTO entitlements (id, account_id, kind, ref, status, granted_at)
+			 VALUES ($1, $2, 'asset', $3, 'active', $4)
+			 ON CONFLICT ON CONSTRAINT uq_entitlement_grant DO NOTHING
+			 RETURNING id`,
+			id, detail.AccountID, detail.AssetRef, now.UTC())
+		var grantedID string
+		switch scanErr := row.Scan(&grantedID); {
+		case scanErr == nil:
+			payload, mErr := json.Marshal(events.AssetGranted{
+				EntitlementID: grantedID, AccountID: detail.AccountID, AssetRef: detail.AssetRef,
+			})
+			if mErr != nil {
+				return fmt.Errorf("marshal AssetGranted: %w", mErr)
+			}
+			if err := bus.InsertOutboxTx(ctx, tx, bus.OutboxRow{
+				ID: NewUUID(), AggregateID: grantedID, EventType: events.EventAssetGranted,
+				Payload: payload, OccurredAt: now.UTC(),
+			}); err != nil {
+				return err
+			}
+		case errors.Is(scanErr, pgx.ErrNoRows):
+			// Replay: entitlement already granted, no event.
+		default:
+			return fmt.Errorf("grant entitlement: %w", scanErr)
+		}
+
+		tags := detail.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		drow := tx.QueryRow(ctx,
+			`INSERT INTO asset_details (account_id, asset_ref, title, summary, category,
+			   tags, positioning, source_skill_id, created_at, updated_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid,$9,$9)
+			 ON CONFLICT (account_id, asset_ref) DO UPDATE SET
+			   title=EXCLUDED.title, summary=EXCLUDED.summary, category=EXCLUDED.category,
+			   tags=EXCLUDED.tags, positioning=EXCLUDED.positioning,
+			   source_skill_id=COALESCE(EXCLUDED.source_skill_id, asset_details.source_skill_id),
+			   updated_at=EXCLUDED.updated_at
+			 RETURNING `+assetDetailColumns,
+			detail.AccountID, detail.AssetRef, detail.Title, detail.Summary, detail.Category,
+			tags, detail.Positioning, detail.SourceSkillID, now.UTC())
+		return scanAssetDetail(drow, &stored)
+	})
+	if err != nil {
+		return AssetDetail{}, err
+	}
+	return stored, nil
+}
+
+func (r *PGRepository) GetAssetDetail(ctx context.Context, accountID, assetRef string) (AssetDetail, bool, error) {
+	row := r.pool.QueryRow(ctx,
+		`SELECT `+assetDetailColumns+` FROM asset_details
+		  WHERE account_id = $1 AND asset_ref = $2`,
+		accountID, assetRef)
+	var detail AssetDetail
+	if err := scanAssetDetail(row, &detail); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AssetDetail{}, false, nil
+		}
+		return AssetDetail{}, false, fmt.Errorf("get asset detail: %w", err)
+	}
+	return detail, true, nil
+}
+
+func scanAssetDetail(row rowScanner, detail *AssetDetail) error {
+	var sourceSkill *string
+	if err := row.Scan(&detail.AccountID, &detail.AssetRef, &detail.Title, &detail.Summary,
+		&detail.Category, &detail.Tags, &detail.Positioning, &sourceSkill,
+		&detail.CreatedAt, &detail.UpdatedAt); err != nil {
+		return err
+	}
+	detail.SourceSkillID = deref(sourceSkill)
+	if detail.Tags == nil {
+		detail.Tags = []string{}
+	}
+	return nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
 }
 
 func (r *PGRepository) ListAccessLog(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]AccessLogEntry, error) {

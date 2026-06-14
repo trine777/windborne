@@ -18,6 +18,7 @@ import {
 import { qk } from "@/lib/query/keys";
 import { formatDate } from "@/lib/format";
 import {
+  MARKET_STATUS_LABEL,
   NAIL_PACK_CONTENTS,
   NAIL_PACK_PRODUCT_ID,
   libraryItemView,
@@ -129,8 +130,12 @@ function downloadButton(state: DownloadState): {
 function LibraryRow({ item }: { item: LibraryItem }) {
   const { state, trigger } = useAssetDownload(item.asset_ref);
   const btn = downloadButton(state);
-  // ✅R3-UX1：友好标题主行（catalog 单源映射），asset_ref 降为次行 mono
+  // ✅R3-UX1：友好标题主行。资产化条目优先用 asset_details.title/summary，
+  // 缺省回落 catalog 单源映射（购买所得资产）。asset_ref 降为次行 mono。
   const view = libraryItemView(item.asset_ref);
+  const title = item.title?.trim() || view.title;
+  const subtitle = item.summary?.trim() || view.subtitle;
+  const detailHref = `/library/${encodeURIComponent(item.asset_ref)}`;
 
   return (
     <div className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 last:border-b-0">
@@ -141,22 +146,31 @@ function LibraryRow({ item }: { item: LibraryItem }) {
             <span className="shrink-0" aria-hidden>
               ▣
             </span>
-            <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
+            <Link href={detailHref} className="min-w-0 flex-1 truncate text-sm hover:text-[var(--ws-accent)]">
+              {title}
+            </Link>
           </span>
+          {/* 市场化占位标注（本期不开发上架售卖） */}
+          <Chip tone="neutral" title={MARKET_STATUS_LABEL}>
+            {MARKET_STATUS_LABEL}
+          </Chip>
           {item.doc_status === "pending" ? (
             <Chip tone="warning" title={COPY_DOC_PENDING_TOOLTIP}>
               {COPY_DOC_PENDING_CHIP}
             </Chip>
           ) : null}
         </span>
-        {view.subtitle ? (
-          <span className="text-xs text-[var(--ws-ink-soft)]">{view.subtitle}</span>
+        {subtitle ? (
+          <span className="text-xs text-[var(--ws-ink-soft)]">{subtitle}</span>
         ) : null}
         <span className="ws-mono block truncate text-xs text-[var(--ws-ink-faint)]">
           {item.asset_ref}
         </span>
-        <span className="text-xs text-[var(--ws-ink-faint)]">
+        <span className="flex items-center gap-3 text-xs text-[var(--ws-ink-faint)]">
           入库于 {formatDate(item.granted_at)}
+          <Link href={detailHref} className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
+            查看详情 →
+          </Link>
         </span>
         {/* 已购资产的内容物行内展开——不跳销售页（站主反馈 2026-06-12） */}
         {view.isNailPack ? (

@@ -36,6 +36,8 @@ func InstallRoutes(svc *Service, outbox OutboxStats, logger *slog.Logger) func(*
 		mux.HandleFunc("POST /internal/entitlements/grant", handler.grant)
 		mux.HandleFunc("GET /v1/assets/{asset_ref}/download", handler.download)
 		mux.HandleFunc("GET /internal/entitlements", handler.listEntitlements)
+		mux.HandleFunc("POST /internal/assets/assetize", handler.assetize)
+		mux.HandleFunc("GET /internal/assets", handler.assetDetail)
 		mux.HandleFunc("GET /internal/access-log", handler.listAccessLog)
 		mux.HandleFunc("POST /internal/ops/assets/{asset_ref}/re-sign-url", handler.opsReSignURL)
 		mux.HandleFunc("GET /internal/ops/outbox", handler.opsOutbox)
@@ -119,6 +121,79 @@ func (h Handler) download(w http.ResponseWriter, r *http.Request) {
 type libraryEntitlement struct {
 	AssetRef  string    `json:"asset_ref"`
 	GrantedAt time.Time `json:"granted_at"`
+	// Assetized form fields (LEFT JOIN asset_details); omitted when the
+	// row has no filled detail (purchased asset → frontend catalog fallback).
+	Title         string   `json:"title,omitempty"`
+	Summary       string   `json:"summary,omitempty"`
+	Category      string   `json:"category,omitempty"`
+	Tags          []string `json:"tags,omitempty"`
+	Positioning   string   `json:"positioning,omitempty"`
+	SourceSkillID string   `json:"source_skill_id,omitempty"`
+}
+
+// assetDetailResponse is the owner-scoped GET /internal/assets shape and
+// the POST /internal/assets/assetize echo.
+type assetDetailResponse struct {
+	AssetRef      string    `json:"asset_ref"`
+	Title         string    `json:"title,omitempty"`
+	Summary       string    `json:"summary,omitempty"`
+	Category      string    `json:"category,omitempty"`
+	Tags          []string  `json:"tags"`
+	Positioning   string    `json:"positioning,omitempty"`
+	SourceSkillID string    `json:"source_skill_id,omitempty"`
+	GrantedAt     time.Time `json:"granted_at"`
+	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+}
+
+func assetDetailDTO(d AssetDetail) assetDetailResponse {
+	tags := d.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return assetDetailResponse{
+		AssetRef: d.AssetRef, Title: d.Title, Summary: d.Summary, Category: d.Category,
+		Tags: tags, Positioning: d.Positioning, SourceSkillID: d.SourceSkillID,
+		GrantedAt: d.GrantedAt, UpdatedAt: d.UpdatedAt,
+	}
+}
+
+type assetizeRequest struct {
+	AccountID     string   `json:"account_id"`
+	AssetRef      string   `json:"asset_ref"`
+	SourceSkillID string   `json:"source_skill_id"`
+	Title         string   `json:"title"`
+	Summary       string   `json:"summary"`
+	Category      string   `json:"category"`
+	Tags          []string `json:"tags"`
+	Positioning   string   `json:"positioning"`
+}
+
+func (h Handler) assetize(w http.ResponseWriter, r *http.Request) {
+	var req assetizeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, ErrValidation)
+		return
+	}
+	detail, err := h.service.Assetize(r.Context(), AssetDetail{
+		AccountID: req.AccountID, AssetRef: req.AssetRef, SourceSkillID: req.SourceSkillID,
+		Title: req.Title, Summary: req.Summary, Category: req.Category,
+		Tags: req.Tags, Positioning: req.Positioning,
+	}, time.Time{})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, assetDetailDTO(detail))
+}
+
+func (h Handler) assetDetail(w http.ResponseWriter, r *http.Request) {
+	detail, err := h.service.AssetDetailFor(r.Context(),
+		r.URL.Query().Get("account_id"), r.URL.Query().Get("asset_ref"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, assetDetailDTO(detail))
 }
 
 func (h Handler) listEntitlements(w http.ResponseWriter, r *http.Request) {
@@ -138,7 +213,16 @@ func (h Handler) listEntitlements(w http.ResponseWriter, r *http.Request) {
 	})
 	items := make([]libraryEntitlement, 0, len(page.Items))
 	for _, ent := range page.Items {
-		items = append(items, libraryEntitlement{AssetRef: ent.Ref, GrantedAt: ent.GrantedAt})
+		item := libraryEntitlement{AssetRef: ent.Ref, GrantedAt: ent.GrantedAt}
+		if ent.Detail != nil {
+			item.Title = ent.Detail.Title
+			item.Summary = ent.Detail.Summary
+			item.Category = ent.Detail.Category
+			item.Tags = ent.Detail.Tags
+			item.Positioning = ent.Detail.Positioning
+			item.SourceSkillID = ent.Detail.SourceSkillID
+		}
+		items = append(items, item)
 	}
 	httpapi.JSON(w, http.StatusOK, httpapi.Page[libraryEntitlement]{Items: items, Cursor: page.Cursor})
 }

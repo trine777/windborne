@@ -25,8 +25,17 @@ type Repository interface {
 	Grant(ctx context.Context, accountID string, kind Kind, ref string, now time.Time) (ent Entitlement, created bool, err error)
 	Find(ctx context.Context, accountID string, kind Kind, ref string) (Entitlement, bool, error)
 	AppendAccessLog(ctx context.Context, accountID string, assetRef string, now time.Time) (AccessLogEntry, error)
+	// ListEntitlements returns library rows enriched with their
+	// asset_details (LEFT JOIN); Detail is nil when none is filled.
 	ListEntitlements(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]Entitlement, error)
 	ListAccessLog(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]AccessLogEntry, error)
+
+	// Assetize grants the asset entitlement (idempotent, AssetGranted on
+	// first insert) AND upserts the asset_details form in one tx
+	// (skills_rename_assetize_spec §B). Returns the stored detail.
+	Assetize(ctx context.Context, detail AssetDetail, now time.Time) (AssetDetail, error)
+	// GetAssetDetail returns the owner's asset_details row, or false.
+	GetAssetDetail(ctx context.Context, accountID, assetRef string) (AssetDetail, bool, error)
 }
 
 // RecordedEvent is the in-memory stand-in for an outbox row, letting
@@ -42,11 +51,12 @@ type MemoryRepository struct {
 	byKey        map[string]Entitlement
 	entitlements []Entitlement
 	accessLog    []AccessLogEntry
+	details      map[string]AssetDetail // by (account_id\x00asset_ref)
 	events       []RecordedEvent
 }
 
 func NewMemoryRepository() *MemoryRepository {
-	return &MemoryRepository{byKey: make(map[string]Entitlement)}
+	return &MemoryRepository{byKey: make(map[string]Entitlement), details: make(map[string]AssetDetail)}
 }
 
 func (r *MemoryRepository) Grant(_ context.Context, accountID string, kind Kind, ref string, now time.Time) (Entitlement, bool, error) {
@@ -77,6 +87,54 @@ func (r *MemoryRepository) Grant(_ context.Context, accountID string, kind Kind,
 		},
 	})
 	return ent, true, nil
+}
+
+// Assetize grants the entitlement (idempotent, AssetGranted on first
+// insert) and upserts the asset_details form, mirroring the PG tx.
+func (r *MemoryRepository) Assetize(_ context.Context, detail AssetDetail, now time.Time) (AssetDetail, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	key := entitlementKey(detail.AccountID, KindAsset, detail.AssetRef)
+	if _, ok := r.byKey[key]; !ok {
+		ent := Entitlement{
+			ID:        NewUUID(),
+			AccountID: detail.AccountID,
+			Kind:      KindAsset,
+			Ref:       detail.AssetRef,
+			Status:    StatusActive,
+			GrantedAt: now.UTC(),
+		}
+		r.byKey[key] = ent
+		r.entitlements = append(r.entitlements, ent)
+		r.events = append(r.events, RecordedEvent{
+			Type: events.EventAssetGranted,
+			Payload: events.AssetGranted{
+				EntitlementID: ent.ID, AccountID: ent.AccountID, AssetRef: ent.Ref,
+			},
+		})
+	}
+
+	dk := assetDetailKey(detail.AccountID, detail.AssetRef)
+	stored := detail
+	stored.UpdatedAt = now.UTC()
+	if existing, ok := r.details[dk]; ok {
+		stored.CreatedAt = existing.CreatedAt
+	} else {
+		stored.CreatedAt = now.UTC()
+	}
+	if stored.Tags == nil {
+		stored.Tags = []string{}
+	}
+	r.details[dk] = stored
+	return stored, nil
+}
+
+func (r *MemoryRepository) GetAssetDetail(_ context.Context, accountID, assetRef string) (AssetDetail, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	detail, ok := r.details[assetDetailKey(accountID, assetRef)]
+	return detail, ok, nil
 }
 
 func (r *MemoryRepository) Find(_ context.Context, accountID string, kind Kind, ref string) (Entitlement, bool, error) {
@@ -125,6 +183,12 @@ func (r *MemoryRepository) ListEntitlements(_ context.Context, accountID string,
 	if len(filtered) > limit+1 {
 		filtered = filtered[:limit+1]
 	}
+	for i := range filtered {
+		if detail, ok := r.details[assetDetailKey(filtered[i].AccountID, filtered[i].Ref)]; ok {
+			d := detail
+			filtered[i].Detail = &d
+		}
+	}
 	return filtered, nil
 }
 
@@ -156,6 +220,10 @@ func (r *MemoryRepository) Events() []RecordedEvent {
 
 func entitlementKey(accountID string, kind Kind, ref string) string {
 	return accountID + "\x00" + string(kind) + "\x00" + ref
+}
+
+func assetDetailKey(accountID, assetRef string) string {
+	return accountID + "\x00" + assetRef
 }
 
 func newer(aTime time.Time, aID string, bTime time.Time, bID string) bool {

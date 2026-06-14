@@ -15,18 +15,19 @@ type Metrics struct {
 	grants          *prometheus.CounterVec
 	signURLDuration prometheus.Histogram
 	signURLErrors   *prometheus.CounterVec
+	assetizations   prometheus.Counter
 }
 
 func NewMetrics(reg *metrics.Registry) *Metrics {
 	m := newMetricsCollectors()
-	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors)
+	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors, m.assetizations)
 	return m
 }
 
 // NewMetricsForTest registers into a bare prometheus registry.
 func NewMetricsForTest(reg *prometheus.Registry) *Metrics {
 	m := newMetricsCollectors()
-	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors)
+	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors, m.assetizations)
 	return m
 }
 
@@ -49,6 +50,10 @@ func newMetricsCollectors() *Metrics {
 			Name: "entitlement_sign_url_errors_total",
 			Help: "Sign URL failures by code.",
 		}, []string{"code"}),
+		assetizations: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "entitlement_assetize_total",
+			Help: "Skill→library assetize conversions (grant + asset_details upsert).",
+		}),
 	}
 }
 
@@ -78,4 +83,11 @@ func (m *Metrics) SignURLError() {
 		return
 	}
 	m.signURLErrors.WithLabelValues("object_store_unavailable").Inc()
+}
+
+func (m *Metrics) Assetize() {
+	if m == nil {
+		return
+	}
+	m.assetizations.Inc()
 }

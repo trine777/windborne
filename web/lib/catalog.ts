@@ -39,6 +39,28 @@ export interface LibraryItemView {
 }
 
 /**
+ * 市场化状态标注（站主新要求）：资产上架售卖是后续能力，本期不开发；
+ * 资产库列表/详情仅作占位标注，文案沿用仓储词系。
+ */
+export const MARKET_STATUS_LABEL = "市场化 · 敬请期待";
+export const MARKET_STATUS_NOTE =
+  "上架售卖是后续能力。当前资产化仅入库为个人资产库私有条目，暂不对外流通。";
+
+/** 资产分类中文标签（说明性展示用，闭集与后端一致） */
+export const ASSET_CATEGORY_LABELS: Record<string, string> = {
+  skill: "技能",
+  dataset: "数据集",
+  prompt: "提示词",
+  doc: "文档",
+  other: "其他",
+};
+
+export function assetCategoryLabel(category?: string): string {
+  if (!category) return ASSET_CATEGORY_LABELS.skill;
+  return ASSET_CATEGORY_LABELS[category] ?? category;
+}
+
+/**
  * asset_ref → 资产库展示视图（✅R3-UX1：友好标题，v0.2 无 BFF 关联的前端兜底单源）。
  * nail_pack 形（`nail_packs/...` 或含 nail-pack/nail_pack）→ 商品名 + 定位句；
  * 其余取末段文件名去扩展名。真实标题来源（BFF 关联 grant→order→product）为 P1。

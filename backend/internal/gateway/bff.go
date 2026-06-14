@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -53,6 +54,10 @@ func (h *Handler) serveMe(w http.ResponseWriter, r *http.Request) {
 	case "/me/library":
 		h.proxyMe(w, r, h.cfg.EntitlementURL, "/internal/entitlements", sub)
 		return
+	case "/me/library/detail":
+		// 资产详情读：asset_ref 走 query 参数，避开对象 key 内 '/' 的路径切分。
+		h.meLibraryDetail(w, r, sub)
+		return
 	case "/me/downloads":
 		h.proxyMe(w, r, h.cfg.EntitlementURL, "/internal/access-log", sub)
 		return
@@ -80,6 +85,10 @@ func (h *Handler) serveMe(w http.ResponseWriter, r *http.Request) {
 		h.meSkillDownload(w, r, sub, parts[1])
 	case len(parts) == 3 && parts[0] == "skills" && (parts[2] == "publish" || parts[2] == "unpublish") && r.Method == http.MethodPost:
 		h.proxyMe(w, r, h.cfg.NailforgeURL, "/v1/skills/"+parts[1]+"/"+parts[2], sub)
+	case len(parts) == 3 && parts[0] == "skills" && parts[2] == "rename" && r.Method == http.MethodPost:
+		h.proxyMe(w, r, h.cfg.NailforgeURL, "/v1/skills/"+parts[1]+"/rename", sub)
+	case len(parts) == 3 && parts[0] == "skills" && parts[2] == "assetize" && r.Method == http.MethodPost:
+		h.meSkillAssetize(w, r, sub, parts[1])
 	default:
 		http.NotFound(w, r)
 	}
@@ -220,6 +229,76 @@ func (h *Handler) meSkillDownload(w http.ResponseWriter, r *http.Request, sub, s
 	writeJSONBody(w, status, body)
 }
 
+// meLibraryDetail is the owner-scoped asset-detail read: entitlement
+// re-runs the entitlement predicate downstream (account_id forced to the
+// JWT subject), so a non-entitled asset_ref returns 403, never leaks.
+func (h *Handler) meLibraryDetail(w http.ResponseWriter, r *http.Request, sub string) {
+	assetRef := r.URL.Query().Get("asset_ref")
+	if assetRef == "" {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "asset_ref is required")
+		return
+	}
+	status, body, err := h.fetchDownstream(r.Context(), h.cfg.EntitlementURL, "/internal/assets", sub,
+		url.Values{"asset_ref": {assetRef}})
+	if err != nil {
+		httpapi.Error(w, http.StatusBadGateway, "BadGateway", "downstream unavailable")
+		return
+	}
+	writeJSONBody(w, status, body)
+}
+
+// meSkillAssetize converts an owned, forged skill into a library asset
+// (skills_rename_assetize_spec §B): resolve artifact_ref from the owned
+// skill (G-01 owner check), then POST the assetize form (account_id +
+// asset_ref + source_skill_id injected) to entitlement, which grants the
+// entitlement idempotently and upserts the asset_details form.
+func (h *Handler) meSkillAssetize(w http.ResponseWriter, r *http.Request, sub, skillID string) {
+	skillBody, ok := h.ownedSkill(w, r, sub, skillID)
+	if !ok {
+		return
+	}
+	var skill struct {
+		ArtifactRef string `json:"artifact_ref"`
+	}
+	if err := json.Unmarshal(skillBody, &skill); err != nil {
+		httpapi.Error(w, http.StatusBadGateway, "BadGateway", "downstream returned an invalid skill")
+		return
+	}
+	if skill.ArtifactRef == "" {
+		httpapi.ErrorCode(w, httpapi.CodeSkillNotForged, "skill artifact is not ready")
+		return
+	}
+
+	form, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		httpapi.ErrorCode(w, httpapi.CodeValidationError, "invalid request body")
+		return
+	}
+	fields := map[string]any{}
+	if len(form) > 0 {
+		if err := json.Unmarshal(form, &fields); err != nil {
+			httpapi.ErrorCode(w, httpapi.CodeValidationError, "invalid request body")
+			return
+		}
+	}
+	// The gateway is the single source of identity/asset binding: never
+	// trust client-supplied account_id/asset_ref/source_skill_id.
+	fields["account_id"] = sub
+	fields["asset_ref"] = skill.ArtifactRef
+	fields["source_skill_id"] = skillID
+	payload, err := json.Marshal(fields)
+	if err != nil {
+		httpapi.Error(w, http.StatusInternalServerError, "InternalError", "encode failed")
+		return
+	}
+	status, body, err := h.postDownstream(r.Context(), h.cfg.EntitlementURL, "/internal/assets/assetize", sub, payload)
+	if err != nil {
+		httpapi.Error(w, http.StatusBadGateway, "BadGateway", "downstream unavailable")
+		return
+	}
+	writeJSONBody(w, status, body)
+}
+
 func (h *Handler) ownedSkill(w http.ResponseWriter, r *http.Request, sub, skillID string) ([]byte, bool) {
 	status, body, err := h.fetchDownstream(r.Context(), h.cfg.NailforgeURL, "/internal/skills/"+skillID, sub, nil)
 	if err != nil {
@@ -280,6 +359,37 @@ func (h *Handler) fetchDownstream(ctx context.Context, baseURL, path, sub string
 		return 0, nil, err
 	}
 	return resp.StatusCode, body, nil
+}
+
+// postDownstream is the BFF write hop: internal-token + X-Account-Id,
+// account_id forced to the JWT subject, JSON body forwarded.
+func (h *Handler) postDownstream(ctx context.Context, baseURL, path, sub string, body []byte) (int, []byte, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return 0, nil, err
+	}
+	u.Path = path
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set(accountIDHeader, sub)
+	req.Header.Set("X-Internal-Token", h.cfg.InternalToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	client := &http.Client{Transport: h.transport, Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, respBody, nil
 }
 
 func writeJSONBody(w http.ResponseWriter, status int, body []byte) {

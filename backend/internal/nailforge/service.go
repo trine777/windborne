@@ -1163,6 +1163,37 @@ func (s *Service) Unpublish(ctx context.Context, accountID, skillID, idemKey, re
 	return skill, nil
 }
 
+// maxSkillNameRunes caps the owner-chosen display name
+// (skills_rename_assetize_spec §A).
+const maxSkillNameRunes = 80
+
+// Rename updates the skill's display name (skills_rename_assetize_spec
+// §A): manifest.name is the M4 single source, the name column is its
+// projection, so both are written. Version is unchanged. Naturally
+// idempotent (same name in => same row out); no event (no downstream BC
+// consumes the owner display name).
+func (s *Service) Rename(ctx context.Context, accountID, skillID, name string) (Skill, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > maxSkillNameRunes {
+		return Skill{}, coded(httpapi.CodeValidationError, "name is required and must be at most 80 runes")
+	}
+	skill, err := s.ownedSkill(ctx, accountID, skillID)
+	if err != nil {
+		return Skill{}, err
+	}
+	now := s.now().UTC()
+	skill.Name = name
+	if skill.Manifest == nil {
+		skill.Manifest = map[string]any{}
+	}
+	skill.Manifest["name"] = name
+	skill.UpdatedAt = now
+	if err := s.repo.UpdateSkill(ctx, skill, nil); err != nil {
+		return Skill{}, err
+	}
+	return skill, nil
+}
+
 func (s *Service) ownedSkill(ctx context.Context, accountID, skillID string) (Skill, error) {
 	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(skillID) == "" {
 		return Skill{}, ErrValidation

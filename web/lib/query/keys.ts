@@ -31,6 +31,7 @@ export const qk = {
   forgeJob: (id: string) => ["forge", "job", id] as const,
   order: (orderNo: string) => ["orders", orderNo] as const,
   skill: (id: string) => ["skills", id] as const,
+  assetDetail: (assetRef: string) => ["library", assetRef] as const,
   product: (id: string) => ["products", id] as const,
   feedbackItem: (id: string) => ["feedback", id] as const,
   rechargePreview: (amount: string) => ["recharge", "preview", amount] as const,

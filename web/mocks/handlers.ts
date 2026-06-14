@@ -388,12 +388,119 @@ const meHandlers = [
     return HttpResponse.json(detail);
   }),
 
+  // POST /me/skills/:id/rename → 同时改列表名 + 详情 manifest.name（版本不变）
+  http.post("/me/skills/:id/rename", async ({ request, params }) => {
+    await delay(LATENCY_MS);
+    const guard = authGuard(request);
+    if (guard) return guard;
+    const id = String(params.id);
+    const detail = mockStore.skillDetails.get(id);
+    const listItem = mockStore.skills.find((s) => s.id === id);
+    if (!detail && !listItem) return err("ErrNotFound", "skill not found", 404);
+    const body = (await request.json()) as { name?: string };
+    const name = (body.name ?? "").trim();
+    if (!name || [...name].length > 80) {
+      return err("ValidationError", "name is required and must be at most 80 runes", 400);
+    }
+    if (listItem) listItem.name = name;
+    if (detail) detail.manifest = { ...detail.manifest, name };
+    const version = listItem?.version ?? String(detail?.manifest.version ?? "");
+    return HttpResponse.json({ id, name, version });
+  }),
+
+  // POST /me/skills/:id/assetize → 幂等授予资产权益 + asset_details upsert
+  http.post("/me/skills/:id/assetize", async ({ request, params }) => {
+    await delay(LATENCY_MS);
+    const guard = authGuard(request);
+    if (guard) return guard;
+    const id = String(params.id);
+    const detail = mockStore.skillDetails.get(id);
+    if (!detail) return err("ErrNotFound", "skill not found", 404);
+    const artifactRef = detail.artifact_ref;
+    if (!artifactRef) return err("SkillNotForged", "skill artifact is not ready", 409);
+    const body = (await request.json()) as {
+      title?: string;
+      summary?: string;
+      category?: string;
+      tags?: string[];
+      positioning?: string;
+    };
+    const title = (body.title ?? "").trim();
+    if (!title || [...title].length > 120) {
+      return err("ValidationError", "title is required", 400);
+    }
+    const category = body.category ?? "skill";
+    if (!["skill", "dataset", "prompt", "doc", "other"].includes(category)) {
+      return err("ValidationError", "invalid category", 400);
+    }
+    const tags = (body.tags ?? []).map((t) => t.trim()).filter(Boolean);
+    if (tags.length > 12 || tags.some((t) => [...t].length > 24)) {
+      return err("ValidationError", "too many or too long tags", 400);
+    }
+    const now = new Date().toISOString();
+    const existing = mockStore.assetDetails.get(artifactRef);
+    const stored = {
+      asset_ref: artifactRef,
+      title,
+      summary: (body.summary ?? "").trim(),
+      category: category as "skill",
+      tags,
+      positioning: (body.positioning ?? "").trim(),
+      source_skill_id: id,
+      granted_at: existing?.granted_at ?? now,
+      updated_at: now,
+    };
+    mockStore.assetDetails.set(artifactRef, stored);
+    // 幂等授予 library 条目（首次入库）
+    if (!mockStore.library.some((l) => l.asset_ref === artifactRef)) {
+      mockStore.library.unshift({
+        asset_ref: artifactRef,
+        granted_at: now,
+        doc_status: detail.doc_status,
+      });
+    }
+    return HttpResponse.json(stored);
+  }),
+
+  // 资产详情读（先于 /me/library 无所谓——MSW 按完整 pathname 精确匹配）：
+  // owner 维度，asset_ref 走 query；无权益 → 403；有权益无表单 → 最小详情。
+  http.get("/me/library/detail", async ({ request }) => {
+    await delay(LATENCY_MS);
+    const guard = authGuard(request);
+    if (guard) return guard;
+    const assetRef = new URL(request.url).searchParams.get("asset_ref") ?? "";
+    if (!assetRef) return err("ValidationError", "asset_ref is required", 400);
+    const owned = mockStore.library.find((l) => l.asset_ref === assetRef);
+    if (!owned) {
+      return err("AssetNotEntitled", "no active entitlement for this asset", 403);
+    }
+    const detail = mockStore.assetDetails.get(assetRef);
+    if (!detail) {
+      return HttpResponse.json({ asset_ref: assetRef, tags: [], granted_at: owned.granted_at });
+    }
+    return HttpResponse.json({ ...detail, granted_at: owned.granted_at });
+  }),
+
   http.get("/me/library", async ({ request }) => {
     await delay(LATENCY_MS);
-    return (
-      authGuard(request) ??
-      HttpResponse.json(paginate(mockStore.library, new URL(request.url)))
-    );
+    const guard = authGuard(request);
+    if (guard) return guard;
+    // enrich：LEFT JOIN asset_details（缺省则保持基础形，前端走 catalog 兜底）
+    const enriched = mockStore.library.map((it) => {
+      const d = mockStore.assetDetails.get(it.asset_ref);
+      return d
+        ? {
+            ...it,
+            title: d.title,
+            summary: d.summary,
+            category: d.category,
+            tags: d.tags,
+            positioning: d.positioning,
+            source_skill_id: d.source_skill_id,
+          }
+        : it;
+    });
+    return HttpResponse.json(paginate(enriched, new URL(request.url)));
   }),
 ];
 

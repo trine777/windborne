@@ -141,6 +141,11 @@ const ERROR_TABLE: Record<string, ErrorViewResult> = {
     message: "主控台遇到了一个意外错误",
     action: { kind: "retry", label: "重试" },
   },
+  // 资产化前置：技能未锻成（无 artifact_ref），无法入库
+  SkillNotForged: {
+    message: "这枚技能还没锻成，暂时无法资产化",
+    action: { kind: "none" },
+  },
 };
 
 /** ValidationError 子码 → 文案 + 字段（UX §5.2 #13） */

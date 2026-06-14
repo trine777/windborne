@@ -33,6 +33,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/forge/attachments/{id}", h.deleteAttachment)
 	mux.HandleFunc("POST /v1/skills/{id}/publish", h.publishSkill)
 	mux.HandleFunc("POST /v1/skills/{id}/unpublish", h.unpublishSkill)
+	mux.HandleFunc("POST /v1/skills/{id}/rename", h.renameSkill)
 
 	// Worker callbacks (api_spec §5.2 + forge_order_loop_spec §4).
 	mux.HandleFunc("POST /internal/forge/{id}/phase", h.phase)
@@ -430,6 +431,24 @@ func (h *Handler) publishSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	httpapi.JSON(w, http.StatusOK, map[string]string{
 		"id": skill.ID, "publish_state": skill.PublishState, "list_price": skill.ListPrice,
+	})
+}
+
+func (h *Handler) renameSkill(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, ErrValidation)
+		return
+	}
+	skill, err := h.service.Rename(r.Context(), r.Header.Get("X-Account-Id"), r.PathValue("id"), req.Name)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]string{
+		"id": skill.ID, "name": skill.Name, "version": skill.Version,
 	})
 }
 

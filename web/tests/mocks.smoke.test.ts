@@ -407,3 +407,67 @@ describe("D2 dashboard 降级 + 配额耗尽", () => {
     expect((await res.json()).error.code).toBe("ErrInsufficient");
   });
 });
+
+describe("技能重命名 + 资产化（skills_rename_assetize_spec）", () => {
+  it("重命名：同时改列表名 + 详情 manifest.name，版本不变；空/超长 → 400", async () => {
+    const before = await (await get("/me/skills/skill_hist_0002")).json();
+    const res = await post("/me/skills/skill_hist_0002/rename", { name: "  周报精灵  " });
+    expect(res.status).toBe(200);
+    const out = await res.json();
+    expect(out).toMatchObject({ id: "skill_hist_0002", name: "周报精灵", version: before.manifest.version });
+    const after = await (await get("/me/skills/skill_hist_0002")).json();
+    expect(after.manifest.name).toBe("周报精灵");
+    const list = await (await get("/me/skills")).json();
+    expect(list.items.find((s: { id: string }) => s.id === "skill_hist_0002").name).toBe("周报精灵");
+
+    expect((await post("/me/skills/skill_hist_0002/rename", { name: "   " })).status).toBe(400);
+    expect((await post("/me/skills/skill_hist_0002/rename", { name: "长".repeat(81) })).status).toBe(400);
+  });
+
+  it("资产化：入库 library + asset_details enrich + 详情读；幂等可改表单", async () => {
+    const artifactRef = "asset_skill_0000"; // skill_hist_0000 的 artifact_ref
+    const res = await post("/me/skills/skill_hist_0000/assetize", {
+      title: "CSV 透视报表",
+      summary: "把 CSV 透视成报表",
+      category: "skill",
+      tags: ["csv", "报表", "csv"],
+      positioning: "数据同学日常用",
+    });
+    expect(res.status).toBe(200);
+    const detail = await res.json();
+    expect(detail).toMatchObject({ asset_ref: artifactRef, title: "CSV 透视报表", source_skill_id: "skill_hist_0000" });
+
+    // library 出现该条目且 enrich 标题
+    const lib = await (await get("/me/library")).json();
+    const row = lib.items.find((l: { asset_ref: string }) => l.asset_ref === artifactRef);
+    expect(row).toMatchObject({ asset_ref: artifactRef, title: "CSV 透视报表" });
+
+    // 详情读
+    const got = await (await get(`/me/library/detail?asset_ref=${encodeURIComponent(artifactRef)}`)).json();
+    expect(got).toMatchObject({ asset_ref: artifactRef, title: "CSV 透视报表" });
+    expect(got.granted_at).toBeTruthy();
+
+    // 幂等改表单：library 不重复
+    const before = lib.items.filter((l: { asset_ref: string }) => l.asset_ref === artifactRef).length;
+    await post("/me/skills/skill_hist_0000/assetize", { title: "CSV 透视报表（改）" });
+    const lib2 = await (await get("/me/library")).json();
+    const after = lib2.items.filter((l: { asset_ref: string }) => l.asset_ref === artifactRef).length;
+    expect(after).toBe(before);
+    const got2 = await (await get(`/me/library/detail?asset_ref=${encodeURIComponent(artifactRef)}`)).json();
+    expect(got2.title).toBe("CSV 透视报表（改）");
+  });
+
+  it("资产化校验：缺 title → 400；非法 category → 400", async () => {
+    expect((await post("/me/skills/skill_hist_0004/assetize", {})).status).toBe(400);
+    expect(
+      (await post("/me/skills/skill_hist_0004/assetize", { title: "x", category: "weapon" })).status,
+    ).toBe(400);
+  });
+
+  it("资产详情：无权益 asset_ref → 403 AssetNotEntitled；缺 asset_ref → 400", async () => {
+    const denied = await get("/me/library/detail?asset_ref=not_owned_at_all");
+    expect(denied.status).toBe(403);
+    expect((await denied.json()).error.code).toBe("AssetNotEntitled");
+    expect((await get("/me/library/detail")).status).toBe(400);
+  });
+});

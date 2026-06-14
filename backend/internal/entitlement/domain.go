@@ -27,6 +27,50 @@ var (
 	ErrObjectStoreUnavailable = errors.New("object store unavailable")
 )
 
+// AssetCategory closed set (skills_rename_assetize_spec §B): the
+// descriptive bucket the owner files an assetized skill under.
+const (
+	CategorySkill   = "skill"
+	CategoryDataset = "dataset"
+	CategoryPrompt  = "prompt"
+	CategoryDoc     = "doc"
+	CategoryOther   = "other"
+)
+
+var validCategories = map[string]bool{
+	CategorySkill: true, CategoryDataset: true, CategoryPrompt: true,
+	CategoryDoc: true, CategoryOther: true,
+}
+
+// Asset-detail form-field caps (skills_rename_assetize_spec §B).
+const (
+	maxTitleRunes       = 120
+	maxSummaryRunes     = 600
+	maxPositioningRunes = 280
+	maxTags             = 12
+	maxTagRunes         = 24
+)
+
+// AssetDetail is one asset_details row: the descriptive form an owner
+// fills when assetizing a skill into the library. Keyed by
+// (account_id, asset_ref); orthogonal to the entitlement grant itself.
+type AssetDetail struct {
+	AccountID     string
+	AssetRef      string
+	Title         string
+	Summary       string
+	Category      string
+	Tags          []string
+	Positioning   string
+	SourceSkillID string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+
+	// GrantedAt is the entitlement grant time, populated transiently for
+	// the detail read (not an asset_details column).
+	GrantedAt time.Time
+}
+
 // DownloadPendingRetryAfter is the 202 grant-in-flight retry hint
 // (policy, not a contract constant — entitlement L3 §9 T-1).
 const DownloadPendingRetryAfter = 3 * time.Second
@@ -40,6 +84,12 @@ type Entitlement struct {
 	ValidityTo   *time.Time
 	Status       Status
 	GrantedAt    time.Time
+
+	// Detail is the optional assetized form metadata for this asset_ref
+	// (library enrichment, LEFT JOIN asset_details). nil = no asset
+	// detail filled (purchased asset / pre-assetize row); the frontend
+	// falls back to the catalog title mapping.
+	Detail *AssetDetail
 }
 
 func (e Entitlement) Active() bool {

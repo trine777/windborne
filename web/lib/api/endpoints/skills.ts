@@ -3,7 +3,14 @@
  * publish/unpublish 入口为 P2 范围闸外，不提供调用函数。
  */
 import { apiFetch, apiFetchRaw } from "@/lib/api/client";
-import type { Page, Skill, SkillDetail } from "@/lib/api/types";
+import type {
+  AssetDetail,
+  AssetizeInput,
+  Page,
+  RenameSkillResult,
+  Skill,
+  SkillDetail,
+} from "@/lib/api/types";
 
 /** GET /me/skills（cursor 分页 O3） */
 export function listSkills(cursor?: string): Promise<Page<Skill>> {
@@ -26,5 +33,27 @@ export function requestOwnerSkillDownloadRaw(
 ): Promise<Response> {
   return apiFetchRaw(`/me/skills/${encodeURIComponent(skillId)}/download`, {
     signal,
+  });
+}
+
+/**
+ * POST /me/skills/:id/rename（skills_rename_assetize_spec §A）。
+ * 改展示名（manifest.name 单源 + name 列同步），版本不变；owner 校验在后端。
+ */
+export function renameSkill(skillId: string, name: string): Promise<RenameSkillResult> {
+  return apiFetch<RenameSkillResult>(`/me/skills/${encodeURIComponent(skillId)}/rename`, {
+    method: "POST",
+    body: { name },
+  });
+}
+
+/**
+ * POST /me/skills/:id/assetize（skills_rename_assetize_spec §B）：技能资产化为资产库条目。
+ * gateway 解析 artifact_ref → entitlement 幂等授予 + asset_details 入库；返回资产详情。
+ */
+export function assetizeSkill(skillId: string, input: AssetizeInput): Promise<AssetDetail> {
+  return apiFetch<AssetDetail>(`/me/skills/${encodeURIComponent(skillId)}/assetize`, {
+    method: "POST",
+    body: input,
   });
 }

@@ -3,6 +3,7 @@
  * 形逐字来源 = docs/eng_spec/api_spec.md；product_id 对齐 lib/catalog.ts 构建时商品配置。
  */
 import type {
+  AssetDetail,
   Dashboard,
   ForgeJobListItem,
   LedgerEntry,
@@ -200,6 +201,24 @@ export const libraryFixture: LibraryItem[] = [
   { asset_ref: "asset_demo_pending", granted_at: iso(300), doc_status: "pending" },
   { asset_ref: "asset_demo_plain", granted_at: iso(2880), doc_status: "complete" },
 ];
+
+/**
+ * 资产详情（asset_ref → 资产化表单）：种一条已资产化条目演示 enrich，
+ * 其余库条目缺详情走 catalog 兜底。资产化 mock 会向此 Map 写入新条目。
+ */
+export const assetDetailsFixture: Record<string, AssetDetail> = {
+  asset_demo_plain: {
+    asset_ref: "asset_demo_plain",
+    title: "周报自动化技能",
+    summary: "把一周运营数据汇总成一份可读周报。",
+    category: "skill",
+    tags: ["运营", "周报", "自动化"],
+    positioning: "适合每周要交周报的运营同学，载入自己的 agent 直接用。",
+    source_skill_id: "skill_hist_0004",
+    granted_at: iso(2880),
+    updated_at: iso(60),
+  },
+};
 
 /** 历史订单（15 条四态混合；order_no 同取 uuid 风格，R1.5-F6） */
 export const ordersFixture: OrderListItem[] = Array.from({ length: 15 }, (_, i) => {

@@ -4,12 +4,20 @@
  * 读 status（200/202/403/410/503）与 Retry-After 头自行分支（INTERACTION §4.1）。
  */
 import { apiFetch, apiFetchRaw } from "@/lib/api/client";
-import type { LibraryItem, Page } from "@/lib/api/types";
+import type { AssetDetail, LibraryItem, Page } from "@/lib/api/types";
 
 /** GET /me/library（cursor 分页 O3） */
 export function listLibrary(cursor?: string): Promise<Page<LibraryItem>> {
   const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
   return apiFetch<Page<LibraryItem>>(`/me/library${q}`);
+}
+
+/**
+ * GET /me/library/detail?asset_ref=（skills_rename_assetize_spec §B）：owner 维度资产详情。
+ * asset_ref 走 query 避开对象 key 内 '/' 的路径切分；403 = 无权益。
+ */
+export function getAssetDetail(assetRef: string): Promise<AssetDetail> {
+  return apiFetch<AssetDetail>(`/me/library/detail?asset_ref=${encodeURIComponent(assetRef)}`);
 }
 
 /**

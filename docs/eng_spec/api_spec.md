@@ -207,7 +207,9 @@
 | GET | `/v1/entitlements/check` | jwt+owner | n/a (read) | none | `ErrNotFound` | `?kind&ref` → `200 {active:bool, validity?}` |
 | POST | `/internal/entitlements/grant` | internal (OrderFulfilled consumer) | `body:(account_id,kind,ref)` → `entitlements UNIQUE` | `read_committed / single_aggregate` (Entitlement) | (idempotent no-op on replay) | `{account_id, kind:"asset", ref}` → `200 Entitlement{id, status:"active"}` |
 | GET | `/v1/assets/:asset_ref/download` | **jwt+entitlement** | n/a (read; signs URL) | none (audit event via outbox) | `AssetNotEntitled` (403), `DownloadPending` (202) | → `302`/`200 {signed_url, expires_at}` + `AssetAccessIssued` |
-| GET | `/internal/entitlements` | internal (gateway BFF `/me/library` 下游读) | n/a (read) | none | — | `?account_id&cursor&limit` → `200 {items:[{asset_ref, granted_at}], cursor?}`（§0.2 分页 ✅已裁决 O8；`source_skill_name` 已删——entitlement 无此数据来源，技能名 P1 由 BFF 关联 forge `/internal/skills`） |
+| POST | `/internal/assets/assetize` | internal (gateway BFF `/me/skills/:id/assetize` 编排) | `body:(account_id,asset_ref)` → `entitlements UNIQUE` + `asset_details` PK | `read_committed / single_aggregate`（一事务：Grant 幂等 + asset_details upsert） | `ValidationError` | `{account_id, asset_ref, source_skill_id?, title, summary?, category?, tags?, positioning?}` → `200 {asset_ref, title, summary?, category, tags, positioning?, source_skill_id?, granted_at, updated_at}`（首次插入发 `AssetGranted` E18；详见 skills_rename_assetize_spec §B） |
+| GET | `/internal/assets` | internal (gateway BFF `/me/library/detail` 下游读) | n/a (read) | none | `AssetNotEntitled` (403), `ValidationError` | `?account_id&asset_ref` → `200` 资产详情（无 active 权益 → 403；有权益无 asset_details → 最小详情，前端 catalog 兜底标题） |
+| GET | `/internal/entitlements` | internal (gateway BFF `/me/library` 下游读) | n/a (read) | none | — | `?account_id&cursor&limit` → `200 {items:[{asset_ref, granted_at, title?, summary?, category?, tags?, positioning?, source_skill_id?}], cursor?}`（§0.2 分页 ✅O8；**enrich**：LEFT JOIN `asset_details`，资产化条目带表单字段，缺省省略走前端 catalog 兜底） |
 | GET | `/internal/access-log` | internal (gateway BFF `/me/downloads` 下游读) | n/a (read) | none | — | `?account_id&cursor&limit` → `200 {items:[{asset_ref, issued_at}], cursor?}`（`AssetAccessIssued` 审计读面，§0.2 分页 ✅已裁决 O8） |
 
 > **Buyer download authorization** (`jwt+entitlement`): three outcomes (v3 ADR-013):
@@ -230,6 +232,7 @@
 | POST | `/v1/forge/:id/clarify` | jwt+owner | `body:turn_id`（stale-turn guard） | `read_committed / cross_aggregate`（ForgeJob `clarifying→queued` + clarify_turn settle 同 tx；Wallet 不动——澄清零扣费） | `ErrNotFound`, `ForgeSessionClosed` (409, 非澄清态/终态), `ClarifyTurnStale` (409, 非最新 pending turn), `ValidationError` | `{turn_id, answer?, skip?}` → `200 ForgeJob`（forge-0008 §B：回答/跳过均零扣费，job 回 `queued` 并以 `clarify_round` 去重重投，worker 从 wind 携答案续锻） |
 | POST | `/v1/skills/:id/publish` | jwt+owner | `header:Idempotency-Key` | `read_committed / single_aggregate` (Skill) | `SkillNotOwned`, `SkillNotForged`, `ValidationError` | `{list_price}` → `200 Skill{id, publish_state:"published", list_price}` + `SkillPublished` |
 | POST | `/v1/skills/:id/unpublish` | jwt+owner | `header:Idempotency-Key` | `read_committed / single_aggregate` (Skill) | `SkillNotOwned` | → `200 Skill{publish_state:"unpublished"}` + `SkillUnpublished` |
+| POST | `/v1/skills/:id/rename` | jwt+owner (`header:X-Account-Id`) | n/a (天然幂等) | `read_committed / single_aggregate` (Skill) | `SkillNotOwned`, `ValidationError` | `{name}`（trim 非空、≤80 runes）→ `200 {id, name, version}`（同写 `skills.manifest["name"]` 与 `name` 列，版本不变；不发事件；详见 skills_rename_assetize_spec §A） |
 | GET | `/internal/skills/:id/artifact-url` | internal (owner-resolved) | n/a (read; signs URL) | none | `ErrNotFound` | → `200 {signed_url, expires_at}` |
 | GET | `/internal/forge-jobs` | internal (gateway BFF `/me/forge-jobs` 下游读) | n/a (read) | none | — | `?account_id&cursor&limit` → `200 {items:[{id, status, created_at, skill_id?}], cursor?}`（§0.2 分页 ✅已裁决 O8） |
 | GET | `/internal/skills` | internal (gateway BFF `/me/skills` 下游读) | n/a (read) | none | — | `?account_id&cursor&limit` → `200 {items:[{id, name, version, publish_state, list_price, created_at}], cursor?}`（§0.2 分页 ✅已裁决 O8） |
@@ -354,7 +357,7 @@ id, so a user can only ever reach **their own** resources (`jwt+owner` is implic
 | GET | `/me/forge-jobs/:id` | jwt+owner | forge job detail + steps | `ForgeJob{id, status, steps[], skill_id?}` |
 | GET | `/me/orders` | jwt+owner | commerce `orders WHERE account_id=self` (paged) | `{orders:[{order_no, kind, status, amount, at}], cursor}` |
 | GET | `/me/orders/:order_no` | jwt+owner | commerce order detail | `Order{order_no, status, amount, snapshot}` |
-| GET | `/me/library` | jwt+owner | entitlement `entitlements WHERE account_id=self AND kind=asset` | `{assets:[{asset_ref, granted_at}]}`（`source_skill_name` 已删——entitlement 无此数据来源；前端要技能名时 P1 由 BFF 关联 forge `/internal/skills`） |
+| GET | `/me/library` | jwt+owner | entitlement `entitlements WHERE account_id=self AND kind=asset` | `{items:[{asset_ref, granted_at, title?, summary?, category?, tags?, positioning?, source_skill_id?}]}`（enrich LEFT JOIN `asset_details`：资产化条目带表单字段，缺省走前端 catalog 兜底；详见 skills_rename_assetize_spec §B） |
 | GET | `/me/downloads` | jwt+owner | entitlement `AssetAccessIssued` audit (paged) | `{downloads:[{asset_ref, issued_at}], cursor}` |
 | GET | `/me/profile` | jwt | account profile + identities | `{account_id, status, identities:[{provider, provider_uid, linked_at}]}` |
 | GET | `/me/recommendations` | jwt | P2 placeholder | `{unavailable:true}` |
@@ -372,6 +375,9 @@ id, so a user can only ever reach **their own** resources (`jwt+owner` is implic
 | GET | `/me/skills/:id/download` | **jwt+owner** | n/a (read; signs URL) | forge `/internal/skills/:id/artifact-url` after owner check | `SkillNotOwned` (403), `ErrNotFound` |
 | POST | `/me/skills/:id/publish` | jwt+owner | `header:Idempotency-Key` | forge `/v1/skills/:id/publish` | `SkillNotOwned`, `SkillNotForged` |
 | POST | `/me/skills/:id/unpublish` | jwt+owner | `header:Idempotency-Key` | forge `/v1/skills/:id/unpublish` | `SkillNotOwned` |
+| POST | `/me/skills/:id/rename` | jwt+owner | — | forge `/v1/skills/:id/rename`（透传，注入 `X-Account-Id=sub`） | `SkillNotOwned`, `ValidationError` |
+| POST | `/me/skills/:id/assetize` | jwt+owner | — | 先 `ownedSkill(id)` 解析 `artifact_ref`（owner 校验），再 entitlement `/internal/assets/assetize`（注入 `account_id=sub`、`asset_ref=artifact_ref`、`source_skill_id=id`） | `SkillNotOwned`, `SkillNotForged`, `ValidationError` |
+| GET | `/me/library/detail` | jwt+owner | n/a (read) | entitlement `/internal/assets?account_id=sub&asset_ref=`（`asset_ref` 走 query 避开对象 key 内 `/` 切分） | `AssetNotEntitled`, `ValidationError` |
 | POST | `/me/profile/identities` | jwt | `body:nonce` (consumeOnce；天然幂等键，Idempotency-Key header 不再要求) | account `/v1/profile/identities`（钱包地址绑定，✅2026-06-13 已落地，见 §1.1） | `IdentityConflict` (409), `NonceReplay`, `NonceExpired`, `AuthFailed`, `ValidationError` |
 
 > **Owner retrieval (`/me/skills/:id/download`) vs buyer download (`/v1/assets/:asset_ref/download`)**: the BFF

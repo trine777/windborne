@@ -329,11 +329,52 @@ export interface SkillDetail {
   created_at?: string;
 }
 
-/** GET /me/library items（v0.2 无技能名——source_skill_name 已删；doc_status 为开口#1 可选） */
+/** 资产分类闭集（skills_rename_assetize_spec §B） */
+export type AssetCategory = "skill" | "dataset" | "prompt" | "doc" | "other";
+
+/**
+ * GET /me/library items：基础条目 + 资产化表单 enrich（LEFT JOIN asset_details）。
+ * 表单字段缺省 = 该资产未资产化（如购买所得），前端回落 catalog 标题映射。
+ */
 export interface LibraryItem {
   asset_ref: string;
   granted_at: string;
   doc_status?: DocStatus;
+  title?: string;
+  summary?: string;
+  category?: AssetCategory;
+  tags?: string[];
+  positioning?: string;
+  source_skill_id?: string;
+}
+
+/** GET /me/library/detail + 资产化回执（skills_rename_assetize_spec §B） */
+export interface AssetDetail {
+  asset_ref: string;
+  title?: string;
+  summary?: string;
+  category?: AssetCategory;
+  tags: string[];
+  positioning?: string;
+  source_skill_id?: string;
+  granted_at: string;
+  updated_at?: string;
+}
+
+/** POST /me/skills/:id/assetize 表单（资产详情录入） */
+export interface AssetizeInput {
+  title: string;
+  summary?: string;
+  category?: AssetCategory;
+  tags?: string[];
+  positioning?: string;
+}
+
+/** POST /me/skills/:id/rename → 200 */
+export interface RenameSkillResult {
+  id: string;
+  name: string;
+  version: string;
 }
 
 // ---------------------------------------------------------------------------
