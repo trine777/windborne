@@ -45,6 +45,15 @@ type PipelineConfig struct {
 	// fail_releases at zero charge. 0 (default in unit doubles) keeps the
 	// historical one-shot behavior.
 	AutoAdjustMax int
+	// DecompEnabled gates the decomposition tier billing + selection gate
+	// (forge_order_loop_spec §13.4): when on, a decompose node runs before
+	// fire to propose N independent SKILL packages, the billed tier
+	// ladders on N, and N>PackagesPerUnit raises a selection gate before
+	// any extra reservation is placed. Off (default in unit doubles) keeps
+	// the legacy single-500 flow with no decompose node.
+	DecompEnabled         bool
+	DecompPackagesPerUnit int // packages per 500 unit (0 -> 5)
+	DecompMaxUnits        int // tier cap (0 -> 3 = 1500 ceiling)
 	// GranularityLintEnabled gates the deterministic atomic-granularity
 	// lint (forge_order_loop_spec §A-atomism B): when on, an over-coarse
 	// SKILL.md execution-steps section rejects the fire attempt and
@@ -102,6 +111,10 @@ type run struct {
 	// failure tells the owner WHY the forge was rejected instead of a bare
 	// "needs manual arbitration".
 	failDetail string
+	// decompScope is the decomposition node's kept-package list folded into
+	// the fire context (forge_order_loop_spec §13.4) so the forged package
+	// covers exactly the owner-approved independent sub-skills.
+	decompScope string
 }
 
 // clarifyRoundSeqStride is the phase_seq block reserved per clarify round
@@ -333,6 +346,20 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	if !verdict.Confirmed {
 		return p.fail(ctx, r, "confirm", "clarifying", "plan_rejected",
 			errors.New("supervisor rejected the forge plan"), log)
+	}
+
+	// Decomposition tier billing + selection gate (forge_order_loop_spec
+	// §13.4): propose the N independent SKILL packages, ladder the billed
+	// tier on N, and -- when N exceeds the per-tier ceiling -- pause for the
+	// owner to pick the tier or trim a subset BEFORE any extra reservation
+	// is placed or billing commits. A paused gate acks the message; the
+	// owner's decision re-enqueues from wind.
+	if paused, scope, derr := p.maybeDecompose(ctx, r, windOut, log); derr != nil {
+		return derr
+	} else if paused {
+		return errJobConcluded
+	} else {
+		r.decompScope = scope
 	}
 
 	// reserve guard already passed at acceptance; record the node so the
@@ -1227,6 +1254,9 @@ func (p *Pipeline) confirmPrompt(r *run, spec, materials string) []ChatMessage {
 // carries the per-clause anchors.
 func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, critique string) []ChatMessage {
 	user := "intent:\n" + p.userIntake(r, r.intentBrief) + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials
+	if strings.TrimSpace(r.decompScope) != "" {
+		user += "\n\n" + r.decompScope
+	}
 	if attempt > 0 && critique != "" {
 		// R5 critique reforge. The feedback rides the user turn so the
 		// Tier0+action system prefix stays byte-stable for the prompt cache.

@@ -48,6 +48,13 @@ type fakeControl struct {
 	clarifyErr   error
 	raised       [][]string // questions per RaiseClarify call
 	raiseErr     error
+
+	// Decomposition node doubles (forge_order_loop_spec §13.4).
+	decompPlan     *DecompositionPlan      // returned by Decomposition (resume)
+	decompPlanErr  error
+	decompResult   DecompositionResult     // returned by RecordDecomposition
+	decompErr      error
+	recordedDecomp [][]DecompositionPackage // packages per RecordDecomposition call
 }
 
 func newFakeControl(kind string) *fakeControl {
@@ -182,6 +189,25 @@ func (c *fakeControl) ClarifyTurns(_ context.Context, _ string) ([]ClarifyTurn, 
 		return nil, c.clarifyErr
 	}
 	return c.clarifyTurns, nil
+}
+
+func (c *fakeControl) RecordDecomposition(_ context.Context, _ string, packages []DecompositionPackage) (DecompositionResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.recordedDecomp = append(c.recordedDecomp, packages)
+	if c.decompErr != nil {
+		return DecompositionResult{}, c.decompErr
+	}
+	return c.decompResult, nil
+}
+
+func (c *fakeControl) Decomposition(_ context.Context, _ string) (*DecompositionPlan, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.decompPlanErr != nil {
+		return nil, c.decompPlanErr
+	}
+	return c.decompPlan, nil
 }
 
 func (c *fakeControl) nodes() []string {
@@ -1361,3 +1387,11 @@ func (c controlFunc) Attachments(context.Context, string) ([]Attachment, error) 
 func (c controlFunc) RaiseClarify(context.Context, string, []string) error { return nil }
 
 func (c controlFunc) ClarifyTurns(context.Context, string) ([]ClarifyTurn, error) { return nil, nil }
+
+func (c controlFunc) RecordDecomposition(context.Context, string, []DecompositionPackage) (DecompositionResult, error) {
+	return DecompositionResult{}, nil
+}
+
+func (c controlFunc) Decomposition(context.Context, string) (*DecompositionPlan, error) {
+	return nil, nil
+}

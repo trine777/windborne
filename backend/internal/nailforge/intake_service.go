@@ -287,6 +287,12 @@ func (s *Service) ClarifySweepOnce(ctx context.Context) error {
 			slog.Int("scanned", len(turns)), slog.Int("acted", acted), slog.Int("errors", errs))
 	}
 	s.JobRan("clarify_sweep")
+	// The decomposition selection gate reuses status=clarifying but carries
+	// no clarify turn, so its timeout sweep runs in the same loop
+	// (forge_order_loop_spec §13.4).
+	if err := s.DecompositionSweepOnce(ctx); err != nil {
+		s.logger.Error("decompose sweep round failed", slog.String("error", err.Error()))
+	}
 	return nil
 }
 
@@ -301,6 +307,7 @@ func (s *Service) expireClarifyTurn(ctx context.Context, turn ClarifyTurn) error
 	if err := s.releaseJobReservation(ctx, job); err != nil {
 		return err
 	}
+	s.releaseExtras(ctx, &job)
 	now := s.now().UTC()
 	turn.Status = ClarifyExpired
 	turn.AnsweredAt = &now

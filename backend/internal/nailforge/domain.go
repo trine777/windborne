@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ const (
 	NodeMaterials   = "materials"
 	NodeClarify     = "clarify"
 	NodeConfirm     = "confirm"
+	NodeDecompose   = "decompose"
 	NodeReserve     = "reserve"
 	NodeFire        = "fire"
 	NodeLint        = "lint"
@@ -103,6 +105,44 @@ const (
 	// §B): the job sat in clarifying past CLARIFY_DEADLINE unanswered, so
 	// the hold is released with zero billing.
 	FailClarifyTimeout = "clarify_timeout"
+	// FailDecomposeTimeout is the decomposition selection-gate deadline
+	// reject (forge_order_loop_spec §13.4): the job sat awaiting the
+	// owner's tier/subset decision past CLARIFY_DEADLINE, so every held
+	// unit (primary + extras) is released with zero billing.
+	FailDecomposeTimeout = "decompose_timeout"
+	// FailIntentTooLarge is the >cap decomposition reject
+	// (forge_order_loop_spec §13.4): the plan proposed more than
+	// perUnit*maxUnits packages and the owner did not trim it to the
+	// ceiling, so the forge is released with zero billing rather than
+	// forging an over-broad intent.
+	FailIntentTooLarge = "intent_too_large"
+)
+
+// DecompTierCredits is the credit cost of a billed tier: one 500-credit
+// reservation unit per tier level (forge_order_loop_spec §13.4 ladder).
+func DecompTierCredits(units int) int64 {
+	if units < 1 {
+		units = 1
+	}
+	return int64(units) * PaidForgeAmount
+}
+
+// Decomposition status closed set (forge_order_loop_spec §13.4): pending =
+// the selection gate is open (status=clarifying, owner must decide tier or
+// trim a subset); decided = the billed tier is settled (gate auto-resolved
+// for N<=PerUnit, or the owner answered) and the worker may proceed to fire.
+const (
+	DecompPending = "pending"
+	DecompDecided = "decided"
+)
+
+// Extra-reservation state closed set (forge_order_loop_spec §13.4): each
+// tier unit beyond the primary is an independent 500 paid reservation whose
+// lifecycle mirrors the job (committed at engrave, released on failure).
+const (
+	ExtraReservationReserved  = "reserved"
+	ExtraReservationCommitted = "committed"
+	ExtraReservationReleased  = "released"
 )
 
 // Flag completion-field closed set (forge_order_loop_spec §3).
@@ -157,7 +197,8 @@ const (
 const PaidForgeAmount int64 = 500
 
 var validNodes = map[string]bool{
-	NodeWind: true, NodeMaterials: true, NodeClarify: true, NodeConfirm: true, NodeReserve: true,
+	NodeWind: true, NodeMaterials: true, NodeClarify: true, NodeConfirm: true,
+	NodeDecompose: true, NodeReserve: true,
 	NodeFire: true, NodeLint: true, NodeEarth: true, NodeEngrave: true, NodeWater: true,
 	NodeVoid: true, NodeEscalate: true, NodeFailRelease: true,
 }
@@ -205,6 +246,10 @@ var (
 	// Intake-clarify guards (forge-0008 §B).
 	ErrForgeSessionClosed = coded(httpapi.CodeForgeSessionClosed, "forge session is not awaiting clarification")
 	ErrClarifyTurnStale   = coded(httpapi.CodeClarifyTurnStale, "clarify turn is stale")
+	// Decomposition selection-gate over-limit guard (forge_order_loop_spec
+	// §13.4): the proposed/selected package count exceeds the tier ceiling
+	// (PackagesPerUnit * MaxUnits); the owner must trim to <= ceiling.
+	ErrDecompOverLimit = &Error{Code: "DECOMP_OVER_LIMIT", Message: "decomposition package count exceeds the tier ceiling; trim the subset", Status: http.StatusBadRequest}
 	// Attachment shape guard (api_spec §5 400 sub-code UPLOAD_NOT_SUPPORTED).
 	ErrUploadNotSupported = &Error{Code: "UPLOAD_NOT_SUPPORTED", Message: "attachment type or size is not supported", Status: http.StatusBadRequest}
 )
@@ -254,9 +299,100 @@ type ForgeJob struct {
 	Flags           map[string]bool
 	AcceptanceState string
 
+	// Decomposition is the §13.4 decomposition plan + tier decision
+	// (jsonb forge_jobs.decomposition); nil until the decompose node runs.
+	Decomposition *Decomposition
+	// ExtraReservations are the tier units beyond the primary
+	// (jsonb forge_jobs.extra_reservations); each an independent 500 paid
+	// reservation committed/released alongside the primary.
+	ExtraReservations []ExtraReservation
+
 	QueuedAt  *time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// DecompositionPackage is one independent, separately-deliverable SKILL
+// package proposed by the decompose node (forge_order_loop_spec §13.4). The
+// nail count is the number of these packages, NOT the hidden atomic steps
+// inside any single package (which stay the orthogonal granularity concern).
+type DecompositionPackage struct {
+	Title            string   `json:"title"`
+	Responsibilities []string `json:"responsibilities,omitempty"`
+}
+
+// Decomposition is the decompose node's plan plus the selection-gate
+// decision (forge_order_loop_spec §13.4). ProposedCount is the N the LLM
+// proposed; once decided, BilledUnits is the tier (1..MaxUnits) and
+// BilledCount is the effective package count after any subset trim.
+type Decomposition struct {
+	Packages        []DecompositionPackage `json:"packages"`
+	ProposedCount   int                    `json:"proposed_count"`
+	Status          string                 `json:"status"`
+	SelectedIndices []int                  `json:"selected_indices,omitempty"`
+	BilledCount     int                    `json:"billed_count,omitempty"`
+	BilledUnits     int                    `json:"billed_units,omitempty"`
+	DecidedAt       *time.Time             `json:"decided_at,omitempty"`
+}
+
+// SelectedPackages returns the packages the owner kept: the subset named by
+// SelectedIndices when present (decided gate), otherwise every package.
+func (d *Decomposition) SelectedPackages() []DecompositionPackage {
+	if d == nil {
+		return nil
+	}
+	if len(d.SelectedIndices) == 0 {
+		return d.Packages
+	}
+	out := make([]DecompositionPackage, 0, len(d.SelectedIndices))
+	for _, i := range d.SelectedIndices {
+		if i >= 0 && i < len(d.Packages) {
+			out = append(out, d.Packages[i])
+		}
+	}
+	return out
+}
+
+// ExtraReservation is one tier unit beyond the primary reservation
+// (forge_order_loop_spec §13.4): an independent paid 500 hold keyed by
+// ref_no=<forge_id>:unit<seq> so the account-side reserve dedups it and a
+// per-unit TTL backstops a control-plane crash.
+type ExtraReservation struct {
+	ReservationID string `json:"reservation_id"`
+	Kind          string `json:"kind"`
+	Seq           int    `json:"seq"`
+	State         string `json:"state"`
+}
+
+// DecompUnits maps a package count to the billed tier (number of 500
+// reservation units) under the ladder (forge_order_loop_spec §13.4):
+// ceil(count / perUnit), floored at 1 and capped at maxUnits. overLimit is
+// true when the count exceeds perUnit*maxUnits (the owner must trim).
+func DecompUnits(count, perUnit, maxUnits int) (units int, overLimit bool) {
+	if perUnit < 1 {
+		perUnit = 1
+	}
+	if maxUnits < 1 {
+		maxUnits = 1
+	}
+	if count < 1 {
+		count = 1
+	}
+	units = (count + perUnit - 1) / perUnit
+	if units < 1 {
+		units = 1
+	}
+	if units > maxUnits {
+		return maxUnits, true
+	}
+	return units, false
+}
+
+// ExtraRefNo is the account-side ref_no for a tier unit beyond the primary;
+// distinct from the primary's ref_no=forge_id so ReservePaid's
+// (account_id, ref_no) idempotency treats each unit independently.
+func ExtraRefNo(forgeID string, seq int) string {
+	return forgeID + ":unit" + strconv.Itoa(seq)
 }
 
 // MissingFlags returns the required flags not yet set on the job.

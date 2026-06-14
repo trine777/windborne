@@ -132,6 +132,7 @@ export type ForgeFailReason =
   | "escalate_abort"
   | "artifact_upload_failed"
   | "clarify_timeout"
+  | "decompose_timeout"
   | (string & {});
 
 /** steps[] 项 wire 形未在 api_spec 定稿（§5.2 forge_steps），按 codegen 收口前的宽松形透传 */
@@ -148,6 +149,46 @@ export interface PendingClarify {
   turn_id: string;
   questions: string[];
   asked_at: string;
+}
+
+/** 一个独立交付的 SKILL 包（分解计划，forge_order_loop_spec §13.4）。
+ * nail = 这些独立包的数量，不是包内部的 hidden_atomic 原子步。 */
+export interface DecompositionPackage {
+  title: string;
+  responsibilities?: string[];
+}
+
+/** 当前包数对应的计费档位（500 预留单元数 + credits + 是否超上限） */
+export interface DecompTier {
+  count: number;
+  units: number;
+  credits: number;
+  over_limit: boolean;
+}
+
+/** 选择闸（forge_order_loop_spec §13.4）：分解计划 N>每档包数时在计费前弹出，
+ * 展示全部 N 个独立包 + 两个操作的档位数学（按当前档继续 / 勾选子集降档）。
+ * 仅 status=clarifying 且分解计划 pending 时出现。 */
+export interface PendingDecomposition {
+  packages: DecompositionPackage[];
+  proposed_count: number;
+  /** 按当前档继续会计费的档位；over_limit=true 时 continue 被禁用，必须裁到 ≤max_packages */
+  current_tier: DecompTier;
+  packages_per_unit: number;
+  max_units: number;
+  max_packages: number;
+  unit_credits: number;
+}
+
+/** 已结算（或待决）的分解决策回显（详情时间线用） */
+export interface DecompositionView {
+  packages: DecompositionPackage[];
+  proposed_count: number;
+  status: "pending" | "decided";
+  selected_indices?: number[];
+  billed_count?: number;
+  billed_units?: number;
+  credits?: number;
 }
 
 /** forge 附件摘要（forge-0008 §A）；JobView.attachments + 上传回执 */
@@ -180,6 +221,11 @@ export interface ForgeJob {
   created_at?: string;
   /** 待回答的澄清回合（forge-0008 §B）；status=clarifying 时驱动问答 UI */
   pending_clarify?: PendingClarify;
+  /** 待决的分解选择闸（forge_order_loop_spec §13.4）；status=clarifying 且
+   * 分解计划 N>每档包数时驱动选择闸 UI（与 pending_clarify 互斥出现） */
+  pending_decomposition?: PendingDecomposition;
+  /** 已决/待决的分解计划回显（时间线展示 N 个独立包 + 计费档位） */
+  decomposition?: DecompositionView;
   /** 绑定到本次锻造的用户附件（forge-0008 §A） */
   attachments?: AttachmentView[];
 }

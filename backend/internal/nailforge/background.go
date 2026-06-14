@@ -100,6 +100,7 @@ func (s *Service) resolveStalePending(ctx context.Context, job ForgeJob) error {
 	if err := s.releaseJobReservation(ctx, job); err != nil {
 		return err
 	}
+	s.releaseExtras(ctx, &job)
 	if job.BillingState == BillingReserved {
 		job.BillingState = BillingReleased
 	}
@@ -117,6 +118,7 @@ func (s *Service) resolveStaleQueued(ctx context.Context, job ForgeJob) error {
 	if err := s.releaseJobReservation(ctx, job); err != nil {
 		return err
 	}
+	s.releaseExtras(ctx, &job)
 	now := s.now().UTC()
 	if job.BillingState == BillingReserved {
 		job.BillingState = BillingReleased
@@ -194,6 +196,7 @@ func (s *Service) HandleCreditsReleased(ctx context.Context, env bus.Envelope) e
 		return nil
 	}
 	now := s.now().UTC()
+	s.releaseExtras(ctx, &job)
 	job.BillingState = BillingReleased
 	var rows []bus.OutboxRow
 	if !job.Terminal() {

@@ -122,8 +122,11 @@ const (
 	ClarifyExpired  = "expired"
 )
 
-// ClarifyTurn is one forge_clarify_turns row: a worker-raised set of
-// questions awaiting the owner's answer before charged forging proceeds.
+// ClarifyTurn is one forge_clarify_turns row: a worker-raised set of intent
+// clarification questions awaiting the owner's answer before charged forging
+// proceeds (forge-0008 §B). The decomposition selection gate is NOT a clarify
+// turn -- it rides forge_jobs.decomposition jsonb directly (§13.4), so this
+// struct stays a pure intent-clarification row.
 type ClarifyTurn struct {
 	ID         string     `json:"id"`
 	ForgeID    string     `json:"forge_id"`

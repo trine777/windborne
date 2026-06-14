@@ -1,11 +1,12 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`C5 timeline 六节点映射 > fail_reason 11 值文案（R3 扩 confirm 驳回两值 + forge-0008 澄清超时）+ 未知值/缺省兜底 1`] = `
+exports[`C5 timeline 六节点映射 > fail_reason 12 值文案（R3 扩 confirm 驳回两值 + forge-0008 澄清超时 + 分解闸超时）+ 未知值/缺省兜底 1`] = `
 {
   "accept_timeout": "受理超时，任务未能开始",
   "artifact_upload_failed": "产物保存失败",
   "audit_failed": "质量审查未通过，本次锻造未达交付标准",
   "clarify_timeout": "澄清问题超时未回答，本次锻造已取消——未扣费",
+  "decompose_timeout": "锻造范围确认超时未操作，本次锻造已取消——未扣费",
   "enqueue_lost": "任务投递失败",
   "escalate_abort": "锻造需要人工裁夺而中止",
   "insufficient_materials": "原料不足，本次锻造未进火——补充相关原料后可重新锻造",

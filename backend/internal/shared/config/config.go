@@ -128,6 +128,13 @@ type Config struct {
 	MaterialLimit               int
 	AutoAdjustMax               int
 	GranularityLintEnabled      bool
+	// Decomposition tier billing + selection gate (forge_order_loop_spec
+	// §13.4). DecompEnabled gates the whole feature (false = legacy single
+	// 500 forge, no gate). DecompPackagesPerUnit packages map to one 500
+	// reservation unit; DecompMaxUnits caps the tier (3 = 1500 ceiling).
+	DecompEnabled          bool
+	DecompPackagesPerUnit  int
+	DecompMaxUnits         int
 	EngraveGrace                time.Duration
 	AcceptDeadline              time.Duration
 	QueueDeadline               time.Duration
@@ -256,6 +263,9 @@ func Load(service ServiceName) (Config, error) {
 		MaterialLimit:               intEnv("FORGE_MATERIAL_LIMIT", 20),
 		AutoAdjustMax:               intEnv("AUTO_ADJUST_MAX", 2),
 		GranularityLintEnabled:      boolEnv("FORGE_GRANULARITY_LINT", true),
+		DecompEnabled:               boolEnv("FORGE_DECOMP_ENABLED", true),
+		DecompPackagesPerUnit:       intEnv("FORGE_DECOMP_PACKAGES_PER_UNIT", 5),
+		DecompMaxUnits:              intEnv("FORGE_DECOMP_MAX_UNITS", 3),
 		EngraveGrace:                durationEnv("ENGRAVE_GRACE", time.Minute),
 		AcceptDeadline:              durationEnv("ACCEPT_DEADLINE", 5*time.Minute),
 		QueueDeadline:               durationEnv("QUEUE_DEADLINE", 15*time.Minute),

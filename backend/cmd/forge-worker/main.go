@@ -119,6 +119,9 @@ func run() error {
 			MaterialLimit:          cfg.MaterialLimit,
 			AutoAdjustMax:          cfg.AutoAdjustMax,
 			GranularityLintEnabled: cfg.GranularityLintEnabled,
+			DecompEnabled:          cfg.DecompEnabled,
+			DecompPackagesPerUnit:  cfg.DecompPackagesPerUnit,
+			DecompMaxUnits:         cfg.DecompMaxUnits,
 		},
 	}
 	worker := &forgeworker.Worker{

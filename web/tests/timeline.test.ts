@@ -94,8 +94,8 @@ describe("C5 timeline 六节点映射", () => {
     ).toMatchSnapshot();
   });
 
-  it("fail_reason 11 值文案（R3 扩 confirm 驳回两值 + forge-0008 澄清超时）+ 未知值/缺省兜底", () => {
-    expect(Object.keys(FAIL_REASON_TEXT)).toHaveLength(11);
+  it("fail_reason 12 值文案（R3 扩 confirm 驳回两值 + forge-0008 澄清超时 + 分解闸超时）+ 未知值/缺省兜底", () => {
+    expect(Object.keys(FAIL_REASON_TEXT)).toHaveLength(12);
     expect(FAIL_REASON_TEXT).toMatchSnapshot();
     expect(failReasonText("audit_failed")).toBe(
       "质量审查未通过，本次锻造未达交付标准",
@@ -103,6 +103,7 @@ describe("C5 timeline 六节点映射", () => {
     expect(failReasonText("insufficient_materials")).toMatch(/原料不足/);
     expect(failReasonText("plan_rejected")).toMatch(/未通过确认/);
     expect(failReasonText("clarify_timeout")).toMatch(/澄清/);
+    expect(failReasonText("decompose_timeout")).toMatch(/确认超时/);
     expect(failReasonText("some_future_reason")).toBe(FAIL_REASON_FALLBACK);
     expect(failReasonText(undefined)).toBe(FAIL_REASON_FALLBACK);
   });

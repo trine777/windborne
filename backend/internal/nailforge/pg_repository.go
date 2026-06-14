@@ -43,7 +43,8 @@ type stepDetail struct {
 }
 
 const jobColumns = `id, account_id, spec, status, reservation_id, skill_id, fail_reason,
-	queued_at, created_at, updated_at, billing_state, reservation_kind, flags, acceptance_state`
+	queued_at, created_at, updated_at, billing_state, reservation_kind, flags, acceptance_state,
+	decomposition, extra_reservations`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -51,13 +52,14 @@ func scanJob(row rowScanner) (ForgeJob, error) {
 	var (
 		job                                ForgeJob
 		spec, flags                        []byte
+		decomposition, extraReservations   []byte
 		reservationID, skillID, failReason *string
 		reservationKind                    *string
 		queuedAt                           *time.Time
 	)
 	err := row.Scan(&job.ID, &job.AccountID, &spec, &job.Status, &reservationID, &skillID,
 		&failReason, &queuedAt, &job.CreatedAt, &job.UpdatedAt, &job.BillingState, &reservationKind,
-		&flags, &job.AcceptanceState)
+		&flags, &job.AcceptanceState, &decomposition, &extraReservations)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ForgeJob{}, ErrNotFound
 	}
@@ -71,6 +73,16 @@ func scanJob(row rowScanner) (ForgeJob, error) {
 	if len(flags) > 0 {
 		if err := json.Unmarshal(flags, &job.Flags); err != nil {
 			return ForgeJob{}, fmt.Errorf("decode forge_jobs.flags: %w", err)
+		}
+	}
+	if len(decomposition) > 0 {
+		if err := json.Unmarshal(decomposition, &job.Decomposition); err != nil {
+			return ForgeJob{}, fmt.Errorf("decode forge_jobs.decomposition: %w", err)
+		}
+	}
+	if len(extraReservations) > 0 {
+		if err := json.Unmarshal(extraReservations, &job.ExtraReservations); err != nil {
+			return ForgeJob{}, fmt.Errorf("decode forge_jobs.extra_reservations: %w", err)
 		}
 	}
 	job.IntentBrief, job.MaterialsRef, job.BriefHash = s.IntentBrief, s.MaterialsRef, s.BriefHash
@@ -185,6 +197,31 @@ func (r *PGRepository) StaleJobs(ctx context.Context, status string, before time
 	rows, err := r.pool.Query(ctx,
 		`SELECT `+jobColumns+` FROM forge_jobs WHERE status = $1 AND `+anchor+` < $2
 		 ORDER BY created_at ASC LIMIT $3`, status, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ForgeJob
+	for rows.Next() {
+		job, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, job)
+	}
+	return out, rows.Err()
+}
+
+// PendingDecompositionJobs returns clarifying jobs whose decomposition gate
+// is still pending (forge_order_loop_spec §13.4 decompose-timeout sweeper).
+// The gate carries no clarify turn, so it scans forge_jobs directly on the
+// decomposition jsonb status.
+func (r *PGRepository) PendingDecompositionJobs(ctx context.Context, before time.Time, limit int) ([]ForgeJob, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT `+jobColumns+` FROM forge_jobs
+		  WHERE status = 'clarifying' AND decomposition IS NOT NULL
+		    AND decomposition->>'status' = 'pending' AND updated_at < $1
+		  ORDER BY updated_at ASC LIMIT $2`, before, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +356,23 @@ func marshalFlags(flags map[string]bool) ([]byte, error) {
 	return json.Marshal(flags)
 }
 
+// marshalJobJSON marshals the optional decomposition/extra-reservation
+// jsonb columns; a nil/empty value persists SQL NULL (legacy rows + forges
+// that never reached the decompose node).
+func marshalDecomposition(d *Decomposition) ([]byte, error) {
+	if d == nil {
+		return nil, nil
+	}
+	return json.Marshal(d)
+}
+
+func marshalExtraReservations(extras []ExtraReservation) ([]byte, error) {
+	if len(extras) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(extras)
+}
+
 func (r *PGRepository) InsertJob(ctx context.Context, job ForgeJob) error {
 	spec, err := json.Marshal(jobSpec{IntentBrief: job.IntentBrief, MaterialsRef: job.MaterialsRef, BriefHash: job.BriefHash})
 	if err != nil {
@@ -328,14 +382,23 @@ func (r *PGRepository) InsertJob(ctx context.Context, job ForgeJob) error {
 	if err != nil {
 		return err
 	}
+	decomposition, err := marshalDecomposition(job.Decomposition)
+	if err != nil {
+		return err
+	}
+	extras, err := marshalExtraReservations(job.ExtraReservations)
+	if err != nil {
+		return err
+	}
 	_, err = r.pool.Exec(ctx,
 		`INSERT INTO forge_jobs (id, account_id, spec, status, reservation_id, skill_id, fail_reason,
-		   queued_at, created_at, updated_at, billing_state, reservation_kind, flags, acceptance_state)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		   queued_at, created_at, updated_at, billing_state, reservation_kind, flags, acceptance_state,
+		   decomposition, extra_reservations)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		job.ID, job.AccountID, spec, job.Status, nullable(job.ReservationID), nullable(job.SkillID),
 		nullable(job.FailReason), job.QueuedAt, job.CreatedAt, job.UpdatedAt,
 		job.BillingState, nullable(job.ReservationKind), flags,
-		defaultString(job.AcceptanceState, AcceptancePending))
+		defaultString(job.AcceptanceState, AcceptancePending), decomposition, extras)
 	return err
 }
 
@@ -344,14 +407,22 @@ func updateJobTx(ctx context.Context, tx pgx.Tx, job ForgeJob) error {
 	if err != nil {
 		return err
 	}
+	decomposition, err := marshalDecomposition(job.Decomposition)
+	if err != nil {
+		return err
+	}
+	extras, err := marshalExtraReservations(job.ExtraReservations)
+	if err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE forge_jobs SET status=$2, reservation_id=$3, skill_id=$4, fail_reason=$5,
 		   queued_at=$6, updated_at=$7, billing_state=$8, reservation_kind=$9,
-		   flags=$10, acceptance_state=$11
+		   flags=$10, acceptance_state=$11, decomposition=$12, extra_reservations=$13
 		 WHERE id=$1`,
 		job.ID, job.Status, nullable(job.ReservationID), nullable(job.SkillID), nullable(job.FailReason),
 		job.QueuedAt, job.UpdatedAt, job.BillingState, nullable(job.ReservationKind),
-		flags, defaultString(job.AcceptanceState, AcceptancePending))
+		flags, defaultString(job.AcceptanceState, AcceptancePending), decomposition, extras)
 	if err != nil {
 		return err
 	}

@@ -126,6 +126,56 @@ type BillingState struct {
 	Kind          string `json:"kind,omitempty"` // paid|free
 }
 
+// DecompositionPackage is one independent, separately-deliverable SKILL
+// package proposed by the decompose node (forge_order_loop_spec §13.4); the
+// nail count is the number of these packages, not the hidden atomic steps
+// inside any single package.
+type DecompositionPackage struct {
+	Title            string   `json:"title"`
+	Responsibilities []string `json:"responsibilities,omitempty"`
+}
+
+// DecompositionResult is the control plane's verdict on a recorded plan:
+// the billed tier on the package count and whether the selection gate was
+// opened (the worker pauses on GateRequired, exactly like a clarify pause).
+type DecompositionResult struct {
+	ProposedCount int    `json:"proposed_count"`
+	BilledUnits   int    `json:"billed_units"`
+	BilledCount   int    `json:"billed_count"`
+	GateRequired  bool   `json:"gate_required"`
+	OverLimit     bool   `json:"over_limit"`
+	Status        string `json:"status"`
+}
+
+// DecompositionPlan is the settled (or pending) plan the worker reads back
+// on resume: a decided plan carries the kept packages + billed tier so the
+// worker proceeds to fire without re-proposing (N never drifts).
+type DecompositionPlan struct {
+	Packages        []DecompositionPackage `json:"packages"`
+	ProposedCount   int                    `json:"proposed_count"`
+	Status          string                 `json:"status"`
+	SelectedIndices []int                  `json:"selected_indices,omitempty"`
+	BilledCount     int                    `json:"billed_count,omitempty"`
+	BilledUnits     int                    `json:"billed_units,omitempty"`
+}
+
+// SelectedPackages returns the kept subset (decided gate) or all packages.
+func (p *DecompositionPlan) SelectedPackages() []DecompositionPackage {
+	if p == nil {
+		return nil
+	}
+	if len(p.SelectedIndices) == 0 {
+		return p.Packages
+	}
+	out := make([]DecompositionPackage, 0, len(p.SelectedIndices))
+	for _, i := range p.SelectedIndices {
+		if i >= 0 && i < len(p.Packages) {
+			out = append(out, p.Packages[i])
+		}
+	}
+	return out
+}
+
 // Control-plane billing answer classification (4-class disposition).
 var (
 	ErrBillingNotHeld = errors.New("ErrResNotHeld")
@@ -162,6 +212,13 @@ type ControlPlane interface {
 	// ClarifyTurns returns the forge's clarify-turn history (settled +
 	// pending) so the worker folds answers in and counts rounds.
 	ClarifyTurns(ctx context.Context, forgeID string) ([]ClarifyTurn, error)
+	// RecordDecomposition reports the decompose node's proposed packages
+	// (forge_order_loop_spec §13.4); the verdict tells the worker the
+	// billed tier and whether to pause for the owner's selection gate.
+	RecordDecomposition(ctx context.Context, forgeID string, packages []DecompositionPackage) (DecompositionResult, error)
+	// Decomposition reads the settled/pending plan on resume; nil when the
+	// forge never ran the decompose node.
+	Decomposition(ctx context.Context, forgeID string) (*DecompositionPlan, error)
 }
 
 // HTTPControlPlane talks to nailforge-control over NAILFORGE_URL with
@@ -262,6 +319,29 @@ func (c HTTPControlPlane) ClarifyTurns(ctx context.Context, forgeID string) ([]C
 		return nil, err
 	}
 	return out.Items, nil
+}
+
+func (c HTTPControlPlane) RecordDecomposition(ctx context.Context, forgeID string, packages []DecompositionPackage) (DecompositionResult, error) {
+	var out DecompositionResult
+	err := c.client.Post(ctx, "/internal/forge/"+forgeID+"/decompose",
+		map[string]any{"packages": packages}, &out)
+	if err != nil {
+		return DecompositionResult{}, err
+	}
+	return out, nil
+}
+
+func (c HTTPControlPlane) Decomposition(ctx context.Context, forgeID string) (*DecompositionPlan, error) {
+	var out DecompositionPlan
+	if err := c.client.Get(ctx, "/internal/forge/"+forgeID+"/decomposition", &out); err != nil {
+		return nil, err
+	}
+	// A forge that never ran the decompose node returns a null body that
+	// decodes to the zero value (no packages, empty status).
+	if out.Status == "" && len(out.Packages) == 0 {
+		return nil, nil
+	}
+	return &out, nil
 }
 
 func mapBillingError(err error) error {
