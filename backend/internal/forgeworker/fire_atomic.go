@@ -39,6 +39,14 @@ type atomPlan struct {
 // fireAtomic 多步原子产出 nail 包,替代单发 llmPhase(fire)。返回 fireOut(同形)。
 // node 一律报 "fire"(多次 started/ok = 不一次喷在时间线可见),末尾 okAndGate 打 FlagForged。
 func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials string, attempt int, critique string, log *slog.Logger) (string, error) {
+	// materials 巨大(检索全文,实测可达 ~250k token),每个 fire 子调用重复全量会爆
+	// token 预算。fire 阶段对素材的需求是「转化 top 相关片段」,故截断到 maxFireMaterialsChars
+	// (检索已按相关度排序,top 部分即最相关);完整溯源由素材 id 体系保证。
+	mat := materials
+	if len(mat) > maxFireMaterialsChars {
+		mat = mat[:maxFireMaterialsChars] + "\n…(materials truncated for fire; cite by material id)"
+	}
+
 	// ── F1 plan(带确定性粒度 lint 的自重规划) ──
 	planRetry := p.Cfg.FirePlanRetry
 	if planRetry <= 0 {
@@ -48,7 +56,7 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 	planCritique := critique
 	planned := false
 	for pa := 0; pa <= planRetry; pa++ {
-		out, tok, err := p.llmCall(ctx, r, "fire", "forging", p.firePlanPrompt(r, spec, materials, attempt, planCritique))
+		out, tok, err := p.llmCall(ctx, r, "fire", "forging", p.firePlanPrompt(r, spec, mat, attempt, planCritique))
 		if err != nil {
 			return "", err
 		}
@@ -78,7 +86,7 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 	atomOut := make([]string, len(plan.Atoms))
 	for i, atom := range plan.Atoms {
 		prior := strings.Join(atomOut[:i], "\n---\n")
-		out, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAtomPrompt(r, spec, materials, plan, i, prior))
+		out, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAtomPrompt(r, spec, plan, i, prior))
 		if err != nil {
 			return "", err
 		}
@@ -89,7 +97,7 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 	}
 
 	// ── F3 assemble(逐原子产出 + 其余契约段 → 多文件包) ──
-	fireOut, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAssemblePrompt(r, spec, materials, plan, atomOut, critique))
+	fireOut, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAssemblePrompt(r, spec, mat, plan, atomOut, critique))
 	if err != nil {
 		return "", err
 	}
@@ -164,6 +172,10 @@ var coarseConnectors = []string{"然后", "接着", "再", "并且", "；", ";",
 
 const minPlanAtoms = 3
 
+// maxFireMaterialsChars 截断 fire 阶段的 materials(检索全文可达 ~250k token,
+// 每子调用重复全量会爆 token 预算;top 部分即最相关,完整溯源靠 material id)。
+const maxFireMaterialsChars = 48000
+
 var errFirePlan = errors.New("ErrFirePlanUngranular")
 
 // ── 三阶段 prompt ────────────────────────────────────────────────────
@@ -185,12 +197,13 @@ func (p *Pipeline) firePlanPrompt(r *run, spec, materials string, attempt int, c
 	}
 }
 
-func (p *Pipeline) fireAtomPrompt(r *run, spec, materials string, plan atomPlan, i int, prior string) []ChatMessage {
+// fireAtomPrompt 逐原子产步骤。**不带全量 materials**(materials 巨大,每原子重复
+// 会爆 token 预算):per-atom 只就 spec + 本原子 + 上游产出 写「执行步骤的过程逻辑」,
+// 真正的素材绑定/引用留到 assemble 阶段(那里带全量 materials)统一落实。
+func (p *Pipeline) fireAtomPrompt(r *run, spec string, plan atomPlan, i int, prior string) []ChatMessage {
 	atom := plan.Atoms[i]
 	aj, _ := json.Marshal(atom)
-	user := "forge spec:\n" + spec +
-		"\n\nretrieved materials (the ONLY domain-knowledge source besides the user intent):\n" + materials +
-		"\n\nthis atom (emit ONLY this one step):\n" + string(aj)
+	user := "forge spec:\n" + spec + "\n\nthis atom (emit ONLY this one step):\n" + string(aj)
 	if strings.TrimSpace(prior) != "" {
 		user += "\n\nprior atoms' produced steps (continue from these, do not repeat them):\n" + prior
 	}
@@ -198,7 +211,7 @@ func (p *Pipeline) fireAtomPrompt(r *run, spec, materials string, plan atomPlan,
 		{Role: "system", Content: p.systemFor(
 			"You are the fire stage emitting EXACTLY ONE execution-step atom of the nail (step " + atom.ID + "). " +
 				"Produce only THIS step's content: a numbered execution step in plain language that performs exactly the single declared atomic action, advances its one state transition, stays in its one cognitive facet, and is checkable by its acceptance. " +
-				"Transformer contract: convert the retrieved materials + user intent only; never author a domain fact absent from them; cite each domain assertion by its material id. Do NOT emit other sections, do NOT restate other steps, do NOT surface theory symbols in the step text. Output the step's markdown only. phase=fire")},
+				"Write the step's PROCEDURE (what an agent does in this step); leave any source citation for the assembly stage. Do NOT emit other sections, do NOT restate other steps, do NOT surface theory symbols in the step text. Output the step's markdown only. phase=fire")},
 		{Role: "user", Content: user},
 	}
 }

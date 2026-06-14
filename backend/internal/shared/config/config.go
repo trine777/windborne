@@ -255,8 +255,8 @@ func Load(service ServiceName) (Config, error) {
 		EmbeddingModel: env("EMBEDDING_MODEL", "BAAI/bge-m3"),
 		EmbeddingDim:   intEnv("EMBEDDING_DIM", 1024),
 
-		ForgeTokenBudget:            intEnv("FORGE_TOKEN_BUDGET", 400000),
-		FreeForgeTokenBudget:        intEnv("FREE_FORGE_TOKEN_BUDGET", 400000),
+		ForgeTokenBudget:            intEnv("FORGE_TOKEN_BUDGET", 1000000),
+		FreeForgeTokenBudget:        intEnv("FREE_FORGE_TOKEN_BUDGET", 1000000),
 		AtomMaxTokens:               intEnv("ATOM_MAX_TOKENS", 32000),
 		TokenGateBaseTokens:         intEnv("TOKEN_GATE_BASE_TOKENS", 150000),
 		TokenGateInputFactor:        intEnv("TOKEN_GATE_INPUT_FACTOR", 50),
