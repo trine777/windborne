@@ -268,17 +268,22 @@ services:
         required: false
     # alertmanager has no native env expansion: render the template with
     # the Discord webhook from .env, then exec the real binary.
+    # Literal block scalar (|) -- NOT folded (>): folding collapses the
+    # newlines between the sed invocation and its file argument, which
+    # detaches the template path from sed and tries to exec the .yml as a
+    # command (empty/invalid config -> crash) once DISCORD_WEBHOOK_URL is
+    # populated and the if-branch runs. Keep newlines verbatim instead.
     entrypoint:
       - /bin/sh
       - -c
-      - >
+      - |
+        set -e
         if [ -n "$$DISCORD_WEBHOOK_URL" ]; then
-          sed -e "s|__DISCORD_WEBHOOK_URL__|$$DISCORD_WEBHOOK_URL|g"
-          /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml;
+          sed "s|__DISCORD_WEBHOOK_URL__|$$DISCORD_WEBHOOK_URL|g" /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
         else
-          printf 'route:\n  receiver: noop\nreceivers:\n  - name: noop\n' > /tmp/alertmanager.yml;
+          printf 'route:\n  receiver: noop\nreceivers:\n  - name: noop\n' > /tmp/alertmanager.yml
         fi
-        && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
     volumes:
       - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.tmpl.yml:ro
     healthcheck:

@@ -33,7 +33,14 @@ groups:
         annotations: { runbook: runbooks/engrave_reconcile.md }
       - alert: forge_cost_spike
         # ¥0.5 baseline x 3 multiplier / 7.2 CNY-per-USD ≈ 0.21 USD.
-        expr: histogram_quantile(0.95, rate(forge_cost_per_forge_usd_bucket[1h])) > 0.21
+        # Low-sample guard: require >=20 concluded forges in the 1h window so a
+        # single noisy forge (e.g. in test/low-traffic) can't move the p95.
+        # for:15m means the spike must persist before paging.
+        expr: >
+          histogram_quantile(0.95, rate(forge_cost_per_forge_usd_bucket[1h])) > 0.21
+          and
+          increase(forge_cost_per_forge_usd_count[1h]) >= 20
+        for: 15m
         labels: { severity: page }
         annotations: { runbook: runbooks/forge_cost.md }
       - alert: forge_escalate_rate_high

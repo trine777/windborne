@@ -12,8 +12,18 @@ groups:
         for: 30m
         labels: { severity: ticket }
         annotations: { runbook: runbooks/latency.md }
+      # A6: per-job period expansion -- one rule whose threshold scales with
+      # each job's real cadence via the `job` label, not one global value.
+      # All daemons except the ledger audit run on a <=60s cadence
+      # (outbox_relay 200ms, *_sweep/provider_poll 30s, watchdog/poller/probe
+      # 60s), so 300s is a 5-10x silence margin and still catches a
+      # high-frequency job that truly went dark. ledger_invariant_audit is a
+      # 24h job (daily 02:00) whose normal silence approaches 86400s, so it
+      # gets its own >36h (1.5x period) threshold instead of firing forever.
       - alert: job_silent_death
-        # A6: per-job period expansion; 10x the slowest period (30s jobs).
-        expr: time() - job_last_run_timestamp_seconds > 300
+        expr: >
+          time() - job_last_run_timestamp_seconds{job!="ledger_invariant_audit"} > 300
+          or
+          time() - job_last_run_timestamp_seconds{job="ledger_invariant_audit"} > 129600
         labels: { severity: ticket }
         annotations: { runbook: runbooks/daemons.md }
