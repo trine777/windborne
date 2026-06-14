@@ -68,6 +68,13 @@ func main() {
 			HTTPClient:    &http.Client{Timeout: 10 * time.Second},
 		})
 	}
+	if cfg.DiscordFeedbackWebhookURL != "" {
+		// Dormant unless DISCORD_FEEDBACK_WEBHOOK_URL is set: relay each
+		// new feedback to the operator's Discord channel (distinct from
+		// the alertmanager alert webhook).
+		handler.SetFeedbackNotifier(admin.NewDiscordNotifier(cfg.DiscordFeedbackWebhookURL, cfg.PublicBaseURL, logger))
+		logger.Info("feedback discord relay enabled")
+	}
 	handler.Register(mux)
 
 	var h http.Handler = mux

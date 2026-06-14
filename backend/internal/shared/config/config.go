@@ -154,6 +154,12 @@ type Config struct {
 	AdminToken    string
 	PrometheusURL string
 
+	// Feedback -> Discord relay (admin). Dormant credential channel: an
+	// empty URL disables the push entirely (feedback still persists);
+	// deliberately distinct from the alertmanager DISCORD_WEBHOOK_URL so
+	// user feedback never shares the system-alert channel.
+	DiscordFeedbackWebhookURL string
+
 	// Observability.
 	TraceSampleRate float64
 	LogHashSalt     string
@@ -267,8 +273,9 @@ func Load(service ServiceName) (Config, error) {
 		TheorySOPMaxChars:      intEnv("THEORY_SOP_MAX_CHARS", 600000),
 		TheoryDir:              os.Getenv("THEORY_DIR"),
 
-		AdminToken:    os.Getenv("ADMIN_TOKEN"),
-		PrometheusURL: env("PROMETHEUS_URL", "http://prometheus:9090"),
+		AdminToken:                os.Getenv("ADMIN_TOKEN"),
+		PrometheusURL:             env("PROMETHEUS_URL", "http://prometheus:9090"),
+		DiscordFeedbackWebhookURL: os.Getenv("DISCORD_FEEDBACK_WEBHOOK_URL"),
 
 		TraceSampleRate: floatEnv("TRACE_SAMPLE_RATE", 0.1),
 		LogHashSalt:     env("OBS_HASH_SALT", "windborne-obs"),

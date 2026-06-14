@@ -44,6 +44,7 @@
 | **Σ4** | ⚑ | `DISCORD_WEBHOOK_URL` | 告警触达（page/ticket 推站主频道） | **P0 运维护栏**（强烈建议） | ○ 待填（缺时 alertmanager noop 不崩） |
 | **Σ5** | ⟠ | `BSC_RPC_URL` + `BSC_USDT_ADDRESSES` | USDT-BSC（币安链）自建直付收款 | 可选 | ○ 待填 |
 | **Σ6** | ⌥ | `VMQ_BASE_URL` + `VMQ_KEY` | CNY 法币收款（V免签灰色**兜底**轨） | 可选/历史兜底 | ○ 待填（仅站主明确要恢复才配） |
+| **Σ7** | ✱ | `DISCORD_FEEDBACK_WEBHOOK_URL` | 用户反馈触达（`POST /v1/feedback` 推站主频道） | 可选（便于第一时间看到反馈） | ○ 待填（缺时反馈仍正常落库/回复，仅不推送） |
 | **Ξ** | Ξ | `ENV=prod` | 严格态总闸（开启支付凭证 fail-fast 校验） | 态切换门槛 | 当前 CD 不强切 prod |
 | — | ● | 基础设施密钥组（见 §4） | 服务间令牌 / 库口令 / JWT / 对象存储 / LLM 池 | 已在场 | ● 已激活（生产机已生成） |
 
@@ -168,6 +169,20 @@ VMQ_KEY=                 # V免签通讯密钥（md5 验签共享秘密）
 - **态**：当前**不作为上线前置**——仅在 Σ2（官方微信七键）未配齐、且站主**明确要求恢复灰色兜底轨**时才配。注意合规姿态：CF 已封 CN 来源，若 V免签回调源在大陆 IP 会被 WAF 拦（需路径豁免或回调源出境，见 `production_launch.md` 执行注记 2026-06-13）。
 - **作用域 / 安全 / 权威**：`payment` 服务；`VMQ_KEY` 绝不入库/日志/前端；`config_reference.md` §8（`VMQ_*` 行；旧名 `VMQ_COMM_KEY` 已作废）。
 
+### Σ7 ✱ —— 用户反馈触达（Discord 反馈通道）
+
+```
+DISCORD_FEEDBACK_WEBHOOK_URL=    # Discord 频道 webhook URL（discord.com/api/webhooks/<id>/<token>）
+```
+
+- **所指**：用户通过反馈功能（`POST /v1/feedback`）提交的内容，**实时推站主 Discord 频道**——站主不必盯 ops 后台也能第一时间看到反馈。
+- **指称物**：站主自己的 Discord 服务器某频道的 Webhook（服务器/频道设置 → 整合 Integrations → Webhook → 新建 → 复制 URL）。**与告警通道 Σ4 `DISCORD_WEBHOOK_URL` 是不同的 webhook/频道**，建议单建一个如 `#windborne-feedback`，别复用告警频道。
+- **态**：`○` 未配置 → admin 服务跳过推送（debug 日志），反馈**照常落库 + 用户照常能在 /me 看回复**，主流程零影响；`●` 填入后反馈创建成功即异步推送一条结构化消息（分类/内容/掩码联系方式/掩码用户标识/时间/反馈 ID/ops 后台指引）。
+- **注入点 / 作用域**：生产机 `.env` / `admin` 服务（`:8087`）。改这一键只需重启 admin 单个容器。
+- **容错**：推送走后台 goroutine，超时/非 2xx 仅记 `warn` 日志并做 1 次轻量重试，**绝不阻断或拖慢 `POST /v1/feedback`，绝不丢反馈数据**。
+- **安全约束**：webhook URL 等同发信凭证，不入 Git/前端/日志；消息对 account_id 与联系方式做**部分掩码**、抑制 `@everyone`/role mention、遵守 Discord 2000 字上限做截断（完整未脱敏内容仍只在 ops 后台可见）。
+- **权威**：`config_reference.md` §10b（`DISCORD_FEEDBACK_WEBHOOK_URL` 行）+ `production_launch.md` §7.2b。
+
 ### Ξ —— 严格态总闸（ENV）
 
 ```
@@ -209,6 +224,7 @@ ENV=prod                 # dev|prod；prod 开启支付凭证 fail-fast 校验
 **可选（按需）**
 - [ ] **Σ5 ⟠ BSC** 两键（`BSC_RPC_URL` + `BSC_USDT_ADDRESSES`）—— 想收币安链 USDT 再配。
 - [ ] **Σ6 ⌥ V免签** 两键（`VMQ_*`）—— 仅在不走官方微信、要灰色兜底时配。
+- [ ] **Σ7 ✱ Discord 反馈** 一键（`DISCORD_FEEDBACK_WEBHOOK_URL`）—— 想在 Discord 直接看到用户反馈再配；与告警 webhook 分开建频道。获取步骤见 `production_launch.md` §7.2b。
 - [ ] **Ξ 切 `ENV=prod`** —— 上述凭证齐备并验证后由站主拍板。
 
 **通用纪律（每次填值都遵守）**

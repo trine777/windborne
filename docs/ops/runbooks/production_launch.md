@@ -241,6 +241,32 @@ docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.pr
 注：改 `severity=ticket` 可验 ticket 路由，但该路由 `group_wait: 5m`，要等 ~5 分钟才送达。
 无需恢复任何阈值——测试告警不经 Prometheus 规则，到期自动消失。
 
+### §7.2b 附录：Discord 用户反馈通道（webhook 获取 + 实测）
+
+> 这是「**用户反馈** → Discord」通道，让站主在 Discord 直接看到用户通过反馈功能提交的内容，
+> **与 §7.2 的告警 webhook 是两个不同的 webhook/频道，不要复用**（告警 = 系统出事；反馈 = 用户说话）。
+> 可选项：不配也不影响反馈正常落库与 ops 后台读取/回复，只是少了即时推送。
+
+**站主拿 webhook URL（一次性，约 1 分钟）**：
+
+1. Discord 服务器里**单建一个反馈频道**，如 `#windborne-feedback`（与告警频道分开）；
+2. 频道旁齿轮（编辑频道）→ **整合（Integrations）** → **Webhook** → **新建 Webhook**；
+3. 点 **复制 Webhook URL**（形如 `https://discord.com/api/webhooks/<id>/<token>`）；
+4. 填入生产机 `.env` 的 `DISCORD_FEEDBACK_WEBHOOK_URL=`（**注意不是** `DISCORD_WEBHOOK_URL`），然后只重启 admin：
+
+```
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml \
+  up -d admin
+```
+
+启用判据：admin 启动日志出现 `feedback discord relay enabled`。
+
+**通道实测**：在站点 `/me` 提交一条测试反馈（或对 `POST /v1/feedback` 发一条带 JWT 的请求）→ Discord
+反馈频道收到一条 `🗳️ 新用户反馈 [general]`（含内容、掩码联系方式、掩码用户标识、时间、反馈 ID、ops 后台指引）。
+
+容错说明：webhook 不可达/超时/非 2xx 时 admin 仅记 `feedback notify push failed (non-blocking)` warn 日志并做 1 次轻量重试，
+**反馈本身已落库、`POST /v1/feedback` 仍返回 201**；完整未脱敏内容始终只在 ops 后台可见。
+
 ## 执行注记 2026-06-12（主机 139.180.146.142 · Vultr 新加坡 4C8G）
 
 > 全栈已上线 windborneos.com。与本文的偏离与现场实况：

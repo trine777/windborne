@@ -38,14 +38,15 @@ type IdemStore interface {
 }
 
 type Handler struct {
-	cfg    config.Config
-	store  FeedbackStore
-	idem   IdemStore
-	prom   PromQuerier
-	forge  *internalclient.Client // nailforge proxy (SetForgeClient); nil = 503
-	logger *slog.Logger
-	now    func() time.Time
-	newID  func() string
+	cfg      config.Config
+	store    FeedbackStore
+	idem     IdemStore
+	prom     PromQuerier
+	forge    *internalclient.Client // nailforge proxy (SetForgeClient); nil = 503
+	notifier FeedbackNotifier       // feedback->Discord relay (SetFeedbackNotifier); nil = dormant
+	logger   *slog.Logger
+	now      func() time.Time
+	newID    func() string
 }
 
 func New(cfg config.Config, store FeedbackStore, idemStore IdemStore, prom PromQuerier, logger *slog.Logger) *Handler {
@@ -61,6 +62,12 @@ func New(cfg config.Config, store FeedbackStore, idemStore IdemStore, prom PromQ
 		now:    time.Now,
 		newID:  uuid.NewString,
 	}
+}
+
+// SetFeedbackNotifier wires the dormant feedback->Discord relay. When
+// unset, feedback creation simply skips the push.
+func (h *Handler) SetFeedbackNotifier(n FeedbackNotifier) {
+	h.notifier = n
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -176,7 +183,28 @@ func (h *Handler) createFeedback(w http.ResponseWriter, r *http.Request) {
 	if key != "" {
 		_ = h.idem.Complete(r.Context(), key, resp)
 	}
+	// Best-effort out-of-band relay (e.g. Discord). Fire-and-forget so a
+	// slow/failing webhook never delays or fails the submitter response;
+	// the feedback is already durably persisted above.
+	h.dispatchFeedbackNotify(fb)
 	httpapi.JSON(w, http.StatusCreated, resp)
+}
+
+// dispatchFeedbackNotify pushes the feedback to the operator channel in
+// the background. Failures are logged, never surfaced to the caller.
+func (h *Handler) dispatchFeedbackNotify(fb Feedback) {
+	if h.notifier == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), discordTimeout+2*time.Second)
+		defer cancel()
+		if err := h.notifier.Notify(ctx, fb); err != nil {
+			h.logger.Warn("feedback notify push failed (non-blocking)",
+				slog.String("feedback_id", fb.ID),
+				slog.String("error", err.Error()))
+		}
+	}()
 }
 
 // userFeedback is the submitter-facing projection: no account_id and no

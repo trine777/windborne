@@ -32,6 +32,7 @@
 | BTCPay / USDT-TRON | `BTCPAY_URL` / `BTCPAY_STORE_ID` / `BTCPAY_API_KEY` / `BTCPAY_WEBHOOK_SECRET` | 未配齐时 TRON USDT 通道休眠/不可下单；`ENV=prod` 严格模式下按 payment 配置校验拒启。 |
 | SMTP | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证与邮件找回共同依赖；未配置时注册验证码 start 返回 `503 EmailUnavailable`，找回链维持防枚举 200 但不发信；dev 可日志降级，prod 不落验证码日志。 |
 | Discord 告警 | `DISCORD_WEBHOOK_URL` | 未配置时 alertmanager 不启用，业务服务不因此强停；填入后单独重启 alertmanager 并实测。 |
+| Discord 反馈 | `DISCORD_FEEDBACK_WEBHOOK_URL` | admin 服务用户反馈推送通道；**与告警 `DISCORD_WEBHOOK_URL` 不同 webhook/频道**。未配置时反馈仍正常落库/回复，仅跳过推送（debug 日志）；推送失败容错（超时/非 2xx 记 warn 日志，绝不阻断 `POST /v1/feedback`）。 |
 | USDT-BSC | `BSC_RPC_URL` / `BSC_USDT_ADDRESSES` / `BSC_USDT_CONTRACT` / `BSC_CONFIRMATIONS` | `BSC_RPC_URL` 与 `BSC_USDT_ADDRESSES` 未同时配置时 BSC 轨休眠；用户选择 BSC 时返回 ProviderUnavailable/503。 |
 
 多机/多环境扩展时再迁 Vault/Doppler/1Password/GitHub Environments；迁移前不得在 GitHub Actions secrets 与生产机 `.env` 之间建立自动明文同步。
@@ -222,6 +223,7 @@
 | `ADMIN_HTTP_ADDR` | `:8087` | | admin | compose 注入容器内 `HTTP_ADDR`（§14#10 模式）；`:8086` 已被 P2 discovery 占坑 | admin_console_spec §1 |
 | `ADMIN_TOKEN` | — | ✓ | admin | `/admin/**` 鉴权头 `X-Admin-Token`；64hex，**独立于 `INTERNAL_TOKEN`**（管理面与服务间令牌隔离） | admin_console_spec §2 |
 | `PROMETHEUS_URL` | `http://prometheus:9090` | | admin | A5/A6 指标聚合数据源（instant query）；不可达时端点逐项降级仍 200 | admin_console_spec §5 |
+| `DISCORD_FEEDBACK_WEBHOOK_URL` | — | | admin | 用户反馈（`POST /v1/feedback`）创建成功后异步推送到站主 Discord 频道；**休眠态**：留空则跳过推送（debug 日志），反馈仍正常落库/回复；推送脱敏（account_id/联系方式部分掩码）+ 2000 字截断 + 抑制 @mention，失败容错（超时/非 2xx 记 warn 不阻断主流程，1 次重试）。**与告警 `DISCORD_WEBHOOK_URL`（alertmanager 容器）是不同 webhook/频道，不复用** | admin（feedback→Discord 中继） |
 | `ADMIN_URL` | `http://admin:8087` | | gateway | mesh 路由 `/v1/feedback*` 目标（A1 提交 + U1/U2 用户读取，均 JWT 门）；gateway 永不路由 `/admin/**` | admin_console_spec §3 |
 | `GRAFANA_ADMIN_PASSWORD` | — | ✓(部署层) | grafana 容器 | Grafana 登录口令；宿主仅回环发布 `127.0.0.1:3001`，SSH 隧道访问 | admin_console_spec §5 |
 
