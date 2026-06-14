@@ -167,6 +167,8 @@ export default function ForgeProgressPage() {
     );
   }
 
+  // 头部「当前：X」与 StepLog live 行显示真实当前节点（回炉时即「锻造中」，与
+  // 详细日志一致）；只有粗粒度进度条 PhaseTimeline 单调化（传 steps）。
   const active = activeNodeIndex(job.status, job.phase);
   const activeNode = active ? TIMELINE_NODES[active - 1] : null;
   const abandonable = ["pending", "queued", "clarifying", "forging"].includes(

@@ -60,6 +60,39 @@ export const TERMINAL_STATUSES: ReadonlySet<ForgeStatus> = new Set([
   "rejected",
 ]);
 
+/** steps[] 行的最小形（node/phase 透传）；与 api/types ForgeStep 结构兼容。 */
+type StepLike = { node?: string; phase?: string };
+
+/**
+ * 单个 step 的 node/phase → 六节点序（1-6），无法对位返回 0。
+ * 复用 domain 五器官对位（fire→3 / earth→4 / wind→2 / water→5 / void→6）+
+ * engrave 归「成文」段；其余辅助节点（materials/clarify/confirm/decompose/
+ * reserve/lint…）回落 step.phase → PHASE_NODE。
+ */
+function stepCoarseIndex(node?: string, phase?: string): number {
+  if (node) {
+    const byDomain = TIMELINE_NODES.find((n) => n.domain === node);
+    if (byDomain) return byDomain.index;
+    if (node === "engrave") return 5; // 铭刻落档 → 成文段
+  }
+  return (phase && PHASE_NODE[phase as ForgePhase]) || 0;
+}
+
+/**
+ * steps[] 已抵达的最远六节点序（单调，1-6；空/无法对位返回 0）。
+ * 进度条单调化的依据——fire↔earth 回炉（R5/MaxReforge）时 worker 把 phase
+ * 退回 forging，但既然已审查过，进度条就不该从「审查」退回「锻造」。
+ */
+export function reachedNodeIndex(steps?: ReadonlyArray<StepLike>): number {
+  if (!steps) return 0;
+  let max = 0;
+  for (const s of steps) {
+    const idx = stepCoarseIndex(s.node, s.phase);
+    if (idx > max) max = idx;
+  }
+  return max;
+}
+
 /**
  * 当前活跃节点序：
  * - pending/queued → 1（✅裁决 C：pending 按 queued 同等处理）
@@ -70,6 +103,7 @@ export const TERMINAL_STATUSES: ReadonlySet<ForgeStatus> = new Set([
 export function activeNodeIndex(
   status: ForgeStatus,
   phase?: ForgePhase,
+  steps?: ReadonlyArray<StepLike>,
 ): number | null {
   switch (status) {
     case "pending":
@@ -78,8 +112,12 @@ export function activeNodeIndex(
     case "clarifying":
       // 澄清发生在解析节点（wind 后、进火前）：停在解析节点等待用户回答。
       return 2;
-    case "forging":
-      return (phase && PHASE_NODE[phase]) || 2;
+    case "forging": {
+      // 单调化：fire↔earth 回炉（R5）时 worker 把 phase 退回 forging，进度条不应
+      // 从「审查」倒退回「锻造」——取「当前 phase 节点」与「steps 已抵达最远节点」较大者。
+      const cur = (phase && PHASE_NODE[phase]) || 2;
+      return Math.max(cur, reachedNodeIndex(steps));
+    }
     case "done":
       return 6;
     case "failed":
@@ -95,12 +133,14 @@ export function nodeVisualState(
   node: TimelineNode,
   status: ForgeStatus,
   phase?: ForgePhase,
+  steps?: ReadonlyArray<StepLike>,
 ): NodeVisualState {
   if (status === "done") return "done"; // 六点全亮静止
-  const active = activeNodeIndex(status, phase);
+  const active = activeNodeIndex(status, phase, steps);
   if (active === null) {
-    // failed/rejected：已到达段静止实心，其余 todo（无任何动效）
-    const reached = (phase && PHASE_NODE[phase]) || 1;
+    // failed/rejected：已到达段静止实心，其余 todo（无任何动效）。
+    // 单调：含 steps 已抵达最远节点，回炉后失败也不让进度倒退。
+    const reached = Math.max((phase && PHASE_NODE[phase]) || 1, reachedNodeIndex(steps));
     return node.index <= reached ? "done" : "todo";
   }
   if (node.index < active) return "done";

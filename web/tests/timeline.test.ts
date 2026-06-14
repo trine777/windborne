@@ -14,6 +14,7 @@ import {
   NODE_DONE_COLOR,
   NODE_TODO_COLOR,
   nodeVisualState,
+  reachedNodeIndex,
   statusChip,
   stepClock,
   stepDuration,
@@ -86,6 +87,36 @@ describe("C5 timeline 六节点映射", () => {
       "todo",
       "todo",
     ]);
+  });
+
+  it("fire↔earth 回炉进度条单调：审查后重炼不退回锻造（站主线上反馈）", () => {
+    // 回炉链：…fire(进火)→earth(审查)→fire(重炼,phase 退回 forging)
+    const reforgeSteps = [
+      { node: "wind" },
+      { node: "materials" },
+      { node: "confirm", phase: "clarifying" },
+      { node: "reserve" },
+      { node: "fire" },
+      { node: "earth" },
+      { node: "fire" }, // 第二次进火，worker phase 退回 forging
+    ];
+    // steps 已抵达最远 = 审查(4)
+    expect(reachedNodeIndex(reforgeSteps)).toBe(4);
+    // 不传 steps（向后兼容）：仍按瞬时 phase = 锻造(3)
+    expect(activeNodeIndex("forging", "forging")).toBe(3);
+    // 传 steps：单调 max → 审查(4)，不从审查退回锻造
+    expect(activeNodeIndex("forging", "forging", reforgeSteps)).toBe(4);
+    // 进度条视觉：锻造(3)=done、审查(4)=active、其后 todo
+    expect(
+      TIMELINE_NODES.map((n) => nodeVisualState(n, "forging", "forging", reforgeSteps)),
+    ).toEqual(["done", "done", "done", "active", "todo", "todo"]);
+    // 失败态也单调：回炉后 audit_failed 不让进度退回锻造（审查段已点亮）
+    expect(
+      TIMELINE_NODES.map((n) => nodeVisualState(n, "failed", "forging", reforgeSteps)),
+    ).toEqual(["done", "done", "done", "done", "todo", "todo"]);
+    // 空 steps / 未对位节点：reachedNodeIndex 返 0，行为不变
+    expect(reachedNodeIndex(undefined)).toBe(0);
+    expect(reachedNodeIndex([{ node: "unknown_node" }])).toBe(0);
   });
 
   it("statusChip 六态快照", () => {

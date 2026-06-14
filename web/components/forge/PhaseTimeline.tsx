@@ -36,7 +36,7 @@ export function PhaseTimeline({ job }: { job: ForgeJob }) {
   }, [job.status]);
 
   const settling = job.status === "done" && !settled;
-  const active = settling ? 6 : job.status === "done" ? null : activeNodeIndex(job.status, job.phase);
+  const active = settling ? 6 : job.status === "done" ? null : activeNodeIndex(job.status, job.phase, job.steps);
 
   // L12：节点行整体作一张「进度图」语义化（内部圆点/连线为装饰）
   const timelineLabel = `锻造进度：${TIMELINE_NODES.map((n) => n.label).join("→")}，当前${
@@ -49,7 +49,7 @@ export function PhaseTimeline({ job }: { job: ForgeJob }) {
           连线穿过圆点圆心（DOM 结构对中，无魔法 margin） */}
       <div className="flex w-full items-start" role="img" aria-label={timelineLabel}>
         {TIMELINE_NODES.map((node, i) => {
-          const baseState = nodeVisualState(node, job.status, job.phase);
+          const baseState = nodeVisualState(node, job.status, job.phase, job.steps);
           // done 收尾窗口内沉淀节点临时呈当前态（✅裁决 M1 收尾补完动画）
           const state = settling && node.index === 6 ? "active" : baseState;
           const isActive = state === "active";
