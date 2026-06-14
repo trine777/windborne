@@ -66,7 +66,7 @@ func TestLoadUsesSpecDefaults(t *testing.T) {
 	if cfg.NATSURL != "nats://nats:4222" {
 		t.Fatalf("NATSURL = %q", cfg.NATSURL)
 	}
-	if cfg.ForgeTokenBudget != 400000 {
+	if cfg.ForgeTokenBudget != 1000000 {
 		t.Fatalf("ForgeTokenBudget = %d", cfg.ForgeTokenBudget)
 	}
 	if cfg.Argon2Memory != 65536 || cfg.Argon2Time != 3 || cfg.Argon2Threads != 2 {
