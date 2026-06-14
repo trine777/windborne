@@ -45,6 +45,13 @@ type PipelineConfig struct {
 	// fail_releases at zero charge. 0 (default in unit doubles) keeps the
 	// historical one-shot behavior.
 	AutoAdjustMax int
+	// GranularityLintEnabled gates the deterministic atomic-granularity
+	// lint (forge_order_loop_spec §A-atomism B): when on, an over-coarse
+	// SKILL.md execution-steps section rejects the fire attempt and
+	// reforges (like the symbol/package lints), without spending earth
+	// tokens. Default false in unit doubles keeps legacy traces; the
+	// worker enables it from FORGE_GRANULARITY_LINT (default true).
+	GranularityLintEnabled bool
 }
 
 // Pipeline executes a single forge job end-to-end. It is stateless across
@@ -89,6 +96,12 @@ type run struct {
 	// context; clarifyRounds is how many turns were already settled.
 	clarifyCtx    string
 	clarifyRounds int
+	// failDetail carries a human-facing explanation surfaced on the
+	// terminal fail report's summary (forge_order_loop_spec §A-2): the
+	// escalate->abort path stores the last earth critique here so the
+	// failure tells the owner WHY the forge was rejected instead of a bare
+	// "needs manual arbitration".
+	failDetail string
 }
 
 // clarifyRoundSeqStride is the phase_seq block reserved per clarify round
@@ -378,6 +391,27 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 				slog.String("missing", strings.Join(lint.Missing, ",")))
 			continue
 		}
+		// Deterministic atomic-granularity lint (forge_order_loop_spec
+		// §A-atomism B): a coarse-grained execution-steps section (prose
+		// steps that weld several atoms together) is a known-bad nail --
+		// reject the attempt and reforge with the granularity critique
+		// before spending earth tokens. Runs on the SKILL.md task contract
+		// (where the execution steps live); gated so legacy traces are
+		// unaffected when disabled.
+		if p.Cfg.GranularityLintEnabled {
+			skillMD, _ := parsed.get(PackageEntry)
+			if glint := lintGranularity(skillMD); !glint.Passed() {
+				critique = glint.Critique()
+				if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
+					Summary: map[string]any{"passed": false, "coarse_steps": glint.Coarse}}); err != nil {
+					return err
+				}
+				p.Metrics.Phase("lint", "fail", 0)
+				log.Info("granularity lint failed, reforging", slog.Int("attempt", attempt),
+					slog.String("coarse", strings.Join(glint.Coarse, "; ")))
+				continue
+			}
+		}
 		pkg = parsed
 		earthOut, earthTok, err := p.llmCall(ctx, r, "earth", "auditing", p.earthPrompt(fireOut, r.intentBrief, materialsCtx))
 		if err != nil {
@@ -405,9 +439,16 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	}
 	if !passed {
 		// attempt == MAX_REFORGE would escalate to the user (R5); v0.2 has no
-		// interactive channel, so escalate degrades to abort.
+		// interactive channel, so escalate degrades to abort. Surface the
+		// last earth critique (forge_order_loop_spec §A-2) so the owner sees
+		// why the forge was rejected, not a bare "needs manual arbitration".
+		r.failDetail = clip(strings.TrimSpace(critique), 800)
+		escalateSummary := map[string]any{"resolution": "abort", "reason": "max_reforge_exhausted"}
+		if r.failDetail != "" {
+			escalateSummary["last_critique"] = r.failDetail
+		}
 		if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "escalate", State: "ok",
-			Summary: map[string]any{"resolution": "abort", "reason": "max_reforge_exhausted"}}); err != nil {
+			Summary: escalateSummary}); err != nil {
 			return err
 		}
 		// R3 closed-set reason for the max-reforge escalate->abort path.
@@ -789,9 +830,13 @@ func (p *Pipeline) fail(ctx context.Context, r *run, node, phase, reason string,
 		log.Error("billing release failed; redelivering", slog.String("error", berr.Error()))
 		return fmt.Errorf("billing release: %w", berr)
 	}
+	failSummary := map[string]any{"failed_node": node, "failed_phase": phase, "cause": cause.Error()}
+	if strings.TrimSpace(r.failDetail) != "" {
+		failSummary["detail"] = r.failDetail
+	}
 	if err := p.report(ctx, r, PhaseReport{Phase: "failed", Node: "fail_release", State: "ok",
 		Terminal: true, FailReason: reason,
-		Summary: map[string]any{"failed_node": node, "failed_phase": phase, "cause": cause.Error()}}); err != nil {
+		Summary: failSummary}); err != nil {
 		return err
 	}
 	log.Info("forge failed", slog.String("reason", reason), slog.Int("tokens_spent", r.tokensSpent))
@@ -1102,7 +1147,8 @@ func (p *Pipeline) windPrompt(r *run) []ChatMessage {
 				"(1) Required materials checklist: every domain-knowledge type this nail needs, one line each, marked [yard] when it must come from the materials yard or [intent] when the user's brief already carries it (operation manual ore-selection step). " +
 				"When the deliverable is a human-read medium (deck, report, page, document), the checklist MUST additionally include presentation-craft quality sources as [yard] lines: visual/design judgment rules, copy style-and-voice rules, and chart/diagram construction rules -- presentation quality is domain knowledge too, not a styling afterthought. " +
 				"(2) Delivery form and caliber declarations: delivery form (plan vs finished artifact), audience, time boundary, measurement caliber -- for each unknown, pick the manual default and declare the assumption explicitly with a one-line rationale; silent defaults are forbidden (Ω6/Ω8/Ω9). " +
-				"(3) A single line starting exactly with `material_query: ` followed by yard-search keywords derived from the [yard] checklist items. phase=wind")},
+				"(3) A single line starting exactly with `material_query: ` followed by yard-search keywords derived from the [yard] checklist items. " +
+				"(4) Hidden atomic decomposition (ATOMIC_THEORY / OPERATION_MANUAL): even though the deliverable is prose markdown, the spec MUST plan the skill as a chain of ATOMS, not coarse prose sections. Lay out the execution as a state chain where each step advances exactly ONE explicit state transition, covers exactly ONE cognitive facet (no mixing of facets in a step), and carries exactly ONE atomic action or judgment (the atom signature). When a candidate step's information entropy/complexity is high (H1 over threshold -- it bundles several actions, decisions or facets), it MUST be split further into one atom per step. This is a structural discipline carried implicitly inside the prose; it is NOT a request to expose theory vocabulary in the deliverable. phase=wind")},
 		{Role: "user", Content: p.userIntake(r, r.intentBrief)},
 	}
 }
@@ -1133,7 +1179,8 @@ const fireNailContract = " Output contract -- the nail must be agent-consumable 
 	"Provenance (metadata section, last: map each content-bearing section to its sources as `[source: material <id>]`, `[source: user intent]`, or `[source: structural]` for purely organisational content). " +
 	"(2) Never emit bare compact symbols or unannotated yaml/json: every structured block coexists with prose explanation, and any notation not covered by the legend is forbidden. " +
 	"(3) Audience layering: agent-protocol fields (envelope, confidence, omission declarations, provenance) live in metadata sections of the nail; any deliverable the nail instructs an agent to produce for humans must be free of theory symbols and protocol fields -- when the nail templates a human-facing deliverable, the template carries no protocol vocabulary. " +
-	"(4) Presentation-craft exemption to the zero-invention rule: the no-invention discipline bans unsourced DOMAIN facts and data, never the construction of presentation form. Building charts, diagrams, layouts and visual structures FROM data already present in the materials or the user's brief is craft, not invention -- do it whenever the deliverable's message names a comparison, trend, composition, flow or structure; every number or fact inside the visual still traces to its source. Excluding visualization from scope on provenance grounds is a capability-boundary misdraw and forbidden."
+	"(4) Presentation-craft exemption to the zero-invention rule: the no-invention discipline bans unsourced DOMAIN facts and data, never the construction of presentation form. Building charts, diagrams, layouts and visual structures FROM data already present in the materials or the user's brief is craft, not invention -- do it whenever the deliverable's message names a comparison, trend, composition, flow or structure; every number or fact inside the visual still traces to its source. Excluding visualization from scope on provenance grounds is a capability-boundary misdraw and forbidden. " +
+	"(5) Hidden atomic decomposition (ATOMIC_THEORY / OPERATION_MANUAL atomic base) -- MANDATORY for Execution Steps even though the output is prose markdown: the steps must implicitly obey atomic decomposition along three axes -- (a) state chain: each numbered step advances exactly ONE explicit state transition; (b) content plane: each step covers ONE cognitive facet and never mixes facets; (c) atom signature: each step corresponds to exactly ONE atomic action or judgment. RULE: one execution step = one atom. When a step's information entropy/complexity is high (H1 over threshold -- it would bundle multiple actions, decisions or facets), you MUST keep splitting it into finer steps until each is a single atom. Self-check against these NEGATIVE examples of pseudo-atoms / coarse cuts and rewrite any step that matches: a step that strings several verbs with 然后/接着/并/and/then (\"收集数据然后清洗再建模并出图\"); a step that mixes a decision with an action with a check in one breath; a paragraph-length step describing a whole sub-phase; a step whose acceptance would need several independent checks. These collapse multiple atoms into one and are forbidden -- decompose them. This discipline stays inside the prose: do NOT surface atom/state/H1 vocabulary in the human-facing steps."
 
 // firePackageContract upgrades the fire output from a single file to the
 // nail PACKAGE (forge_order_loop_spec §11): a project folder a general
@@ -1208,6 +1255,7 @@ func (p *Pipeline) earthPrompt(fireOut, intent, materials string) []ChatMessage 
 				"The artifact is a multi-file nail package (`=== FILE: <path> ===` blocks): SKILL.md is the task contract, AGENTS.md the executing agent's operations context. Package audit: fail when AGENTS.md hard-codes a fixed step sequence instead of situation -> detection-criteria -> action routing rules, or lacks any of context probe, situation routing, acceptance self-check, failure handling & escalation -- the package must let an agent with no other context decide its operations from the live environment state. " +
 				"Additionally fail the audit when the artifact is not self-contained for a downstream agent without the theory preloaded: bare compact symbols, theory notation lacking an inline symbol/term legend, a theory symbol used anywhere in the nail (metadata and envelope lines included) without its own legend entry, a legend that defers to upstream/external contracts instead of explaining inline, or missing any of intent/applicability, execution steps, acceptance criteria, failure handling. " +
 				"Provenance audit (the forge may only transform the supplied sources): spot-check the artifact's domain assertions against its Provenance section and the materials/intent supplied in the input -- a domain assertion that traces to neither a cited material id nor the user's intent is fabricated ore: fail. A missing or unverifiable Provenance section also fails. Presentation-craft exemption: charts, diagrams and layout structures constructed from data already present in the supplied sources are craft, not fabrication -- audit the numbers inside them for provenance, never the construction itself. " +
+				"Granularity audit (atomic decomposition, ATOMIC_THEORY M1/M6 + state-chain A3): the Execution Steps must be atomically decomposed even though they are prose -- one step = one atom (one state transition, one cognitive facet, one atomic action/judgment). FAIL when steps are coarse-grained / pseudo-atomic: a single step that welds several actions together (chained with 然后/接着/并/and/then), mixes multiple cognitive facets, spans a whole sub-phase as one paragraph, or would need several independent acceptance checks. Such a step bundles multiple atoms and must be split; name each coarse step in the critique so the reforge can decompose it. " +
 				"Effectiveness audit: fail when an acceptance criterion verifies implementation convenience instead of the task outcome at the declared caliber/audience, and when the domain method itself contradicts the supplied materials. " +
 				"Audience layering: fail when agent-protocol fields (envelope/confidence/omission/provenance vocabulary) leak into a human-facing deliverable template inside the nail. " +
 				"Aesthetic / anti-slop audit (human-read deliverables and their templates): judge against the style/voice/design quality sources in the supplied materials -- fail when the copy leans on the banned filler vocabulary those sources list (empty intensifiers, buzzword verbs, parallel-triad drama) or the visuals reproduce the banned cliches (default purple gradients, emoji-as-icons, uniform rounded-card grids, label-only titles); when the materials carry no style/voice quality source, audit this dimension leniently and note the missing source in the critique instead of failing. " +

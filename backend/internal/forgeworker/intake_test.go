@@ -117,6 +117,32 @@ func TestPipelineClarifyPauses(t *testing.T) {
 	}
 }
 
+// TestPipelineDeterministicClarifyFloor pins forge_order_loop_spec §A-1:
+// a thin/pure-test intent forces clarification even when the LLM router
+// judges no clarification needed (mock ClarifyNeedFirst=0 -> no-clarify).
+func TestPipelineDeterministicClarifyFloor(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &MockDeepSeek{}) // router says no-clarify
+	pipe.Cfg.ClarifyEnabled = true
+	pipe.Cfg.ClarifyMaxRounds = 1
+
+	job := testJob()
+	job.IntentBrief = "test"
+	if err := pipe.Run(context.Background(), job); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(control.raised) != 1 || len(control.raised[0]) == 0 {
+		t.Fatalf("deterministic floor should raise clarify, got %v", control.raised)
+	}
+	if len(control.bills) != 0 {
+		t.Fatalf("deterministic clarify pause must not bill: %v", control.bills)
+	}
+	trace := strings.Join(control.nodes(), ",")
+	if strings.Contains(trace, "engrave/ok") {
+		t.Fatalf("paused forge must not engrave: %s", trace)
+	}
+}
+
 // TestPipelineClarifyDisabledBypass: with clarify disabled the router is
 // never consulted and a (would-be ambiguous) intent forges one-shot.
 func TestPipelineClarifyDisabledBypass(t *testing.T) {

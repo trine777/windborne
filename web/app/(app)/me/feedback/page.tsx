@@ -21,6 +21,7 @@ import type {
   FeedbackStatus,
 } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
+import { SITE_DISCORD_INVITE } from "@/lib/site";
 import { qk } from "@/lib/query/keys";
 import { useIdempotentMutation } from "@/lib/query/idempotent";
 import { onFeedbackSubmitted } from "@/lib/query/invalidation";
@@ -71,6 +72,18 @@ export default function FeedbackPage() {
       </div>
       <p className="text-sm text-[var(--ws-ink-soft)]">
         遇到问题或有建议都可以在这里告诉站主，处理结果会以回复形式显示在对应反馈里
+      </p>
+      {/* B-discord：进产品讨论社区的克制入口 */}
+      <p className="text-sm text-[var(--ws-ink-soft)]">
+        想和其他用户一起交流、追踪产品进展？
+        <a
+          href={SITE_DISCORD_INVITE}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
+        >
+          加入产品讨论 Discord 社区 →
+        </a>
       </p>
       {q.isLoading ? (
         <ListSkeleton />

@@ -1,8 +1,8 @@
 /**
  * 买家资产库（UX §3.7 / INTERACTION §4.1/§5）：友好标题为主行（catalog
  * libraryItemView 单源映射 ✅R3-UX1），asset_ref 降为次行等宽；nail_pack 行带
- * 「查看内容物」入口（商品页清单）；下载按钮 = useAssetDownload 7 态；
- * doc_status chip 缺字段不显示（开口#1）。真实标题（BFF 关联）为 P1。
+ * 「查看内容物」入口（商品页清单）；下载按钮 = useAssetDownload 7 态。
+ * 真实标题（BFF 关联）为 P1。
  */
 "use client";
 
@@ -10,11 +10,7 @@ import Link from "next/link";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { listLibrary } from "@/lib/api/endpoints/assets";
 import type { LibraryItem } from "@/lib/api/types";
-import {
-  COPY_DOC_PENDING_CHIP,
-  COPY_DOC_PENDING_TOOLTIP,
-  errorView,
-} from "@/lib/errors";
+import { errorView } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
 import { formatDate } from "@/lib/format";
 import {
@@ -154,11 +150,6 @@ function LibraryRow({ item }: { item: LibraryItem }) {
           <Chip tone="neutral" title={MARKET_STATUS_LABEL}>
             {MARKET_STATUS_LABEL}
           </Chip>
-          {item.doc_status === "pending" ? (
-            <Chip tone="warning" title={COPY_DOC_PENDING_TOOLTIP}>
-              {COPY_DOC_PENDING_CHIP}
-            </Chip>
-          ) : null}
         </span>
         {subtitle ? (
           <span className="text-xs text-[var(--ws-ink-soft)]">{subtitle}</span>

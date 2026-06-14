@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode"
 )
 
 // loadIntake hydrates the run with the forge's intake context (forge-0008):
@@ -162,29 +163,107 @@ func (p *Pipeline) maybeClarify(ctx context.Context, r *run, windOut, materialsC
 		// intent as-is rather than loop the owner forever.
 		return false, nil
 	}
+	// Deterministic floor (forge_order_loop_spec §A-1): an empty,
+	// placeholder, pure-test or too-short intent is forced into
+	// clarification regardless of the LLM router -- such intents otherwise
+	// slip through and only abort at escalate after wasting the forge.
+	detNeeded, detQuestions := deterministicClarifyNeeded(r)
 	out, tok, err := p.llmCall(ctx, r, "clarify", "clarifying", p.clarifyPrompt(r, windOut, materialsCtx))
 	if err != nil {
 		// Clarify is a best-effort router; a call failure must not fail the
-		// forge -- proceed as if no clarification were needed.
-		log.Warn("clarify router call failed; proceeding without clarification", slog.String("error", err.Error()))
-		return false, nil
+		// forge. But the deterministic floor still applies -- a thin intent
+		// must clarify even when the router is unavailable.
+		if !detNeeded {
+			log.Warn("clarify router call failed; proceeding without clarification", slog.String("error", err.Error()))
+			return false, nil
+		}
+		log.Warn("clarify router call failed; falling back to deterministic clarify", slog.String("error", err.Error()))
+		if rerr := p.Control.RaiseClarify(ctx, r.forgeID, detQuestions); rerr != nil {
+			log.Warn("raise clarify failed; proceeding without clarification", slog.String("error", rerr.Error()))
+			return false, nil
+		}
+		_ = p.report(ctx, r, PhaseReport{Phase: "clarifying", Node: "clarify", State: "ok",
+			Summary: map[string]any{"paused": true, "questions": detQuestions, "deterministic": true}})
+		log.Info("forge paused for owner clarification (deterministic floor)", slog.Int("questions", len(detQuestions)))
+		return true, nil
 	}
 	verdict := parseClarifyVerdict(out)
-	needed := verdict.NeedClarification && len(verdict.Questions) > 0
-	if gerr := p.okAndGate(ctx, r, "clarify", "clarifying", "", tok, map[string]any{"need_clarification": needed}); gerr != nil {
+	llmNeeded := verdict.NeedClarification && len(verdict.Questions) > 0
+	needed := llmNeeded || detNeeded
+	if gerr := p.okAndGate(ctx, r, "clarify", "clarifying", "", tok, map[string]any{"need_clarification": needed, "deterministic": detNeeded}); gerr != nil {
 		return false, p.fail(ctx, r, "clarify", "clarifying", "clarify_failed", gerr, log)
 	}
 	if !needed {
 		return false, nil
 	}
-	if err := p.Control.RaiseClarify(ctx, r.forgeID, verdict.Questions); err != nil {
+	questions := verdict.Questions
+	if len(questions) == 0 {
+		questions = detQuestions
+	}
+	if err := p.Control.RaiseClarify(ctx, r.forgeID, questions); err != nil {
 		log.Warn("raise clarify failed; proceeding without clarification", slog.String("error", err.Error()))
 		return false, nil
 	}
 	_ = p.report(ctx, r, PhaseReport{Phase: "clarifying", Node: "clarify", State: "ok",
-		Summary: map[string]any{"paused": true, "questions": verdict.Questions}})
-	log.Info("forge paused for owner clarification", slog.Int("questions", len(verdict.Questions)))
+		Summary: map[string]any{"paused": true, "questions": questions, "deterministic": detNeeded && !llmNeeded}})
+	log.Info("forge paused for owner clarification", slog.Int("questions", len(questions)), slog.Bool("deterministic", detNeeded && !llmNeeded))
 	return true, nil
+}
+
+// deterministicClarifyNeeded is the Go-side clarify floor
+// (forge_order_loop_spec §A-1): independent of the LLM router's verdict, an
+// empty / placeholder / pure-test / too-short intent is forced into
+// clarification rather than allowed through to escalate. It is skipped once
+// the owner has already clarified a round or brought a machine-readable
+// attachment (they have supplied real substance to transform).
+func deterministicClarifyNeeded(r *run) (bool, []string) {
+	if r.clarifyRounds > 0 || r.suppliedOre {
+		return false, nil
+	}
+	if thinIntent(r.intentBrief) {
+		return true, []string{
+			"请补充这个技能的核心目标：它要解决的具体问题是什么？",
+			"预期的输入与产出分别是什么，会用在什么场景？",
+		}
+	}
+	return false, nil
+}
+
+// deterministicMinMeaningfulRunes is the floor below which an intent brief
+// is treated as too short to forge faithfully (letters/digits only, so
+// punctuation/whitespace padding does not inflate it). Tuned so a couple of
+// real words (CJK or ASCII) clear it while bare fragments do not.
+const deterministicMinMeaningfulRunes = 6
+
+// placeholderIntents are normalized briefs that carry no real intent --
+// pure-test strings and greetings that must always clarify.
+var placeholderIntents = map[string]bool{
+	"test": true, "tests": true, "testing": true, "demo": true, "sample": true,
+	"hello": true, "hi": true, "abc": true, "asdf": true, "qwerty": true,
+	"foo": true, "bar": true, "baz": true, "x": true, "xx": true, "xxx": true,
+	"测试": true, "测试一下": true, "试试": true, "试一下": true, "试验": true,
+	"你好": true, "随便": true, "啊": true, "哈哈": true, "无": true,
+}
+
+// thinIntent reports whether a brief is empty, a known placeholder, or too
+// short to forge faithfully.
+func thinIntent(brief string) bool {
+	t := strings.TrimSpace(brief)
+	if t == "" {
+		return true
+	}
+	var norm strings.Builder
+	meaningful := 0
+	for _, ch := range t {
+		if unicode.IsLetter(ch) || unicode.IsDigit(ch) {
+			meaningful++
+			norm.WriteRune(unicode.ToLower(ch))
+		}
+	}
+	if placeholderIntents[norm.String()] {
+		return true
+	}
+	return meaningful < deterministicMinMeaningfulRunes
 }
 
 // clarifyPrompt is the intent-clarify router (judge-only): it requests

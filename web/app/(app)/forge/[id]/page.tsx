@@ -30,12 +30,7 @@ import {
   statusChip,
 } from "@/lib/forge/timeline";
 import { shortId } from "@/lib/format";
-import {
-  COPY_DOC_PENDING_CHIP,
-  COPY_DOC_PENDING_TOOLTIP,
-  errorView,
-  forgeFailedNotice,
-} from "@/lib/errors";
+import { errorView, forgeFailedNotice } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import { qk } from "@/lib/query/keys";
 import {
@@ -184,6 +179,16 @@ export default function ForgeProgressPage() {
         </Link>
         <CopyForgeId id={job.id} />
       </div>
+
+      {/* 原始意图回显（B-intent）：让站主在进度页随时看到本炉要锻什么 */}
+      {job.intent_brief ? (
+        <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4">
+          <p className="mb-1 text-xs text-[var(--ws-ink-faint)]">原始意图</p>
+          <p className="whitespace-pre-wrap text-sm text-[var(--ws-ink-soft)]">
+            {job.intent_brief}
+          </p>
+        </div>
+      ) : null}
 
       <PhaseTimeline job={job} />
 
@@ -484,7 +489,6 @@ function DonePanel({ job }: { job: ForgeJob }) {
 
   const name = skillQ.data?.manifest?.name ?? "";
   const version = skillQ.data?.manifest?.version ?? "";
-  const docPending = skillQ.data?.doc_status === "pending";
 
   // 首免消耗提示（§2.6）：done 后观测 quota 1→0（本次为首免）→ toast「已使用首锻免费额度」
   const wallet = useQuery({ queryKey: qk.wallet, queryFn: getWallet });
@@ -526,11 +530,6 @@ function DonePanel({ job }: { job: ForgeJob }) {
                   ? "暂不可用，自动重试中"
                   : "下载技能包"}
         </Button>
-        {docPending ? (
-          <Chip tone="warning" title={COPY_DOC_PENDING_TOOLTIP}>
-            {COPY_DOC_PENDING_CHIP}
-          </Chip>
-        ) : null}
       </div>
       <Link
         href="/me/skills"
@@ -549,16 +548,28 @@ function FailedPanel({ job }: { job: ForgeJob }) {
     <div className="flex flex-col items-center gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-8">
       <Chip tone="error">锻造失败</Chip>
       <p className="text-sm text-[var(--ws-ink-soft)]">
-        {forgeFailedNotice(failReasonText(job.fail_reason))}
+        {forgeFailedNotice(failReasonText(job.fail_reason), job.reservation_kind)}
       </p>
-      <p className="text-xs text-[var(--ws-ink-faint)]">
-        本次锻造未扣费——预留的 credits 已自动退回；若为首锻，免费额度不消耗
-      </p>
+      {/* A-2：透出最后一次审查意见，告诉站主"为什么没通过" */}
+      {job.fail_detail ? (
+        <div className="w-full max-w-prose rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-3">
+          <p className="mb-1 text-xs text-[var(--ws-ink-faint)]">
+            本次未通过的审查意见（供参考）
+          </p>
+          <p className="whitespace-pre-wrap text-xs text-[var(--ws-ink-soft)]">
+            {job.fail_detail}
+          </p>
+        </div>
+      ) : null}
       <Button
         variant="primary"
         onClick={() => {
-          // 预填原 intent_brief（提交时存的 sessionStorage 镜像；wire 无该字段）
-          const brief = sessionStorage.getItem(`wb_forge_brief_${job.id}`);
+          // 预填原 intent_brief：优先 wire 回显（B-intent），回落到提交时存的
+          // sessionStorage 镜像（老炉次/离线场景）。
+          const brief =
+            job.intent_brief ??
+            sessionStorage.getItem(`wb_forge_brief_${job.id}`) ??
+            "";
           if (brief) sessionStorage.setItem("wb_forge_draft", brief);
           router.push("/forge");
         }}

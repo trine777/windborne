@@ -127,6 +127,7 @@ type Config struct {
 	MaxReforge                  int
 	MaterialLimit               int
 	AutoAdjustMax               int
+	GranularityLintEnabled      bool
 	EngraveGrace                time.Duration
 	AcceptDeadline              time.Duration
 	QueueDeadline               time.Duration
@@ -254,6 +255,7 @@ func Load(service ServiceName) (Config, error) {
 		MaxReforge:                  intEnv("MAX_REFORGE", 3),
 		MaterialLimit:               intEnv("FORGE_MATERIAL_LIMIT", 20),
 		AutoAdjustMax:               intEnv("AUTO_ADJUST_MAX", 2),
+		GranularityLintEnabled:      boolEnv("FORGE_GRANULARITY_LINT", true),
 		EngraveGrace:                durationEnv("ENGRAVE_GRACE", time.Minute),
 		AcceptDeadline:              durationEnv("ACCEPT_DEADLINE", 5*time.Minute),
 		QueueDeadline:               durationEnv("QUEUE_DEADLINE", 15*time.Minute),

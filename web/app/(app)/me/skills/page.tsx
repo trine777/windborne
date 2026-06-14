@@ -1,5 +1,5 @@
 /**
- * 我的技能（owner 库，UX §3.10）：name + version（等宽）+ 锻成时间 + doc chip；
+ * 我的技能（owner 库，UX §3.10）：name + version（等宽）+ 锻成时间；
  * 下载走 owner 路径（useOwnerSkillDownload，永不 202）。
  * publish_state 仅数据保留，不渲染 publish/unpublish 入口（范围闸 P2）。
  */
@@ -10,11 +10,7 @@ import Link from "next/link";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { assetizeSkill, listSkills, renameSkill } from "@/lib/api/endpoints/skills";
 import type { AssetCategory, Skill } from "@/lib/api/types";
-import {
-  COPY_DOC_PENDING_CHIP,
-  COPY_DOC_PENDING_TOOLTIP,
-  errorView,
-} from "@/lib/errors";
+import { errorView } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
 import { formatDate } from "@/lib/format";
 import { ASSET_CATEGORY_LABELS } from "@/lib/catalog";
@@ -25,7 +21,6 @@ import {
   type OwnerDownloadState,
 } from "@/components/download/useOwnerSkillDownload";
 import { Button, buttonClasses } from "@/components/ui/Button";
-import { Chip } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { Modal } from "@/components/ui/Modal";
 import { ListSkeleton } from "@/components/ui/Skeleton";
@@ -131,11 +126,6 @@ function SkillRow({ skill }: { skill: Skill }) {
           <span className="ws-mono text-sm text-[var(--ws-ink-soft)]">
             v{skill.version}
           </span>
-          {skill.doc_status === "pending" ? (
-            <Chip tone="warning" title={COPY_DOC_PENDING_TOOLTIP}>
-              {COPY_DOC_PENDING_CHIP}
-            </Chip>
-          ) : null}
         </span>
         <span className="text-xs text-[var(--ws-ink-faint)]">
           锻成于 {formatDate(skill.created_at)}

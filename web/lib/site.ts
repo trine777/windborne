@@ -5,3 +5,6 @@
 export const SITE_CONTACT_EMAIL = "support@windborneos.com";
 
 export const SITE_CONTACT_MAILTO = `mailto:${SITE_CONTACT_EMAIL}`;
+
+/** 产品讨论社区（Discord 邀请，B-discord）：全站唯一来源，新标签打开 + rel noopener。 */
+export const SITE_DISCORD_INVITE = "https://discord.gg/YfeSEYh9m";

@@ -532,3 +532,30 @@ wind → materials → [澄清路由 LLM 判定]
 - SSE 推流（`GET /v1/forge/:id/stream`）仍 P1——本次 clarify 走 poll，详情页轮询 `GET /v1/forge/:id` 取 `pending_clarify`。
 - 二进制附件机读（pdf 文本层抽取 / 图片多模态）待 LLM 工具面支持，现仅元信息标注 `machine_read=false`。
 - 附件正文抽取仅纯文本/轻结构（md/json/csv）；富文档（docx/xlsx）解析未做，归类型闭集外 `UPLOAD_NOT_SUPPORTED`。
+
+---
+
+## 13. 认知粒度修复 + clarify 收紧 + escalate 反馈（v0.8 增量 · 站主 2026-06-14 拍板）
+
+> 背景诊断：2026-06 产品形态从 `organ_nail.yaml`+`action_nail.yaml` 改成 markdown `SKILL.md` 包（§11）后，**原子分解载体丢失**——execution steps 退化成"大框架下的散文步骤切分"（伪原子/粗切分）；fire prompt 未传达原子判据，earth/lint/acceptance 质量门没拦。本节为路线 `hidden_atomic`（范围 A+B）的落点。
+
+### 13.1 §A-atomism · 隐藏式原子分解
+
+- **A（prompt 侧，wind/fire/earth）**：在 `windPrompt` / fire nail contract / `earthPrompt` 文案里强制"隐藏式原子分解"——即便输出是散文 markdown，也在结构里隐式贯彻：①**状态链**（每个 execution step 推进且仅推进一个明确状态转移）②**内容面**（每个原子覆盖一个独立认知面，不混合）③**原子签名**（每个 step 对应且仅对应一个原子动作/判断）。规则：一个 execution step = 一个原子；某步信息熵/复杂度过高（H1 超阈，会捆绑多动作/多面）必须继续拆碎。fire 文案给出负面反例（用 `然后/接着/并/and/then` 串多动词、决策+动作+检查混于一气、整段子阶段当一步、需多条独立验收）令模型自检。引用 Tier0 `ATOMIC_THEORY/OPERATION_MANUAL`；纪律隐于散文，**不**要求把 atom/state/H1 术语暴露到交付物。
+- **B（质量门侧，新 lint + earth 维度）**：
+  - **确定性粒度 lint（Go 侧，非 LLM；`granularitylint.go`）**：抽取 `SKILL.md` 的 Execution Steps 小节（英文契约头 `Execution Steps` + 中文 `执行步骤/操作步骤/步骤`），按编号标记切步，对每步算可计算启发式——子动作标记数（`然后/接着/再/并/and/then/；`…）、句子终止符数、字数——判粗粒度：单步 ≥ `80` rune 且子动作数 ≥ `4` 命中、或单步 > `800` rune（超大）命中。命中则**驳回该 fire attempt + critique 回炼**，trace `node=lint`，**不耗 earth tokens**，与 symbol/package lint 同 attempt 语义（§11.4）。无 Execution Steps 小节/无编号步 → 放过（只判可确定的）。
+  - **earth critique 增"粒度 fail"维度**：earth audit prompt 增加原子分解判据——步骤粗粒度/伪原子（welds 多动作、混多认知面、整段子阶段一步、需多条独立验收）判 fail 并在 critique 点名粗步，触发既有 fire⇄earth 回炼，受 `MAX_REFORGE` 约束。
+- **闸门**：lint 受 `FORGE_GRANULARITY_LINT`（默认 true）开关；单测 double 零值 false 以不扰动既有轨迹。**未动原料层（C）**。
+
+### 13.2 §A-1 · 收紧 clarify 路由（确定性兜底）
+
+- 在 LLM 路由器 `maybeClarify` 之外加 **Go 侧确定性兜底** `deterministicClarifyNeeded`：空意图、占位/纯测试意图（`test`/`测试`/`asdf`/`你好`… 归一化后命中占位集）、过短意图（字母/数字"有效 rune"数 < `6`）**强制进 clarify**，即便 LLM 判"无需澄清"也拦下。已澄清过一轮（`clarifyRounds>0`）或带了可机读附件（`suppliedOre`）则跳过（已有实质）。路由 LLM 调用失败时确定性兜底仍生效（thin 意图也提问）。受 `CLARIFY_ENABLED`/`CLARIFY_MAX_ROUNDS` 约束、不会死循环。
+
+### 13.3 §A-2 · escalate 反馈透出
+
+- `MAX_REFORGE` 耗尽走 escalate→abort 时，把**最后一次 earth critique** 摘要（clip 800）写入 escalate report summary 的 `last_critique`、并经 run 的 `failDetail` 落到终态 `fail_release` step summary 的 `detail`。控制面 `Job()` 扫终态 step summary 提取 `detail` → `JobView.fail_detail`，前端 `FailedPanel` 以"本次未通过的审查意见（供参考）"呈现，替代只显示"锻造需要人工裁夺"。
+
+### 13.4 §A-nailcount · 阶梯计费 + 选择闸 —— ⛔ 阻塞性架构分叉，本批未实现（见 OPEN_ISSUES）
+
+- 现状与拍板规格存在两处需站主裁决的硬冲突，详见 `docs/OPEN_ISSUES.md` 同名条目；本批先落地其余项，nailcount 留作独立架构提案。
+

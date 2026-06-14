@@ -444,6 +444,35 @@ func TestApplyPhaseTerminalFailure(t *testing.T) {
 	}
 }
 
+// TestJobViewSurfacesIntentAndFailDetail pins forge_order_loop_spec
+// §A-2/B-1/B-intent: the owner job view echoes the original intent, the
+// held reservation kind, and the terminal fail detail (last earth critique)
+// recorded on the fail_release step summary.
+func TestJobViewSurfacesIntentAndFailDetail(t *testing.T) {
+	f := newFixture(t)
+	job := f.createQueued(t, "acct_1")
+	if err := f.svc.ApplyPhase(context.Background(), job.ID, PhaseInput{
+		Phase: PhaseFailed, Node: NodeFailRelease, PhaseSeq: 7, State: "ok",
+		Terminal: true, FailReason: FailEscalateAbort,
+		Summary: map[string]any{"detail": "atoms #2 and #4 are too coarse; split them"},
+	}); err != nil {
+		t.Fatalf("ApplyPhase: %v", err)
+	}
+	view, err := f.svc.Job(context.Background(), "acct_1", job.ID)
+	if err != nil {
+		t.Fatalf("Job: %v", err)
+	}
+	if view.IntentBrief != "build a parser skill" {
+		t.Fatalf("intent_brief = %q", view.IntentBrief)
+	}
+	if view.ReservationKind == "" {
+		t.Fatalf("reservation_kind should be surfaced (got empty)")
+	}
+	if !strings.Contains(view.FailDetail, "too coarse") {
+		t.Fatalf("fail_detail not surfaced: %q", view.FailDetail)
+	}
+}
+
 // The worker releases billing BEFORE its terminal fail_release report, so
 // the release marks the job failed with the generic pipeline_error; the
 // late terminal report must still land its step and refine the reason

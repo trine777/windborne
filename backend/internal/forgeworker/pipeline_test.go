@@ -567,6 +567,25 @@ func TestPipelineAuditExhaustedEscalatesToAbort(t *testing.T) {
 	if fail == nil || fail.FailReason != "escalate_abort" {
 		t.Fatalf("fail report = %+v", fail)
 	}
+	// A-2: the terminal fail report carries the last earth critique so the
+	// owner sees WHY the forge aborted, not just the closed-set reason.
+	detail, _ := fail.Summary["detail"].(string)
+	if !strings.Contains(detail, "mock critique") {
+		t.Fatalf("fail detail missing last critique: %q (summary=%+v)", detail, fail.Summary)
+	}
+	// The escalate node surfaces the same critique for the ops trace.
+	var escalate *PhaseReport
+	for i := range control.phases {
+		if control.phases[i].Node == "escalate" {
+			escalate = &control.phases[i]
+		}
+	}
+	if escalate == nil {
+		t.Fatalf("escalate report missing")
+	}
+	if lc, _ := escalate.Summary["last_critique"].(string); !strings.Contains(lc, "mock critique") {
+		t.Fatalf("escalate last_critique missing: %+v", escalate.Summary)
+	}
 }
 
 func TestPipelineRedeliveryRecovery(t *testing.T) {

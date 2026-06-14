@@ -214,12 +214,24 @@ export function errorView(e: unknown): ErrorViewResult {
 // 非错误码的高频定稿文案（UX §5.2 尾注：与上表同源维护）
 // ---------------------------------------------------------------------------
 
-/** 锻造 failed 终态安抚（fail_reason 文案表见 lib/forge/timeline.ts FAIL_REASON_TEXT） */
-export function forgeFailedNotice(failReasonText?: string): string {
-  return failReasonText
-    ? `本次锻造失败：${failReasonText}。未扣除任何 credits，免费额度也未消耗。`
-    : "本次锻造失败。未扣除任何 credits，免费额度也未消耗。";
+/**
+ * 锻造 failed 终态安抚（fail_reason 文案表见 lib/forge/timeline.ts
+ * FAIL_REASON_TEXT）。计费说明依据本次实际持有的预留类型条件化（B-1）：
+ * - free：本炉持有首锻免费额度，失败已退回 → 仍可再次免费锻造；
+ * - paid：本炉为付费预留，失败已退回 credits。此时**不**再声称"免费额度未消耗"——
+ *   该号免费额度可能早被更早一炉用掉，旧文案会误导；
+ * - 未知（缺字段）：仅给中性的"未扣除任何 credits"，不对免费额度下断言。
+ */
+export function forgeFailedNotice(
+  failReasonText?: string,
+  reservationKind?: "free" | "paid",
+): string {
+  const head = failReasonText ? `本次锻造失败：${failReasonText}。` : "本次锻造失败。";
+  const billing =
+    reservationKind === "free"
+      ? "预留的首锻免费额度已退回，可再次免费锻造。"
+      : reservationKind === "paid"
+        ? "未扣除任何 credits——预留的额度已自动退回。"
+        : "未扣除任何 credits。";
+  return head + billing;
 }
-
-export const COPY_DOC_PENDING_CHIP = "说明文档补充中";
-export const COPY_DOC_PENDING_TOOLTIP = "文件包可正常使用，文档补齐后自动更新";

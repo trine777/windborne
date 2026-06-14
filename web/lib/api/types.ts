@@ -167,6 +167,13 @@ export interface ForgeJob {
   steps: ForgeStep[];
   skill_id?: string;
   fail_reason?: ForgeFailReason;
+  /** 用户提交的原始意图（JobView 回显，B-intent）；详情页展示用 */
+  intent_brief?: string;
+  /** 终态失败的实质说明（forge_order_loop_spec §A-2）：escalate→abort 时
+   * 携带最后一次 earth critique 摘要，告诉站主"为什么没通过" */
+  fail_detail?: string;
+  /** 本次锻造持有的计费类型 free|paid（释放后仍保留）；失败文案据此条件化（B-1） */
+  reservation_kind?: "free" | "paid";
   /** 预计等待（分钟级展示；wire 形以 codegen 为准） */
   estimated_wait?: number;
   /** 受理时刻（JobView wire 实有；已进行计时/步骤耗时基准 ✅R2-4） */

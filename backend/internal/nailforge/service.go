@@ -181,9 +181,9 @@ func NewService(deps ServiceDeps) *Service {
 // ---- acceptance (POST /v1/forge) ----
 
 type CreateForgeInput struct {
-	AccountID      string
-	IntentBrief    string
-	MaterialsRef   string
+	AccountID    string
+	IntentBrief  string
+	MaterialsRef string
 	// AttachmentDraftID binds the account's still-unbound attachments of
 	// this draft to the new forge job (forge-0008 §A).
 	AttachmentDraftID string
@@ -413,19 +413,31 @@ func (s *Service) releaseJobReservation(ctx context.Context, job ForgeJob) error
 // ---- owner reads + abandon ----
 
 type JobView struct {
-	ID              string          `json:"id"`
-	Status          string          `json:"status"`
-	Phase           string          `json:"phase,omitempty"`
-	Progress        ProgressView    `json:"progress"`
-	Steps           []StepView      `json:"steps"`
-	SkillID         string          `json:"skill_id,omitempty"`
-	FailReason      string          `json:"fail_reason,omitempty"`
-	Flags           map[string]bool      `json:"flags"`
-	AcceptanceState string               `json:"acceptance_state"`
-	EstimatedWait   int                  `json:"estimated_wait,omitempty"`
-	PendingClarify  *PendingClarifyView  `json:"pending_clarify,omitempty"`
-	Attachments     []AttachmentView     `json:"attachments,omitempty"`
-	CreatedAt       time.Time            `json:"created_at"`
+	ID       string       `json:"id"`
+	Status   string       `json:"status"`
+	Phase    string       `json:"phase,omitempty"`
+	Progress ProgressView `json:"progress"`
+	Steps    []StepView   `json:"steps"`
+	SkillID  string       `json:"skill_id,omitempty"`
+	// IntentBrief is the user's original forge intent, echoed so the
+	// detail page can show what was requested (B-intent).
+	IntentBrief string `json:"intent_brief,omitempty"`
+	FailReason  string `json:"fail_reason,omitempty"`
+	// FailDetail is the human-facing explanation surfaced on terminal
+	// failure (forge_order_loop_spec §A-2): for an escalate->abort it
+	// carries the last earth critique so the owner sees WHY the forge was
+	// rejected, not just the closed-set fail_reason code.
+	FailDetail string `json:"fail_detail,omitempty"`
+	// ReservationKind is the billing kind held for this forge
+	// (free|paid), preserved through release so the failure copy can be
+	// conditioned on whether free quota was actually consumed (B-1).
+	ReservationKind string              `json:"reservation_kind,omitempty"`
+	Flags           map[string]bool     `json:"flags"`
+	AcceptanceState string              `json:"acceptance_state"`
+	EstimatedWait   int                 `json:"estimated_wait,omitempty"`
+	PendingClarify  *PendingClarifyView `json:"pending_clarify,omitempty"`
+	Attachments     []AttachmentView    `json:"attachments,omitempty"`
+	CreatedAt       time.Time           `json:"created_at"`
 }
 
 // PendingClarifyView is the open clarify turn awaiting the owner's answer
@@ -513,7 +525,9 @@ func (s *Service) Job(ctx context.Context, accountID, id string) (JobView, error
 	}
 	view := JobView{
 		ID: job.ID, Status: job.Status, SkillID: job.SkillID,
-		FailReason: job.FailReason, CreatedAt: job.CreatedAt,
+		IntentBrief: job.IntentBrief,
+		FailReason:  job.FailReason, CreatedAt: job.CreatedAt,
+		ReservationKind: job.ReservationKind,
 		Flags:           flags,
 		AcceptanceState: defaultString(job.AcceptanceState, AcceptancePending),
 		Steps:           make([]StepView, 0, len(steps)),
@@ -523,6 +537,14 @@ func (s *Service) Job(ctx context.Context, accountID, id string) (JobView, error
 		},
 	}
 	for _, step := range steps {
+		// Surface the terminal fail detail (forge_order_loop_spec §A-2):
+		// the worker stores the last earth critique on the fail_release /
+		// escalate step summary so the owner sees why the forge aborted.
+		if step.Terminal && step.Summary != nil {
+			if d, ok := step.Summary["detail"].(string); ok && strings.TrimSpace(d) != "" {
+				view.FailDetail = d
+			}
+		}
 		view.Steps = append(view.Steps, StepView{
 			Node: step.Node, Phase: step.Phase, PhaseSeq: step.PhaseSeq,
 			State: step.State, Tokens: step.Tokens, At: step.At,
