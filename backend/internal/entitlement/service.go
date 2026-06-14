@@ -2,6 +2,8 @@ package entitlement
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"strings"
 	"time"
 
@@ -10,6 +12,28 @@ import (
 )
 
 type Clock func() time.Time
+
+// blobOpener is the read-only object-store capability the detail read
+// needs to pull the nail package's manifest.json. *objectstore.MinIO and
+// *objectstore.Memory both satisfy it (same optional-capability pattern as
+// gateway.blobStore); a store that does not implement it simply yields no
+// files (graceful: detail still resolves via asset_details + catalog).
+type blobOpener interface {
+	Open(ctx context.Context, key string) (*objectstore.Blob, error)
+}
+
+// nailPackBase is the Go-owned delivery-zip basename every nail-pack
+// asset_ref ends in (forgeworker zipFileName); its manifest.json sibling
+// lives under the same skills/<forge_id>/ prefix.
+const nailPackBase = "nail_pack.zip"
+
+// manifestBase is the Go-owned per-file manifest object basename
+// (forgeworker manifestFileName) stored alongside the delivery zip.
+const manifestBase = "manifest.json"
+
+// maxManifestBytes caps the manifest.json read (defensive: a nail package
+// is ≤24 small files, so its manifest is a few KiB).
+const maxManifestBytes = 1 << 20
 
 // CommerceOrders is the by-id read used for the 202-vs-403
 // disambiguation (✅O6: commerce GET /internal/orders/by-asset).
@@ -204,10 +228,77 @@ func (s *Service) AssetDetailFor(ctx context.Context, accountID, assetRef string
 	if !ok {
 		// Entitled but no form filled (purchased asset): a minimal
 		// detail keyed by the asset_ref still resolves.
-		return AssetDetail{AccountID: accountID, AssetRef: assetRef, GrantedAt: ent.GrantedAt}, nil
+		detail = AssetDetail{AccountID: accountID, AssetRef: assetRef}
 	}
 	detail.GrantedAt = ent.GrantedAt
+	// Surface the real per-file listing from the nail package manifest
+	// when the asset is a nail pack; nil for non-nail bundles (the
+	// frontend falls back to the standardized structure description).
+	detail.Files = s.manifestFiles(ctx, assetRef)
 	return detail, nil
+}
+
+// manifestFiles reads the Go-owned manifest.json sibling of a nail-pack
+// asset_ref and returns its files[] (the exact listing forgeworker landed,
+// not recomputed). It degrades to nil — never an error — for every
+// non-fatal case: the ref is not a nail pack, the store lacks the read
+// capability, the object is absent (purchased non-nail bundle / older
+// pack), the body is unreadable, or the JSON is malformed. The owner
+// authorization has already been enforced by the caller.
+func (s *Service) manifestFiles(ctx context.Context, assetRef string) []AssetFile {
+	key, ok := manifestObjectKey(assetRef)
+	if !ok {
+		return nil
+	}
+	opener, ok := s.store.(blobOpener)
+	if !ok {
+		return nil
+	}
+	blob, err := opener.Open(ctx, key)
+	if err != nil {
+		return nil
+	}
+	defer blob.Close()
+	data, err := io.ReadAll(io.LimitReader(blob, maxManifestBytes))
+	if err != nil {
+		return nil
+	}
+	var parsed struct {
+		Files []struct {
+			Path   string `json:"path"`
+			Bytes  int64  `json:"bytes"`
+			SHA256 string `json:"sha256"`
+			Mode   string `json:"mode"`
+			Role   string `json:"role"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil
+	}
+	files := make([]AssetFile, 0, len(parsed.Files))
+	for _, f := range parsed.Files {
+		if f.Path == "" {
+			continue
+		}
+		files = append(files, AssetFile{
+			Path: f.Path, Bytes: f.Bytes, SHA256: f.SHA256, Mode: f.Mode, Role: f.Role,
+		})
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	return files
+}
+
+// manifestObjectKey derives the manifest.json object key from a nail-pack
+// asset_ref (skills/<forge_id>/nail_pack.zip → skills/<forge_id>/manifest.json).
+// ok=false when the ref is not a nail_pack.zip artifact, so non-nail
+// assets never trigger a spurious object read.
+func manifestObjectKey(assetRef string) (string, bool) {
+	if !strings.HasSuffix(assetRef, "/"+nailPackBase) {
+		return "", false
+	}
+	return strings.TrimSuffix(assetRef, nailPackBase) + manifestBase, true
 }
 
 func (s *Service) ListEntitlements(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]Entitlement, error) {

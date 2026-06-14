@@ -474,11 +474,32 @@ const meHandlers = [
     if (!owned) {
       return err("AssetNotEntitled", "no active entitlement for this asset", 403);
     }
+    // nail 包资产（asset_ref 形如 skills/<id>/nail_pack.zip）透出真实逐文件清单
+    // manifest.files[]（后端 entitlement 读对象存储 manifest.json sibling）；
+    // 非 nail 包资产省略 manifest，前端回落标准化结构描述。
+    const manifest = assetRef.endsWith("/nail_pack.zip")
+      ? {
+          manifest: {
+            // 真实 files[] 仅含 LLM 产出文件；manifest.json / nail_pack.zip 为
+            // 生成器自有，buildManifest 不计入（forgeworker invalidPackagePath）。
+            files: [
+              { path: "SKILL.md", bytes: 4096, sha256: "a".repeat(64) },
+              { path: "AGENTS.md", bytes: 2048, sha256: "b".repeat(64) },
+              { path: "README.md", bytes: 1536, sha256: "c".repeat(64), role: "doc" },
+            ],
+          },
+        }
+      : {};
     const detail = mockStore.assetDetails.get(assetRef);
     if (!detail) {
-      return HttpResponse.json({ asset_ref: assetRef, tags: [], granted_at: owned.granted_at });
+      return HttpResponse.json({
+        asset_ref: assetRef,
+        tags: [],
+        granted_at: owned.granted_at,
+        ...manifest,
+      });
     }
-    return HttpResponse.json({ ...detail, granted_at: owned.granted_at });
+    return HttpResponse.json({ ...detail, granted_at: owned.granted_at, ...manifest });
   }),
 
   http.get("/me/library", async ({ request }) => {

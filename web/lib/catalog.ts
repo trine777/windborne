@@ -39,8 +39,9 @@ export const NAIL_PACK_CONTENTS: readonly string[] = [
  * manifest.json 为生成器自有的文件清单/授权元数据，nail_pack.zip 为交付单体。
  *
  * 注：这里是「标准化命名/类型」描述，对所有锻成钉通用且为真；逐文件精确清单
- * （manifest.files[]：path/bytes/sha256）当前 /me/library/detail 未透出（仅返回
- * asset_details 表单字段），如需精确展示需后端在该响应补 manifest。
+ * （manifest.files[]：path/bytes/sha256）已由 /me/library/detail 透出（entitlement
+ * 读对象存储 manifest.json sibling）。本常量现仅作降级兜底：非 nail 包资产或
+ * 旧包（无 manifest 对象）时，详情页 AssetContents 回落到这套标准化结构描述。
  */
 export const NAIL_STANDARD_CONTENTS: readonly string[] = [
   "SKILL.md — 任务契约（这颗钉的能力说明书 / agent-skills 入口，必备）",

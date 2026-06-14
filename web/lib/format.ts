@@ -78,3 +78,26 @@ export function formatDelta(delta: number): string {
   const sign = delta >= 0 ? "+" : "−";
   return `${sign}${Math.abs(delta).toLocaleString("en-US")}c`;
 }
+
+/**
+ * 人类可读字节数（资产内容物清单文件大小）：1024 进制（B/KB/MB），<1KB 整数 B，
+ * 其余保留一位小数去尾零。负值/NaN 兜底原样 0 B。
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const rounded = value < 10 ? value.toFixed(1) : value.toFixed(0);
+  return `${rounded.replace(/\.0$/, "")} ${units[unit]}`;
+}
+
+/** sha256 截断展示（内容物清单：前 12 位 + 省略号；完整值供复制） */
+export function shortHash(hash: string, len = 12): string {
+  return hash.length > len ? `${hash.slice(0, len)}…` : hash;
+}

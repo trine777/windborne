@@ -69,6 +69,23 @@ type AssetDetail struct {
 	// GrantedAt is the entitlement grant time, populated transiently for
 	// the detail read (not an asset_details column).
 	GrantedAt time.Time
+
+	// Files is the real per-file content listing read transiently from the
+	// nail package's Go-owned manifest.json sibling object (not an
+	// asset_details column); nil when the asset has no nail manifest
+	// (purchased non-nail bundles) or the object store is unreachable.
+	Files []AssetFile
+}
+
+// AssetFile is one manifest.files[] entry (forgeworker buildManifest
+// §11.3): the real path/bytes/sha256 of a single file inside the nail
+// package. mode/role are surfaced only when the manifest carries them.
+type AssetFile struct {
+	Path   string
+	Bytes  int64
+	SHA256 string
+	Mode   string
+	Role   string
 }
 
 // DownloadPendingRetryAfter is the 202 grant-in-flight retry hint

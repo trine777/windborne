@@ -435,6 +435,7 @@ skills/<forge_id>/            ← MinIO 前缀（= 解包后的项目文件夹�
 - **逐文件落对象** `skills/<id>/<path>`（按扩展名 content-type）+ `manifest.json` + **`nail_pack.zip`**（archive/zip，固定时间戳保证可重放，含 manifest + 全部文件）。
 - **artifact_ref 改指 zip**：`skills/<id>/bundle.json` → `skills/<id>/nail_pack.zip`；bundle.json 退役不再写。entitlement 买家下载与 owner 下载契约**外形不变**（单 URL = 整包 zip，最贴现状）；water 成功后重打 zip（含 README）+ manifest 更新，同 key 覆盖，artifact_ref 不变。
 - 兼容：既有已落 bundle.json 的 skill 行不迁移（artifact_ref 仍指旧对象，Head/签名照常）；新锻一律包形态。单文件↔包兼容策略登记 OPEN_ISSUES 演进 TBD。
+- **manifest.files[] 读取路径（资产库内容物清单读面）**：`manifest.json` 既随 zip 内嵌，也**独立落对象** `skills/<id>/manifest.json`（§11.5 首条），且其 `files[]` 完整随 `skills.manifest` jsonb 入 nailforge 库（控制面 engrave 上报 SkillPayload.Manifest）。资产库详情页要展示**逐文件真实清单**时，**entitlement `/internal/assets` 直接读对象存储的 `manifest.json` sibling**（由 `asset_ref` = `skills/<id>/nail_pack.zip` 派生 `skills/<id>/manifest.json` key），解析 `files[]` 透出——复用锻造时已生成的清单，**不重算 sha256、不解 zip**。选此路（对象存储读）而非读 nailforge `skills.manifest`：entitlement 与 nailforge 跨域、entitlement 已持有对象存储句柄，零跨服务调用、零迁移；owner/buyer 同源（artifact_ref 即 canonical asset_ref，二者 sibling 对象都在）。无 manifest 对象（非 nail 包 / 旧 bundle.json 包）→ 优雅省略，不报错。
 
 ### 11.6 既有契约在包内的落点
 

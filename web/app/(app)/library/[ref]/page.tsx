@@ -15,9 +15,9 @@ import {
   MARKET_STATUS_NOTE,
   NAIL_PACK_PRODUCT_ID,
   assetCategoryLabel,
-  assetContents,
   libraryItemView,
 } from "@/lib/catalog";
+import { AssetContents } from "@/components/library/AssetContents";
 import { errorView } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import { qk } from "@/lib/query/keys";
@@ -163,18 +163,11 @@ export default function AssetDetailPage() {
             </div>
           ) : null}
 
-          {/* 内容物清单：按 asset 派生（catalog.assetContents）——成套包=认知原子论
-              文档集；锻成/资产化的钉=NailForge 标准化 nail 包结构（SKILL.md/AGENTS.md/
-              README.md/manifest.json，每颗钉通用且为真）。逐文件精确清单需后端透出
-              manifest.files[]（当前 /me/library/detail 未返回）。 */}
-          <div className="flex flex-col gap-1 border-t border-[var(--ws-line)] pt-4">
-            <span className="text-xs text-[var(--ws-ink-faint)]">内容物清单</span>
-            <ul className="flex flex-col gap-0.5 text-sm text-[var(--ws-ink-soft)]">
-              {assetContents(fallback).map((line) => (
-                <li key={line}>· {line}</li>
-              ))}
-            </ul>
-          </div>
+          {/* 内容物清单：优先渲染后端透出的真实逐文件清单（manifest.files[]：
+              path/bytes/sha256，来源 = 锻造时 forgeworker 落库的 manifest.json，
+              entitlement /internal/assets 读对象存储 sibling 透出）。无 files[]
+              （非 nail 包资产 / 旧包）→ 优雅降级到 catalog 标准化结构描述。 */}
+          <AssetContents manifestFiles={detail?.manifest?.files} fallbackView={fallback} />
 
           <dl className="grid grid-cols-1 gap-2 border-t border-[var(--ws-line)] pt-4 text-xs sm:grid-cols-2">
             <div className="flex flex-col gap-1">
