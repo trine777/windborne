@@ -4,7 +4,7 @@ exports[`C2 errorView O4 全码映射 > O4 闭集全码 → {message, action} �
 {
   "AccountSuspended": {
     "action": {
-      "href": "mailto:qq5721108@gmail.com",
+      "href": "mailto:support@windborneos.com",
       "kind": "contact",
       "label": "联系站主",
     },
@@ -12,7 +12,7 @@ exports[`C2 errorView O4 全码映射 > O4 闭集全码 → {message, action} �
   },
   "AssetGone": {
     "action": {
-      "href": "mailto:qq5721108@gmail.com",
+      "href": "mailto:support@windborneos.com",
       "kind": "contact",
       "label": "联系站主",
     },
