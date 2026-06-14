@@ -128,6 +128,8 @@ type Config struct {
 	MaterialLimit               int
 	AutoAdjustMax               int
 	GranularityLintEnabled      bool
+	FireAtomicEnabled           bool // 火升级:多步原子 fire(不一次喷)
+	FirePlanRetry               int  // fire 原子计划自重规划上限
 	// Decomposition tier billing + selection gate (forge_order_loop_spec
 	// §13.4). DecompEnabled gates the whole feature (false = legacy single
 	// 500 forge, no gate). DecompPackagesPerUnit packages map to one 500
@@ -263,6 +265,8 @@ func Load(service ServiceName) (Config, error) {
 		MaterialLimit:               intEnv("FORGE_MATERIAL_LIMIT", 20),
 		AutoAdjustMax:               intEnv("AUTO_ADJUST_MAX", 2),
 		GranularityLintEnabled:      boolEnv("FORGE_GRANULARITY_LINT", true),
+		FireAtomicEnabled:           boolEnv("FORGE_FIRE_ATOMIC", false),
+		FirePlanRetry:               intEnv("FIRE_PLAN_RETRY", 2),
 		DecompEnabled:               boolEnv("FORGE_DECOMP_ENABLED", true),
 		DecompPackagesPerUnit:       intEnv("FORGE_DECOMP_PACKAGES_PER_UNIT", 5),
 		DecompMaxUnits:              intEnv("FORGE_DECOMP_MAX_UNITS", 3),

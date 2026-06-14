@@ -61,6 +61,15 @@ type PipelineConfig struct {
 	// tokens. Default false in unit doubles keeps legacy traces; the
 	// worker enables it from FORGE_GRANULARITY_LINT (default true).
 	GranularityLintEnabled bool
+	// FireAtomicEnabled gates the multi-step atomic fire (站主 2026-06-15
+	// 火升级:不一次喷):when on, fire is plan -> per-atom emit -> assemble
+	// (fire_atomic.go) instead of one llmPhase call, so the nail is forged
+	// atom-by-atom and the atom plan is deterministically granularity-linted
+	// (computable). Off (default) keeps the legacy single-shot fire.
+	// FirePlanRetry caps the fire-plan self-replan rounds when the structured
+	// atom plan fails the granularity lint (0 -> 2).
+	FireAtomicEnabled bool
+	FirePlanRetry     int
 }
 
 // Pipeline executes a single forge job end-to-end. It is stateless across
@@ -376,7 +385,12 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	passed := false
 	critique := ""
 	for attempt := 0; attempt <= p.Cfg.MaxReforge; attempt++ {
-		fireOut, err = p.llmPhase(ctx, r, "fire", "forging", FlagForged, p.firePrompt(r, windOut, materialsCtx, attempt, critique))
+		if p.Cfg.FireAtomicEnabled {
+			// 火升级:不一次喷——plan → 逐原子产出 → 组装(fire_atomic.go)。
+			fireOut, err = p.fireAtomic(ctx, r, windOut, materialsCtx, attempt, critique, log)
+		} else {
+			fireOut, err = p.llmPhase(ctx, r, "fire", "forging", FlagForged, p.firePrompt(r, windOut, materialsCtx, attempt, critique))
+		}
 		if err != nil {
 			return p.fail(ctx, r, "fire", "forging", "fire_failed", err, log)
 		}

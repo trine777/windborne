@@ -119,6 +119,8 @@ func run() error {
 			MaterialLimit:          cfg.MaterialLimit,
 			AutoAdjustMax:          cfg.AutoAdjustMax,
 			GranularityLintEnabled: cfg.GranularityLintEnabled,
+			FireAtomicEnabled:      cfg.FireAtomicEnabled,
+			FirePlanRetry:          cfg.FirePlanRetry,
 			DecompEnabled:          cfg.DecompEnabled,
 			DecompPackagesPerUnit:  cfg.DecompPackagesPerUnit,
 			DecompMaxUnits:         cfg.DecompMaxUnits,
