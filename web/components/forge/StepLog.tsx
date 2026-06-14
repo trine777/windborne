@@ -18,12 +18,14 @@ import {
   elapsedClock,
   stepClock,
   stepDuration,
-  stepNodeLabel,
+  stepNodeView,
 } from "@/lib/forge/timeline";
 
 interface StepRow {
   key: string;
   label: string;
+  /** 节点一句简述（细粒度节点表命中时有；粗粒度回落/合成行无） */
+  brief?: string;
   state: "ok" | "error" | "live";
   /** 本地时钟（ok/error 行） */
   clock: string | null;
@@ -48,10 +50,12 @@ function buildRows(job: ForgeJob): StepRow[] {
 
   const steps = job.steps ?? [];
   steps.forEach((s: ForgeStep, i: number) => {
-    const label =
-      stepNodeLabel(typeof s.node === "string" ? s.node : undefined) ??
-      stepNodeLabel(typeof s.phase === "string" ? s.phase : undefined);
-    if (!label) return;
+    const view = stepNodeView(
+      typeof s.node === "string" ? s.node : undefined,
+      typeof s.phase === "string" ? s.phase : undefined,
+    );
+    if (!view) return;
+    const { label, brief } = view;
     const at = parseAt(typeof s.at === "string" ? s.at : undefined);
     const isLast = i === steps.length - 1;
     if (s.state === "started") {
@@ -60,6 +64,7 @@ function buildRows(job: ForgeJob): StepRow[] {
         rows.push({
           key: `step_${i}`,
           label,
+          brief,
           state: "live",
           clock: null,
           duration: null,
@@ -73,6 +78,7 @@ function buildRows(job: ForgeJob): StepRow[] {
     rows.push({
       key: `step_${i}`,
       label,
+      brief,
       state: s.state,
       clock: stepClock(typeof s.at === "string" ? s.at : undefined),
       duration:
@@ -172,21 +178,30 @@ export function StepLog({ job }: { job: ForgeJob }) {
                 >
                   {g.glyph}
                 </span>
-                <span
-                  className="min-w-0 flex-1 truncate"
-                  style={{
-                    color:
-                      row.state === "live" ? "var(--ws-accent)" : "var(--ws-ink)",
-                  }}
-                >
-                  {row.label}
-                  <span className="sr-only">
-                    {row.state === "live"
-                      ? "，进行中"
-                      : row.state === "error"
-                        ? "，出错"
-                        : "，完成"}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span
+                    className="truncate"
+                    style={{
+                      color:
+                        row.state === "live"
+                          ? "var(--ws-accent)"
+                          : "var(--ws-ink)",
+                    }}
+                  >
+                    {row.label}
+                    <span className="sr-only">
+                      {row.state === "live"
+                        ? "，进行中"
+                        : row.state === "error"
+                          ? "，出错"
+                          : "，完成"}
+                    </span>
                   </span>
+                  {row.brief ? (
+                    <span className="truncate text-xs text-[var(--ws-ink-faint)]">
+                      {row.brief}
+                    </span>
+                  ) : null}
                 </span>
                 {row.state === "live" ? (
                   // 秒级跳动 = 活感来源（K4：非动画动效源）

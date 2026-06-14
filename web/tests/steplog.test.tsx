@@ -26,8 +26,8 @@ describe("R2-4 StepLog 步骤流水", () => {
     };
     const { container } = render(<StepLog job={job} />);
     const text = container.textContent ?? "";
-    expect(text).toContain("解析，完成");
-    expect(text).toContain("锻造，完成");
+    expect(text).toContain("解析意图，完成");
+    expect(text).toContain("锻造成型，完成");
     expect(screen.getByText("42s")).toBeTruthy();
     expect(screen.getByText("3m12s")).toBeTruthy();
     // 总计时 = 末步 - created_at = 234s → 03:54（静止「共」）
@@ -70,6 +70,40 @@ describe("R2-4 StepLog 步骤流水", () => {
     };
     const r2 = render(<StepLog job={failed} />);
     expect(r2.getByText("✕")).toBeTruthy();
+  });
+
+  it("逐节点独立标签 + 简述：wind/materials/confirm 不再坍缩成同一句「解析」", () => {
+    // 站主线上反馈：clarifying 阶段的 wind/materials/confirm 三步以前都显示
+    // 「解析，完成」；现在每个节点各有独立中文标签与简述。
+    const job: ForgeJob = {
+      id: "j7",
+      status: "done",
+      created_at: T0,
+      steps: [
+        { node: "wind", phase: "clarifying", state: "ok", at: at(5) },
+        { node: "materials", phase: "clarifying", state: "ok", at: at(9) },
+        { node: "confirm", phase: "clarifying", state: "ok", at: at(14) },
+        { node: "fire", phase: "forging", state: "ok", at: at(60) },
+        { node: "earth", phase: "auditing", state: "ok", at: at(90) },
+        { node: "engrave", phase: "forging", state: "ok", at: at(95) },
+        { node: "water", phase: "documenting", state: "ok", at: at(110) },
+      ],
+    };
+    const { container } = render(<StepLog job={job} />);
+    const labels = Array.from(container.querySelectorAll("li")).map(
+      (li) => li.querySelector("span.truncate")?.textContent ?? "",
+    );
+    expect(labels).toEqual([
+      "解析意图，完成",
+      "取原料，完成",
+      "确认方案，完成",
+      "锻造成型，完成",
+      "质量审查，完成",
+      "铭刻落档，完成",
+      "撰写说明，完成",
+    ]);
+    // 简述同行可见（取原料一句为例）
+    expect(screen.getByText("从原料场检索相关素材")).toBeTruthy();
   });
 
   it("未知 node/phase 跳过（M7）；steps 空且无 created_at → null", () => {

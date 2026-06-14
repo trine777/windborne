@@ -163,6 +163,45 @@ export const STEP_STATE_TEXT: Record<string, string> = {
   error: "出错",
 };
 
+/**
+ * 流水节点逐节点中文标签 + 一句简述（站主线上反馈：步骤流以前对 wire 的
+ * 12 个节点只认 domain 五器官，wind/materials/confirm 都落在 phase=clarifying
+ * 上而坍缩成同一句「解析」——站主看不出每步在做什么）。
+ * 这里给每个 wire 节点一个有意义的展示文案；StepLog 优先按 node 命中本表，
+ * 命中不了再回落 stepNodeLabel(node/phase) 的粗粒度六节点名（无简述）。
+ * wire 节点闭集见 backend/internal/nailforge/domain.go（NodeWind…NodeFailRelease）。
+ * 文案面向用户、不泄露内部实现：不出现 RAG/LLM/token/commit 等字样。
+ */
+export const STEP_NODE_DETAIL: Record<string, { label: string; brief: string }> = {
+  wind: { label: "解析意图", brief: "梳理你的需求，规划锻造方案" },
+  materials: { label: "取原料", brief: "从原料场检索相关素材" },
+  clarify: { label: "等待澄清", brief: "需要你补充一点信息再继续" },
+  confirm: { label: "确认方案", brief: "核定方案并判断原料是否充分" },
+  reserve: { label: "预留额度", brief: "锁定本次锻造所需额度" },
+  fire: { label: "锻造成型", brief: "依据原料锻造技能内容" },
+  lint: { label: "结构校验", brief: "检查符号图例与文件完整性" },
+  earth: { label: "质量审查", brief: "审查内容是否合规达标" },
+  engrave: { label: "铭刻落档", brief: "封装技能包并归档" },
+  water: { label: "撰写说明", brief: "生成面向人的使用文档" },
+  void: { label: "沉淀收尾", brief: "结束前的收尾沉淀" },
+  escalate: { label: "复核裁夺", brief: "多次未达标，转交人工裁夺" },
+};
+
+/**
+ * 步骤行展示（label + 可选简述）：先按细粒度节点表命中（每个 wire 节点独立
+ * 文案，解决坍缩成「解析」），命中不了回落粗粒度六节点名（node→domain/id、
+ * 再 phase），仍无则返回 null 由调用方跳过该行。fail_release 等无映射节点
+ * 维持「跳过」语义（终态由失败/取消面板单独承载文案）。
+ */
+export function stepNodeView(
+  node?: string,
+  phase?: string,
+): { label: string; brief?: string } | null {
+  if (node && STEP_NODE_DETAIL[node]) return STEP_NODE_DETAIL[node];
+  const label = stepNodeLabel(node) ?? stepNodeLabel(phase);
+  return label ? { label } : null;
+}
+
 // ---------------------------------------------------------------------------
 // 步骤流时间工具（✅R2-4 步骤流升级：steps[].at / created_at 推导，单源禁散写）
 // ---------------------------------------------------------------------------
