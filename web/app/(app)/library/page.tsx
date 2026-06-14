@@ -16,9 +16,9 @@ import { formatDate } from "@/lib/format";
 import {
   MARKET_STATUS_LABEL,
   NAIL_PACK_PRODUCT_ID,
-  assetContents,
   libraryItemView,
 } from "@/lib/catalog";
+import { LibraryInlineContents } from "@/components/library/LibraryInlineContents";
 import {
   useAssetDownload,
   type DownloadState,
@@ -162,18 +162,8 @@ function LibraryRow({ item }: { item: LibraryItem }) {
             查看详情 →
           </Link>
         </span>
-        {/* 资产内容物行内展开——不跳销售页（站主反馈 2026-06-12）。清单按 asset
-            派生：成套包=认知原子论文档集，锻成钉=NailForge 标准化 nail 包结构。 */}
-        <details className="text-xs">
-          <summary className="cursor-pointer text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
-            内容物清单
-          </summary>
-          <ul className="mt-1 flex flex-col gap-0.5 text-[var(--ws-ink-soft)]">
-            {assetContents(view).map((line) => (
-              <li key={line}>· {line}</li>
-            ))}
-          </ul>
-        </details>
+        {/* 展开时懒加载 detail API 的 manifest.files[]，与详情页 AssetContents 同源 */}
+        <LibraryInlineContents assetRef={item.asset_ref} fallbackView={view} />
         {state.phase === "denied" ? (
           <Link
             href={`/buy/${NAIL_PACK_PRODUCT_ID}`}

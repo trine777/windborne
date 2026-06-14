@@ -113,9 +113,14 @@ describe("C6 catalog 构建时商品配置", () => {
 });
 
 describe("C6 catalog 资产内容物清单（站主反馈 2026-06-14）", () => {
-  it("libraryItemView：nail_pack 形 → 成套包；其余 → 末段文件名去扩展名", () => {
+  it("libraryItemView：购买成套包 → isNailPack；锻成钉 nail_pack.zip 不误判", () => {
     expect(libraryItemView("nail_packs/cognitive_atomism_v1.zip").isNailPack).toBe(true);
     expect(libraryItemView("assets/nail-pack-x").isNailPack).toBe(true);
+    const forged = libraryItemView(
+      "skills/f8879e2c-377c-4ac0-badc-a2232f5be44d/nail_pack.zip",
+    );
+    expect(forged.isNailPack).toBe(false);
+    expect(forged.title).toBe("nail_pack");
     const skill = libraryItemView("skills/ppt-deck-builder.tar.gz");
     expect(skill.isNailPack).toBe(false);
     expect(skill.title).toBe("ppt-deck-builder");
@@ -124,7 +129,12 @@ describe("C6 catalog 资产内容物清单（站主反馈 2026-06-14）", () => 
   it("assetContents：成套包用认知原子论文档集，锻成钉用 NailForge 标准化结构", () => {
     // 购买所得的认知原子论成套包 → 其真实内容
     expect(assetContents(libraryItemView("nail_packs/x.zip"))).toBe(NAIL_PACK_CONTENTS);
-    // 锻成/资产化的钉 → 标准化 nail 包结构，而非写死认知原子论
+    // 锻成钉（含 skills/*/nail_pack.zip）→ 标准化 nail 包结构，而非认知原子论
+    const forgedZip = assetContents(
+      libraryItemView("skills/f8879e2c-377c-4ac0-badc-a2232f5be44d/nail_pack.zip"),
+    );
+    expect(forgedZip).toBe(NAIL_STANDARD_CONTENTS);
+    expect(forgedZip.join("\n")).not.toMatch(/认知原子论/);
     const forged = assetContents(libraryItemView("skills/ppt.tar.gz"));
     expect(forged).toBe(NAIL_STANDARD_CONTENTS);
     expect(forged.join("\n")).not.toMatch(/认知原子论/);

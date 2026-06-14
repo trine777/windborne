@@ -89,12 +89,27 @@ export function assetCategoryLabel(category?: string): string {
 }
 
 /**
+ * 购买所得的认知原子论成套包（commerce nail_pack SKU），非 NailForge 锻成钉。
+ * 锻成钉交付物固定为 `skills/<forge_id>/nail_pack.zip`——虽文件名含 nail_pack，
+ * 但内容 = SKILL.md/AGENTS.md 等，绝不应走认知原子论 36 份 md 兜底。
+ */
+export function isPurchasedNailPack(assetRef: string): boolean {
+  if (/^skills\/[^/]+\/nail_pack\.zip$/i.test(assetRef)) {
+    return false;
+  }
+  if (assetRef.startsWith("nail_packs/")) {
+    return true;
+  }
+  return /nail[-_]pack/i.test(assetRef);
+}
+
+/**
  * asset_ref → 资产库展示视图（✅R3-UX1：友好标题，v0.2 无 BFF 关联的前端兜底单源）。
- * nail_pack 形（`nail_packs/...` 或含 nail-pack/nail_pack）→ 商品名 + 定位句；
- * 其余取末段文件名去扩展名。真实标题来源（BFF 关联 grant→order→product）为 P1。
+ * 购买成套包（nail_packs/... 等）→ 商品名 + 定位句；锻成钉 skills/<forge_id>/nail_pack.zip
+ * 与其余资产 → 末段文件名去扩展名。真实标题来源（BFF 关联 grant→order→product）为 P1。
  */
 export function libraryItemView(assetRef: string): LibraryItemView {
-  if (assetRef.startsWith("nail_packs/") || /nail[-_]pack/i.test(assetRef)) {
+  if (isPurchasedNailPack(assetRef)) {
     return {
       title: "成套钉装文件包",
       subtitle: NAIL_PACK_POSITIONING,

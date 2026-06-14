@@ -58,20 +58,35 @@ function FileRow({ file }: { file: AssetFile }) {
 export function AssetContents({
   manifestFiles,
   fallbackView,
+  /** 列表页 <details> 内联：省略顶栏标题与分隔线，由外层 summary 承担 */
+  compact,
 }: {
   manifestFiles?: AssetFile[];
   fallbackView: LibraryItemView;
+  compact?: boolean;
 }) {
   const hasReal = Array.isArray(manifestFiles) && manifestFiles.length > 0;
 
   return (
-    <div className="flex flex-col gap-1 border-t border-[var(--ws-line)] pt-4">
-      <span className="flex items-center justify-between text-xs text-[var(--ws-ink-faint)]">
-        内容物清单
-        {hasReal ? (
-          <span className="ws-mono tabular-nums">{manifestFiles!.length} 个文件</span>
-        ) : null}
-      </span>
+    <div
+      className={
+        compact
+          ? "mt-1 flex flex-col gap-1"
+          : "flex flex-col gap-1 border-t border-[var(--ws-line)] pt-4"
+      }
+    >
+      {!compact ? (
+        <span className="flex items-center justify-between text-xs text-[var(--ws-ink-faint)]">
+          内容物清单
+          {hasReal ? (
+            <span className="ws-mono tabular-nums">{manifestFiles!.length} 个文件</span>
+          ) : null}
+        </span>
+      ) : hasReal ? (
+        <span className="ws-mono text-xs tabular-nums text-[var(--ws-ink-faint)]">
+          {manifestFiles!.length} 个文件
+        </span>
+      ) : null}
       {hasReal ? (
         <ul className="flex flex-col text-sm">
           {manifestFiles!.map((f) => (

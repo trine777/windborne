@@ -33,9 +33,13 @@ describe("shortHash sha256 截断", () => {
 });
 
 describe("AssetContents 内容物清单", () => {
-  // 非 nail_pack 形 ref → libraryItemView.isNailPack=false → 降级到
-  // NAIL_STANDARD_CONTENTS（nail_pack 形会被归为「成套包」走另一套兜底）。
-  const fallback = libraryItemView("skills/parser.tar.gz");
+  const forgedNail = libraryItemView(
+    "skills/f8879e2c-377c-4ac0-badc-a2232f5be44d/nail_pack.zip",
+  );
+
+  it("锻成钉 nail_pack.zip 不误判 isNailPack", () => {
+    expect(forgedNail.isNailPack).toBe(false);
+  });
 
   it("有 manifest.files[]：渲染真实逐文件清单（路径+大小+sha256 截断）", () => {
     const files = [
@@ -43,7 +47,7 @@ describe("AssetContents 内容物清单", () => {
       { path: "AGENTS.md", bytes: 2048, sha256: "b".repeat(64) },
     ];
     const { container } = render(
-      <AssetContents manifestFiles={files} fallbackView={fallback} />,
+      <AssetContents manifestFiles={files} fallbackView={forgedNail} />,
     );
     const text = container.textContent ?? "";
     expect(text).toContain("SKILL.md");
@@ -62,7 +66,7 @@ describe("AssetContents 内容物清单", () => {
 
   it("无 files[]：优雅降级到标准化结构描述", () => {
     const { container } = render(
-      <AssetContents manifestFiles={undefined} fallbackView={fallback} />,
+      <AssetContents manifestFiles={undefined} fallbackView={forgedNail} />,
     );
     const text = container.textContent ?? "";
     expect(text).toContain(NAIL_STANDARD_CONTENTS[0]);
@@ -71,7 +75,7 @@ describe("AssetContents 内容物清单", () => {
 
   it("files[] 为空数组：同样降级（不报错）", () => {
     const { container } = render(
-      <AssetContents manifestFiles={[]} fallbackView={fallback} />,
+      <AssetContents manifestFiles={[]} fallbackView={forgedNail} />,
     );
     expect(container.textContent ?? "").toContain(NAIL_STANDARD_CONTENTS[0]);
   });
