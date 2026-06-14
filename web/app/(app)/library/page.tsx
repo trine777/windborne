@@ -15,8 +15,8 @@ import { qk } from "@/lib/query/keys";
 import { formatDate } from "@/lib/format";
 import {
   MARKET_STATUS_LABEL,
-  NAIL_PACK_CONTENTS,
   NAIL_PACK_PRODUCT_ID,
+  assetContents,
   libraryItemView,
 } from "@/lib/catalog";
 import {
@@ -146,10 +146,9 @@ function LibraryRow({ item }: { item: LibraryItem }) {
               {title}
             </Link>
           </span>
-          {/* 市场化占位标注（本期不开发上架售卖） */}
-          <Chip tone="neutral" title={MARKET_STATUS_LABEL}>
-            {MARKET_STATUS_LABEL}
-          </Chip>
+          {/* 市场化占位标注（本期不开发上架售卖）。标签即全文，不再传 title——
+              否则 Chip 会再渲染一份 sr-only「（市场化 · 敬请期待）」造成重复。 */}
+          <Chip tone="neutral">{MARKET_STATUS_LABEL}</Chip>
         </span>
         {subtitle ? (
           <span className="text-xs text-[var(--ws-ink-soft)]">{subtitle}</span>
@@ -163,19 +162,18 @@ function LibraryRow({ item }: { item: LibraryItem }) {
             查看详情 →
           </Link>
         </span>
-        {/* 已购资产的内容物行内展开——不跳销售页（站主反馈 2026-06-12） */}
-        {view.isNailPack ? (
-          <details className="text-xs">
-            <summary className="cursor-pointer text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
-              内容物清单
-            </summary>
-            <ul className="mt-1 flex flex-col gap-0.5 text-[var(--ws-ink-soft)]">
-              {NAIL_PACK_CONTENTS.map((line) => (
-                <li key={line}>· {line}</li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
+        {/* 资产内容物行内展开——不跳销售页（站主反馈 2026-06-12）。清单按 asset
+            派生：成套包=认知原子论文档集，锻成钉=NailForge 标准化 nail 包结构。 */}
+        <details className="text-xs">
+          <summary className="cursor-pointer text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
+            内容物清单
+          </summary>
+          <ul className="mt-1 flex flex-col gap-0.5 text-[var(--ws-ink-soft)]">
+            {assetContents(view).map((line) => (
+              <li key={line}>· {line}</li>
+            ))}
+          </ul>
+        </details>
         {state.phase === "denied" ? (
           <Link
             href={`/buy/${NAIL_PACK_PRODUCT_ID}`}

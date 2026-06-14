@@ -15,6 +15,7 @@ import {
   MARKET_STATUS_NOTE,
   NAIL_PACK_PRODUCT_ID,
   assetCategoryLabel,
+  assetContents,
   libraryItemView,
 } from "@/lib/catalog";
 import { errorView } from "@/lib/errors";
@@ -115,9 +116,9 @@ export default function AssetDetailPage() {
               <h1 className="text-2xl">{title}</h1>
               <span className="flex flex-wrap items-center gap-2">
                 <Chip tone="info">{assetCategoryLabel(detail?.category)}</Chip>
-                <Chip tone="neutral" title={MARKET_STATUS_LABEL}>
-                  {MARKET_STATUS_LABEL}
-                </Chip>
+                {/* 标签即全文，不传 title——否则 Chip 会再渲染一份 sr-only
+                    「（市场化 · 敬请期待）」造成重复显示。 */}
+                <Chip tone="neutral">{MARKET_STATUS_LABEL}</Chip>
               </span>
             </div>
             <Button
@@ -161,6 +162,19 @@ export default function AssetDetailPage() {
               <p className="text-sm text-[var(--ws-ink-soft)]">{detail.positioning}</p>
             </div>
           ) : null}
+
+          {/* 内容物清单：按 asset 派生（catalog.assetContents）——成套包=认知原子论
+              文档集；锻成/资产化的钉=NailForge 标准化 nail 包结构（SKILL.md/AGENTS.md/
+              README.md/manifest.json，每颗钉通用且为真）。逐文件精确清单需后端透出
+              manifest.files[]（当前 /me/library/detail 未返回）。 */}
+          <div className="flex flex-col gap-1 border-t border-[var(--ws-line)] pt-4">
+            <span className="text-xs text-[var(--ws-ink-faint)]">内容物清单</span>
+            <ul className="flex flex-col gap-0.5 text-sm text-[var(--ws-ink-soft)]">
+              {assetContents(fallback).map((line) => (
+                <li key={line}>· {line}</li>
+              ))}
+            </ul>
+          </div>
 
           <dl className="grid grid-cols-1 gap-2 border-t border-[var(--ws-line)] pt-4 text-xs sm:grid-cols-2">
             <div className="flex flex-col gap-1">

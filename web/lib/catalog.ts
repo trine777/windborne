@@ -32,10 +32,37 @@ export const NAIL_PACK_CONTENTS: readonly string[] = [
   "manifest.json（文件清单与授权说明）",
 ] as const;
 
+/**
+ * 锻成钉的标准化内容物（NailForge §11.1 / backend forgeworker/package.go 单源）：
+ * 每颗锻成的钉都按这套固定命名打包——SKILL.md 任务契约 + AGENTS.md 执行 agent
+ * 运维上下文为强制文件（缺一即 reject-and-reforge），README.md 人读说明，
+ * manifest.json 为生成器自有的文件清单/授权元数据，nail_pack.zip 为交付单体。
+ *
+ * 注：这里是「标准化命名/类型」描述，对所有锻成钉通用且为真；逐文件精确清单
+ * （manifest.files[]：path/bytes/sha256）当前 /me/library/detail 未透出（仅返回
+ * asset_details 表单字段），如需精确展示需后端在该响应补 manifest。
+ */
+export const NAIL_STANDARD_CONTENTS: readonly string[] = [
+  "SKILL.md — 任务契约（这颗钉的能力说明书 / agent-skills 入口，必备）",
+  "AGENTS.md — 执行 agent 的运维上下文（环境探测 / 情境路由 / 验收自检，必备）",
+  "README.md — 人读使用说明",
+  "manifest.json — 文件清单与授权说明（name / version / forge_id / files[] / spec）",
+] as const;
+
 export interface LibraryItemView {
   title: string;
   subtitle?: string;
   isNailPack: boolean;
+}
+
+/**
+ * 资产内容物清单（按 asset 派生，✅站主反馈 2026-06-14：不再对每颗钉写死认知
+ * 原子论那套）：
+ * - 购买所得的认知原子论成套包（isNailPack）→ 其真实内容 = 认知原子论 md 文档集；
+ * - 其余锻成/资产化的钉 → NailForge 标准化 nail 包结构（每颗钉通用且为真）。
+ */
+export function assetContents(view: LibraryItemView): readonly string[] {
+  return view.isNailPack ? NAIL_PACK_CONTENTS : NAIL_STANDARD_CONTENTS;
 }
 
 /**
