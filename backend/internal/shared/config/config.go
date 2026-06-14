@@ -265,7 +265,7 @@ func Load(service ServiceName) (Config, error) {
 		MaterialLimit:               intEnv("FORGE_MATERIAL_LIMIT", 20),
 		AutoAdjustMax:               intEnv("AUTO_ADJUST_MAX", 2),
 		GranularityLintEnabled:      boolEnv("FORGE_GRANULARITY_LINT", true),
-		FireAtomicEnabled:           boolEnv("FORGE_FIRE_ATOMIC", false),
+		FireAtomicEnabled:           boolEnv("FORGE_FIRE_ATOMIC", true),
 		FirePlanRetry:               intEnv("FIRE_PLAN_RETRY", 2),
 		DecompEnabled:               boolEnv("FORGE_DECOMP_ENABLED", true),
 		DecompPackagesPerUnit:       intEnv("FORGE_DECOMP_PACKAGES_PER_UNIT", 5),
