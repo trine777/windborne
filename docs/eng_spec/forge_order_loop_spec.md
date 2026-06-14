@@ -555,7 +555,50 @@ wind → materials → [澄清路由 LLM 判定]
 
 - `MAX_REFORGE` 耗尽走 escalate→abort 时，把**最后一次 earth critique** 摘要（clip 800）写入 escalate report summary 的 `last_critique`、并经 run 的 `failDetail` 落到终态 `fail_release` step summary 的 `detail`。控制面 `Job()` 扫终态 step summary 提取 `detail` → `JobView.fail_detail`，前端 `FailedPanel` 以"本次未通过的审查意见（供参考）"呈现，替代只显示"锻造需要人工裁夺"。
 
-### 13.4 §A-nailcount · 阶梯计费 + 选择闸 —— ⛔ 阻塞性架构分叉，本批未实现（见 OPEN_ISSUES）
+### 13.4 §A-nailcount · 分解数量阶梯计费 + 选择闸（v0.9 增量 · 站主 2026-06-14 拍板 · migration forge-0009）
 
-- 现状与拍板规格存在两处需站主裁决的硬冲突，详见 `docs/OPEN_ISSUES.md` 同名条目；本批先落地其余项，nailcount 留作独立架构提案。
+> 站主拍板的核心语义：**nail = 可独立交付的「SKILL 包」数量**，不是 §13.1 `hidden_atomic` 的"原子步"。两个概念分层、互不冲突：分解计划数 N 决定**计费档位**；hidden_atomic 只管**每个 SKILL 包内部**的原子粒度。本节是 OPEN_ISSUES §7.32 勘明的"可行默认路径"的落点（用既有 wallet 多预留原语承载，不改造成可变额度单预留）。
+
+#### 节点：分解计划（decompose，fire 之前）
+
+- `confirm` 通过后、`reserve`/`fire` 之前新增 `decompose` 节点（`pipeline.go` → `forgeworker/decompose.go::maybeDecompose`）。LLM（`phase=decompose`）分析用户意图，提出该意图应拆成 N 个**独立 SKILL 包**，每个包给 `{title, responsibilities[]}`。
+- worker 回调 `POST /internal/forge/:id/decompose` 落库（`forge_jobs.decomposition` jsonb），控制面按 N 算档位：
+  - **N ≤ PackagesPerUnit（默认 5）**：单档，主预留（500）已覆盖 → **自动决策**（`status=decided, billed_units=1`），worker 直通 fire，无交互。
+  - **N > PackagesPerUnit**：开**选择闸** → `status=clarifying` + `decomposition.status=pending`，worker ack 当前消息暂停（与 §12.2 clarify 同机制，零扣费）。
+- 闸门 `FORGE_DECOMP_ENABLED`（默认 true）。关 = 退回旧单 500 流程（不跑 decompose 节点）。
+
+#### 计费阶梯（配置化）
+
+| 独立包数 N | 锻造次数（500 预留单元） | credits |
+|---|---|---|
+| 1–5 | 1 | 500 |
+| 6–10 | 2 | 1000 |
+| 11–15 | 3 | 1500 |
+| >15 | — | **拒绝**：必须裁到 ≤15，否则提示"意图过大" |
+
+- `units = ceil(N / FORGE_DECOMP_PACKAGES_PER_UNIT)`，封顶 `FORGE_DECOMP_MAX_UNITS`（默认 3）；`N > PackagesPerUnit*MaxUnits` 标 `over_limit`。单源 = `nailforge/domain.go::DecompUnits`（前端 `web/lib/forge/decomposition.ts::decompTier` 逐字镜像，仅预览，最终以后端为准）。
+
+#### 选择闸交互（复用 clarify 回合机制）
+
+- 选择闸打开时 `JobView.pending_decomposition` 携带全部 N 包 + 两个操作的档位数学（`current_tier` / `packages_per_unit` / `max_units` / `max_packages` / `unit_credits`）。
+- 用户经 `POST /v1/forge/:id/decomposition` 二选一（契约见 api_spec §5）：
+  - **continue**：对全部 N 计费（`over_limit` 时后端拒 `DECOMP_OVER_LIMIT`，须先裁剪）。
+  - **subset** + `keep_indices[]`：保留 ≤max_packages 个包，按裁后档位计费（如裁到 ≤5 → 1 次/500）。
+- 决策落库 → 置 `decomposition.status=decided` → job 回 `queued`、以 `clarify_round+1` 去重重投 JetStream（worker 从 wind 折叠续锻，resume 时读 `GET /internal/forge/:id/decomposition` 拿已决计划，**不再重新提案**，N 不漂移）。**计费 commit 仍在 engrave**——预留此刻持有、彼时提交。幂等。
+- 超时（`CLARIFY_DEADLINE` 默认 24h）未操作 → `DecompositionSweepOnce`（挂在 clarify sweep 同周期）释放全部预留 + `rejected(decompose_timeout)`，零扣费。
+
+#### 钱包/多预留模型（复用既有原语，未扩展）
+
+- 一个 job 持有 **1..3 个独立的 500 预留单元**：主预留（`forge_jobs.reservation_id/kind`，§3 既有路径，**免费额度只抵这 1 个**）+ 额外单元（`forge_jobs.extra_reservations` jsonb，`seq=2..units`，**全付费**）。
+- 额外单元在 `DecideDecomposition` 时按 `ExtraRefNo(forge_id, seq)`（`<forge_id>:unit<seq>`）逐个 `wallet.Reserve(500)`，**全有或全无**（中途失败回滚本次已放单元，闸保持打开）。付费不足 → `ErrInsufficient`，闸不关，引导用户裁到 ≤5 用满免费额度或充值。
+- `commitExtras`/`releaseExtras` 对每个 500 单元分别 commit/release，按 state（reserved→committed/released）幂等；commit 接在 `billCommit`（engrave）后，release 接在 `billRelease`/`abandonJob`/各看门狗（clarify/decompose sweep、stale pending/queued、credits-released）。**未新增 wallet 原语**——`Reserve/Commit/Release` 原子粒度天然支持多笔独立预留。
+
+#### 落地件
+
+- migration **forge-0009**：`forge_jobs` 增 `decomposition jsonb` + `extra_reservations jsonb`；`forge_steps` CHECK 节点集增 `decompose`（13→14）。
+- nailforge：域类型（`Decomposition`/`DecompositionPackage`/`ExtraReservation` + `DecompUnits`/`ExtraRefNo`）、repo（pg+memory 列 + `PendingDecompositionJobs`）、service（`RecordDecomposition`/`GetDecomposition`/`DecideDecomposition`/多预留/sweeper/JobView）、HTTP（1 客户端 + 2 internal 端点）、metrics（`forge_decomposition_gate_total{event}`）。
+- forge-worker：control_client（`RecordDecomposition`/`Decomposition`）+ `decompose.go`（节点 + `renderDecompScope` 注入 fire 上下文）+ pipeline 接线。
+- config 三键（`FORGE_DECOMP_ENABLED`/`_PACKAGES_PER_UNIT`/`_MAX_UNITS`）+ `.env.example`。
+- 前端：`api/types`（`PendingDecomposition`/`DecompositionView`/`DecompTier`）+ `endpoints/forge.ts::decideForgeDecomposition` + 详情页 `DecompositionGatePanel`（N 包清单 + 勾选降档 + 两操作 + 实时档位）+ timeline（`decompose` 节点文案 + `decompose_timeout` 失败文案）。
+- 新错误码：`DECOMP_OVER_LIMIT`(400)。
 

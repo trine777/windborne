@@ -33,6 +33,7 @@ type Metrics struct {
 	materialReviews    *prometheus.CounterVec
 	attachments        *prometheus.CounterVec
 	clarifyTurns       *prometheus.CounterVec
+	decompositionGate  *prometheus.CounterVec
 }
 
 func NewMetrics(reg *metrics.Registry) *Metrics {
@@ -76,12 +77,15 @@ func NewMetrics(reg *metrics.Registry) *Metrics {
 		clarifyTurns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "forge_clarify_turns_total", Help: "Intent-clarify turns by event (raised/answered/skipped/expired).",
 		}, []string{"event"}),
+		decompositionGate: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "forge_decomposition_gate_total", Help: "Decomposition selection-gate events (auto/raised/decided/insufficient/expired).",
+		}, []string{"event"}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.jobsTotal, m.jobsRejectedTotal, m.tokenGateRejected,
 			m.assetDownloads, m.skillsForgedTotal, m.skillsPublished, m.orphanCommitIntent,
 			m.acceptanceTotal, m.materialsSearch, m.materialGaps, m.materialReviews,
-			m.attachments, m.clarifyTurns)
+			m.attachments, m.clarifyTurns, m.decompositionGate)
 	}
 	return m
 }
@@ -183,4 +187,11 @@ func (m *Metrics) ClarifyTurn(event string) {
 		return
 	}
 	m.clarifyTurns.WithLabelValues(event).Inc()
+}
+
+func (m *Metrics) DecompositionGate(event string) {
+	if m == nil || m.decompositionGate == nil {
+		return
+	}
+	m.decompositionGate.WithLabelValues(event).Inc()
 }

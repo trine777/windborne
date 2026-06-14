@@ -111,6 +111,13 @@ type Repository interface {
 	// PendingClarifyJobs returns clarifying jobs whose latest pending turn
 	// was created before `before` (clarify-timeout sweeper input).
 	PendingClarifyJobs(ctx context.Context, before time.Time, limit int) ([]ClarifyTurn, error)
+
+	// ---- decomposition selection gate (forge_order_loop_spec §13.4) ----
+	// PendingDecompositionJobs returns clarifying jobs whose decomposition
+	// gate is still pending and were last touched before `before`
+	// (decompose-timeout sweeper input). The gate reuses status=clarifying
+	// but carries no clarify turn, so it has its own scan.
+	PendingDecompositionJobs(ctx context.Context, before time.Time, limit int) ([]ForgeJob, error)
 }
 
 // newEvent builds one outbox row; event_id doubles as Nats-Msg-Id.
@@ -807,6 +814,28 @@ func (r *MemoryRepository) PendingClarifyJobs(_ context.Context, before time.Tim
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (r *MemoryRepository) PendingDecompositionJobs(_ context.Context, before time.Time, limit int) ([]ForgeJob, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []ForgeJob
+	for _, job := range r.jobs {
+		if job.Status != StatusClarifying || job.Decomposition == nil {
+			continue
+		}
+		if job.Decomposition.Status != DecompPending {
+			continue
+		}
+		if job.UpdatedAt.Before(before) {
+			out = append(out, job)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.Before(out[j].UpdatedAt) })
 	if len(out) > limit {
 		out = out[:limit]
 	}

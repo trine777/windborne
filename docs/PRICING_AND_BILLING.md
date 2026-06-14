@@ -96,6 +96,21 @@ flowchart TD
   DONE --> ENDS["交付 · 完成"]
 ```
 
+### 3.1 分解数量阶梯计费 + 选择闸(forge_order_loop_spec §13.4 · migration forge-0009)
+
+> 站主拍板:**nail = 可独立交付的「SKILL 包」数量**(不是包内部的原子步)。fire 之前 `decompose` 节点让 LLM 把意图拆成 N 个独立 SKILL 包,**计费按 N 走阶梯**。`FORGE_DECOMP_ENABLED=false` 退回上面 §3 的旧单 500 流程。
+
+| 独立包数 N | 锻造次数 | credits | fen-credit |
+|---|---|---|---|
+| 1–5 | 1 | 500 | ¥5 |
+| 6–10 | 2 | 1000 | ¥10 |
+| 11–15 | 3 | 1500 | ¥15 |
+| >15 | — | **拒绝** | 必须裁到 ≤15(`DECOMP_OVER_LIMIT`),或缩小意图 |
+
+- **次数 = 500 预留单元数**:`units = ceil(N / FORGE_DECOMP_PACKAGES_PER_UNIT)`(默认 5),封顶 `FORGE_DECOMP_MAX_UNITS`(默认 3)。一个 job 因此持有 **1..3 个独立的 500 预留单元**——主预留(§3 既有路径)+ `extra_reservations` 里的额外付费单元(`ref_no=<forge_id>:unit<seq>`),Commit/Release 对每个 500 单元分别处理,幂等。**未新增 wallet 原语**。
+- **免费额度只抵 1 次**:首锻免费(`reserve_free`)只覆盖**主预留这 1 个 500 单元**;档位 ≥2 时其余单元一律走付费预留。若超出且余额不足 → `ErrInsufficient`,选择闸保持打开,引导用户裁到 ≤5 包用满这 1 次免费额度,或充值。
+- **选择闸**:N>每档包数(默认 5)时,计费 commit 前弹交互(复用 clarify 回合),展示全部 N 个独立包,用户二选一——`[按当前档继续]`(对全部 N 计费)或 `[勾选保留子集降档]`(保留 ≤15 个包,按裁后档位计费)。决策落库 → 放置额外预留 → job 回 `queued` 重投续锻。**计费 commit 仍在 engrave**(预留此刻持有、彼时提交)。超时(`CLARIFY_DEADLINE`)未操作 → `rejected(decompose_timeout)`,全部预留释放零扣费。
+
 ## 4. ¥→USDT 报价 + 对账(原子流程)
 
 ```mermaid

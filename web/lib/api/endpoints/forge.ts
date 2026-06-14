@@ -82,6 +82,22 @@ export function answerForgeClarify(
   });
 }
 
+/**
+ * POST /v1/forge/:id/decomposition → 200 ForgeJob（分解选择闸决策，
+ * forge_order_loop_spec §13.4）。计费 commit 发生在本次决策之后；幂等。
+ * action="continue"：按当前档对全部 N 个包计费（over_limit 时被后端拒，须先裁剪）。
+ * action="subset"：keep_indices 勾选保留的包下标（≤max_packages），按裁后档位计费。
+ */
+export function decideForgeDecomposition(
+  id: string,
+  input: { action: "continue" | "subset"; keep_indices?: number[] },
+): Promise<ForgeJob> {
+  return apiFetch<ForgeJob>(
+    `/v1/forge/${encodeURIComponent(id)}/decomposition`,
+    { method: "POST", body: input },
+  );
+}
+
 /** GET /v1/forge/:id（轮询：2s 起，30s 后退 5s，终态停——FRONTEND §6） */
 export function getForgeJob(id: string): Promise<ForgeJob> {
   return apiFetch<ForgeJob>(`/v1/forge/${encodeURIComponent(id)}`);

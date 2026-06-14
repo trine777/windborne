@@ -41,6 +41,12 @@ type Settings struct {
 	ClarifyEnabled     bool
 	ClarifyMaxRounds   int
 	ClarifyDeadline    time.Duration
+
+	// Decomposition tier billing + selection gate (forge_order_loop_spec
+	// §13.4).
+	DecompEnabled         bool
+	DecompPackagesPerUnit int
+	DecompMaxUnits        int
 }
 
 func SettingsFromConfig(cfg config.Config) Settings {
@@ -60,7 +66,26 @@ func SettingsFromConfig(cfg config.Config) Settings {
 		ClarifyEnabled:       cfg.ClarifyEnabled,
 		ClarifyMaxRounds:     cfg.ClarifyMaxRounds,
 		ClarifyDeadline:      cfg.ClarifyDeadline,
+		DecompEnabled:         cfg.DecompEnabled,
+		DecompPackagesPerUnit: cfg.DecompPackagesPerUnit,
+		DecompMaxUnits:        cfg.DecompMaxUnits,
 	}
+}
+
+// decompPerUnit/decompMaxUnits resolve the tier knobs with safe defaults so
+// a zero-valued Settings (unit doubles) still ladders sanely.
+func (s Settings) decompPerUnit() int {
+	if s.DecompPackagesPerUnit > 0 {
+		return s.DecompPackagesPerUnit
+	}
+	return 5
+}
+
+func (s Settings) decompMaxUnits() int {
+	if s.DecompMaxUnits > 0 {
+		return s.DecompMaxUnits
+	}
+	return 3
 }
 
 // IdemStore is the header:Idempotency-Key dedup floor port; satisfied by
@@ -436,8 +461,15 @@ type JobView struct {
 	AcceptanceState string              `json:"acceptance_state"`
 	EstimatedWait   int                 `json:"estimated_wait,omitempty"`
 	PendingClarify  *PendingClarifyView `json:"pending_clarify,omitempty"`
-	Attachments     []AttachmentView    `json:"attachments,omitempty"`
-	CreatedAt       time.Time           `json:"created_at"`
+	// PendingDecomposition is the open §13.4 selection gate awaiting the
+	// owner's tier/subset decision; present only while status=clarifying
+	// with a pending decomposition plan.
+	PendingDecomposition *PendingDecompositionView `json:"pending_decomposition,omitempty"`
+	// Decomposition echoes the settled tier decision once decided (for the
+	// detail timeline); nil when the forge never ran the decompose node.
+	Decomposition *DecompositionView `json:"decomposition,omitempty"`
+	Attachments   []AttachmentView   `json:"attachments,omitempty"`
+	CreatedAt     time.Time          `json:"created_at"`
 }
 
 // PendingClarifyView is the open clarify turn awaiting the owner's answer
@@ -572,6 +604,15 @@ func (s *Service) Job(ctx context.Context, accountID, id string) (JobView, error
 			}
 		}
 	}
+	// Decomposition selection gate / settled decision (forge_order_loop_spec
+	// §13.4): a pending plan on a clarifying job is the open gate the owner
+	// must resolve; a decided plan rides the timeline.
+	if d := job.Decomposition; d != nil {
+		view.Decomposition = newDecompositionView(d)
+		if job.Status == StatusClarifying && d.Status == DecompPending {
+			view.PendingDecomposition = s.pendingDecompositionView(d)
+		}
+	}
 	// Attachment digest (forge-0008 §A): the user-brought ore bound to
 	// this forge job.
 	if attaches, aerr := s.repo.ListAttachmentsByForge(ctx, id); aerr == nil {
@@ -603,6 +644,7 @@ func (s *Service) abandonJob(ctx context.Context, job ForgeJob) (ForgeJob, error
 	if err := s.releaseJobReservation(ctx, job); err != nil {
 		return ForgeJob{}, err
 	}
+	s.releaseExtras(ctx, &job)
 	now := s.now().UTC()
 	if job.BillingState == BillingReserved {
 		job.BillingState = BillingReleased
@@ -871,6 +913,15 @@ func (s *Service) billCommit(ctx context.Context, job ForgeJob, action string) (
 		return BillingView{}, commitErr
 	}
 
+	// Tier units beyond the primary commit alongside it (forge_order_loop_spec
+	// §13.4): each extra 500 is captured at engrave just like the primary.
+	// A hard wallet error here requests redelivery (the primary commit is
+	// idempotent on replay), so we never land the skill having charged only
+	// part of the tier.
+	if err := s.commitExtras(ctx, &job); err != nil {
+		return BillingView{}, err
+	}
+
 	payload, err := s.latestSkillPayload(ctx, job.ID)
 	if err != nil {
 		return BillingView{}, err
@@ -1000,6 +1051,10 @@ func (s *Service) billRelease(ctx context.Context, job ForgeJob) (BillingView, e
 	default:
 		return BillingView{}, relErr
 	}
+
+	// Release every held tier unit beyond the primary (forge_order_loop_spec
+	// §13.4): a failed forge charges nothing, so all units are released.
+	s.releaseExtras(ctx, &job)
 
 	now := s.now().UTC()
 	job.BillingState = BillingReleased

@@ -16,12 +16,18 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import {
   abandonForge,
   answerForgeClarify,
+  decideForgeDecomposition,
   getForgeJob,
 } from "@/lib/api/endpoints/forge";
 import { getSkill } from "@/lib/api/endpoints/skills";
 import { getWallet } from "@/lib/api/endpoints/wallet";
 import { ApiError } from "@/lib/api/client";
-import type { ForgeJob, ForgeStatus } from "@/lib/api/types";
+import type {
+  ForgeJob,
+  ForgeStatus,
+  PendingDecomposition,
+} from "@/lib/api/types";
+import { decompTier } from "@/lib/forge/decomposition";
 import {
   TIMELINE_NODES,
   TERMINAL_STATUSES,
@@ -200,8 +206,22 @@ export default function ForgeProgressPage() {
         <AttachmentDigest attachments={job.attachments} />
       ) : null}
 
+      {/* 分解选择闸（forge_order_loop_spec §13.4）：N 个独立 SKILL 包 > 每档包数时，
+          在计费前让站主二选一（按当前档继续 / 勾选子集降档）；与澄清问答互斥 */}
+      {clarifying && job.pending_decomposition ? (
+        <div className="flex flex-col gap-3">
+          <DecompositionGatePanel id={job.id} gate={job.pending_decomposition} />
+          <div className="self-end">
+            <AbandonDialog
+              onConfirm={() => abandon.mutate()}
+              pending={abandon.isPending}
+            />
+          </div>
+        </div>
+      ) : null}
+
       {/* 澄清问答（forge-0008 §B）：进火前补全意图，回答零扣费 */}
-      {clarifying && job.pending_clarify ? (
+      {clarifying && job.pending_clarify && !job.pending_decomposition ? (
         <div className="flex flex-col gap-3">
           <ClarifyPanel
             id={job.id}
@@ -446,6 +466,174 @@ function ClarifyPanel({
           onClick={() => submit.mutate({ skip: false })}
         >
           提交并继续锻造
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 分解选择闸面板（forge_order_loop_spec §13.4）：进火前、计费 commit 前停下，
+ * 展示分解计划提出的全部 N 个独立 SKILL 包，让站主二选一——
+ *  (a) 按当前档继续：对全部 N 个包按阶梯计费（>上限时禁用，必须先裁剪）；
+ *  (b) 勾选保留子集降档：保留 ≤max_packages 个包，按裁后档位计费（如裁到 ≤5 → 1 次/500）。
+ * 决策落库后才提交计费；幂等。
+ */
+function DecompositionGatePanel({
+  id,
+  gate,
+}: {
+  id: string;
+  gate: PendingDecomposition;
+}) {
+  const qc = useQueryClient();
+  const router = useRouter();
+  const perUnit = gate.packages_per_unit;
+  const maxUnits = gate.max_units;
+  const maxPackages = gate.max_packages;
+  const unitCredits = gate.unit_credits;
+
+  // 子集勾选态：默认全选（= 按当前档继续的等价集）。
+  const [kept, setKept] = useState<boolean[]>(() =>
+    gate.packages.map(() => true),
+  );
+  const keepIndices = kept
+    .map((on, i) => (on ? i : -1))
+    .filter((i) => i >= 0);
+  const keepCount = keepIndices.length;
+  const allKept = keepCount === gate.packages.length;
+
+  const subsetTier = decompTier(keepCount, perUnit, maxUnits, unitCredits);
+  const continueBlocked = gate.current_tier.over_limit;
+  const subsetBlocked = keepCount === 0 || subsetTier.over_limit;
+
+  const decide = useMutation<
+    ForgeJob,
+    Error,
+    { action: "continue" | "subset" }
+  >({
+    mutationFn: ({ action }) =>
+      decideForgeDecomposition(id, {
+        action,
+        keep_indices: action === "subset" ? keepIndices : undefined,
+      }),
+    onSuccess: (updated) => {
+      qc.setQueryData<ForgeJob>(qk.forgeJob(id), updated);
+    },
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "DECOMP_OVER_LIMIT") {
+        toast("error", `最多保留 ${maxPackages} 个包，请再裁剪一些`, {
+          dedupeKey: "decomp_over",
+        });
+        return;
+      }
+      if (e instanceof ApiError && e.code === "ErrInsufficient") {
+        toast(
+          "error",
+          `余额不足以按当前档计费。免费额度只抵 1 次（${unitCredits} credits）——可裁到 ≤${perUnit} 个包用满免费额度，或先去充值`,
+          {
+            action: {
+              label: "去充值",
+              onClick: () => router.push("/me/wallet"),
+            },
+            dedupeKey: "decomp_insufficient",
+          },
+        );
+        return;
+      }
+      if (
+        e instanceof ApiError &&
+        (e.code === "ClarifyTurnStale" || e.code === "ForgeSessionClosed")
+      ) {
+        toast("error", "选择闸已更新，正在刷新", { dedupeKey: "decomp_stale" });
+        void qc.invalidateQueries({ queryKey: qk.forgeJob(id) });
+        return;
+      }
+      toast("error", errorView(e).message, { dedupeKey: "decomp_err" });
+    },
+  });
+
+  const pending = decide.isPending;
+  return (
+    <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
+      <div className="flex items-center gap-3">
+        <Chip tone="warning">确认锻造范围</Chip>
+        <span className="text-sm text-[var(--ws-ink-soft)]">
+          这次意图会拆成 {gate.proposed_count} 个可独立交付的技能包，计费前由你确认（确认前不扣费）
+        </span>
+      </div>
+
+      <p className="text-xs text-[var(--ws-ink-faint)]">
+        计费按独立包数量阶梯：每 {perUnit} 个包 = 1 次锻造 / {unitCredits} credits；
+        上限 {maxPackages} 个包 / {maxUnits} 次 / {maxUnits * unitCredits} credits。
+        勾选你要保留的包，包越少档位越低。
+      </p>
+
+      <ul className="flex flex-col gap-2">
+        {gate.packages.map((p, i) => (
+          <li
+            key={i}
+            className="flex items-start gap-3 rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-3"
+          >
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={kept[i]}
+              disabled={pending}
+              aria-label={`保留：${p.title}`}
+              onChange={(e) =>
+                setKept((prev) => {
+                  const next = [...prev];
+                  next[i] = e.target.checked;
+                  return next;
+                })
+              }
+            />
+            <div className="flex flex-col gap-1">
+              <span className="text-sm">{p.title}</span>
+              {p.responsibilities && p.responsibilities.length > 0 ? (
+                <ul className="list-disc pl-5 text-xs text-[var(--ws-ink-soft)]">
+                  {p.responsibilities.map((r, ri) => (
+                    <li key={ri}>{r}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div
+        className="ws-mono text-sm text-[var(--ws-ink-soft)]"
+        role="status"
+        aria-live="polite"
+      >
+        当前保留 {keepCount} / {gate.proposed_count} 个包 ·{" "}
+        {subsetBlocked && subsetTier.over_limit
+          ? `超过上限（最多 ${maxPackages}）`
+          : keepCount === 0
+            ? "至少保留 1 个包"
+            : `${subsetTier.units} 次锻造 / ${subsetTier.credits} credits`}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <Button
+          variant="secondary"
+          loading={pending && decide.variables?.action === "subset"}
+          disabled={pending || subsetBlocked || allKept}
+          onClick={() => decide.mutate({ action: "subset" })}
+        >
+          按所选 {keepCount} 个包降档（{subsetTier.units} 次 / {subsetTier.credits} credits）
+        </Button>
+        <Button
+          variant="primary"
+          loading={pending && decide.variables?.action === "continue"}
+          disabled={pending || continueBlocked}
+          onClick={() => decide.mutate({ action: "continue" })}
+        >
+          {continueBlocked
+            ? `包太多，请裁到 ≤${maxPackages} 个`
+            : `按当前档继续（${gate.current_tier.units} 次 / ${gate.current_tier.credits} credits）`}
         </Button>
       </div>
     </div>

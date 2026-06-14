@@ -177,6 +177,7 @@ export const STEP_NODE_DETAIL: Record<string, { label: string; brief: string }> 
   materials: { label: "取原料", brief: "从原料场检索相关素材" },
   clarify: { label: "等待澄清", brief: "需要你补充一点信息再继续" },
   confirm: { label: "确认方案", brief: "核定方案并判断原料是否充分" },
+  decompose: { label: "拆分技能包", brief: "把意图拆成可独立交付的技能包并核定计费档位" },
   reserve: { label: "预留额度", brief: "锁定本次锻造所需额度" },
   fire: { label: "锻造成型", brief: "依据原料锻造技能内容" },
   lint: { label: "结构校验", brief: "检查符号图例与文件完整性" },
@@ -253,6 +254,8 @@ export const FAIL_REASON_TEXT: Record<string, string> = {
   plan_rejected: "锻造计划未通过确认，本次未进火——调整意图后可重新锻造",
   // forge-0008 §B：澄清超时未回答，预留已释放零扣费
   clarify_timeout: "澄清问题超时未回答，本次锻造已取消——未扣费",
+  // forge_order_loop_spec §13.4：分解选择闸超时未确认，预留已释放零扣费
+  decompose_timeout: "锻造范围确认超时未操作，本次锻造已取消——未扣费",
 };
 
 export const FAIL_REASON_FALLBACK = "锻造未能完成";

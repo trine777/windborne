@@ -104,6 +104,10 @@ type MockDeepSeek struct {
 	// the one-shot path for tests that do not exercise clarify.
 	ClarifyNeedFirst int
 	clarifyCalls     atomic.Int64
+	// DecomposePackages is how many independent SKILL packages the
+	// decompose router proposes (forge_order_loop_spec §13.4); 0 (default)
+	// proposes a single package (tier 1, no selection gate).
+	DecomposePackages int
 }
 
 func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatResponse, error) {
@@ -163,6 +167,22 @@ func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 		} else {
 			content = `{"clarify_verdict":{"need_clarification":false,"questions":[]}}`
 		}
+	}
+	if ContainsPhase(req, "decompose") {
+		n := m.DecomposePackages
+		if n < 1 {
+			n = 1
+		}
+		var b strings.Builder
+		b.WriteString(`{"decomposition":{"packages":[`)
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"title":"mock package %d %s","responsibilities":["mock responsibility"]}`, i+1, digest)
+		}
+		b.WriteString(`]}}`)
+		content = b.String()
 	}
 	if ContainsPhase(req, "distill") {
 		content = `{"title":"mock distilled quality source","description":"mock distilled judgment rules ` + digest + `",` +

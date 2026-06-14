@@ -25,6 +25,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/forge/{id}/abandon", h.abandonForge)
 	// Intent clarification, now routed (forge-0008 §B). SSE stream stays P1.
 	mux.HandleFunc("POST /v1/forge/{id}/clarify", h.answerClarify)
+	// Decomposition selection gate (forge_order_loop_spec §13.4): the owner
+	// resolves the tier (continue) or trims a subset before charged forging.
+	mux.HandleFunc("POST /v1/forge/{id}/decomposition", h.decideDecomposition)
 	mux.HandleFunc("GET /v1/forge/{id}/stream", h.notRoutedP1)
 	// Forge intake attachments (forge-0008 §A): upload/list/delete are
 	// keyed by draft_id and owned by the JWT subject.
@@ -45,6 +48,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /internal/forge/{id}/attachments", h.forgeAttachments)
 	mux.HandleFunc("POST /internal/forge/{id}/clarify-request", h.raiseClarify)
 	mux.HandleFunc("GET /internal/forge/{id}/clarify-turns", h.clarifyHistory)
+	// Decomposition node (forge_order_loop_spec §13.4): the worker records
+	// the proposed packages (tier verdict + gate decision) and reads the
+	// settled plan back on resume.
+	mux.HandleFunc("POST /internal/forge/{id}/decompose", h.recordDecomposition)
+	mux.HandleFunc("GET /internal/forge/{id}/decomposition", h.getDecomposition)
 	mux.HandleFunc("GET /internal/materials/search", h.searchMaterials)
 	// Quality-source supply loop (forge_order_loop_spec §10): gap report
 	// from the confirm node (fire-and-forget on the worker side).
@@ -254,6 +262,52 @@ func (h *Handler) raiseClarify(w http.ResponseWriter, r *http.Request) {
 	httpapi.JSON(w, http.StatusOK, map[string]any{
 		"turn_id": turn.ID, "turn_seq": turn.TurnSeq, "questions": turn.Questions, "status": turn.Status,
 	})
+}
+
+// ---- decomposition selection gate (forge_order_loop_spec §13.4) ----
+
+func (h *Handler) recordDecomposition(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Packages []DecompositionPackage `json:"packages"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, ErrValidation)
+		return
+	}
+	res, err := h.service.RecordDecomposition(r.Context(), r.PathValue("id"), req.Packages)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) getDecomposition(w http.ResponseWriter, r *http.Request) {
+	d, err := h.service.GetDecomposition(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, newDecompositionView(d))
+}
+
+func (h *Handler) decideDecomposition(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action      string `json:"action"`
+		KeepIndices []int  `json:"keep_indices"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, ErrValidation)
+		return
+	}
+	view, err := h.service.DecideDecomposition(r.Context(), r.Header.Get("X-Account-Id"), r.PathValue("id"), DecideDecompositionInput{
+		Action: req.Action, KeepIndices: req.KeepIndices,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, view)
 }
 
 func (h *Handler) clarifyHistory(w http.ResponseWriter, r *http.Request) {
