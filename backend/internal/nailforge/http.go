@@ -37,6 +37,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/skills/{id}/publish", h.publishSkill)
 	mux.HandleFunc("POST /v1/skills/{id}/unpublish", h.unpublishSkill)
 	mux.HandleFunc("POST /v1/skills/{id}/rename", h.renameSkill)
+	mux.HandleFunc("DELETE /v1/skills/{id}", h.deleteSkill)
 
 	// Worker callbacks (api_spec §5.2 + forge_order_loop_spec §4).
 	mux.HandleFunc("POST /internal/forge/{id}/phase", h.phase)
@@ -504,6 +505,18 @@ func (h *Handler) renameSkill(w http.ResponseWriter, r *http.Request) {
 	httpapi.JSON(w, http.StatusOK, map[string]string{
 		"id": skill.ID, "name": skill.Name, "version": skill.Version,
 	})
+}
+
+// deleteSkill soft-deletes the owner's skill (forge-0010 §决策1): account
+// id is the gateway-injected X-Account-Id (same trust boundary as
+// renameSkill); 204 on success (incl. idempotent re-delete), 404 when the
+// skill is missing or owned by someone else.
+func (h *Handler) deleteSkill(w http.ResponseWriter, r *http.Request) {
+	if err := h.service.DeleteSkill(r.Context(), r.Header.Get("X-Account-Id"), r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) unpublishSkill(w http.ResponseWriter, r *http.Request) {

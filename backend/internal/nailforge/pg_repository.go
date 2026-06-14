@@ -238,7 +238,7 @@ func (r *PGRepository) PendingDecompositionJobs(ctx context.Context, before time
 }
 
 const skillColumns = `id, account_id, forge_job_id, name, version, manifest, artifact_ref,
-	doc_status, bundle_state, publish_state, list_price::text, list_currency, created_at, updated_at`
+	doc_status, bundle_state, publish_state, list_price::text, list_currency, created_at, updated_at, deleted_at`
 
 func scanSkill(row rowScanner) (Skill, error) {
 	var (
@@ -248,7 +248,7 @@ func scanSkill(row rowScanner) (Skill, error) {
 	)
 	err := row.Scan(&skill.ID, &skill.AccountID, &skill.ForgeJobID, &skill.Name, &skill.Version,
 		&manifest, &skill.ArtifactRef, &skill.DocStatus, &skill.BundleState, &skill.PublishState,
-		&listPrice, &listCurrency, &skill.CreatedAt, &skill.UpdatedAt)
+		&listPrice, &listCurrency, &skill.CreatedAt, &skill.UpdatedAt, &skill.DeletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Skill{}, ErrNotFound
 	}
@@ -264,12 +264,16 @@ func scanSkill(row rowScanner) (Skill, error) {
 }
 
 func (r *PGRepository) GetSkill(ctx context.Context, id string) (Skill, error) {
-	row := r.pool.QueryRow(ctx, `SELECT `+skillColumns+` FROM skills WHERE id = $1`, id)
+	// Soft-deleted skills read as not-found (forge-0010 §决策1): the detail
+	// read, owner download, and owner check (rename/publish) 404 alike.
+	row := r.pool.QueryRow(ctx,
+		`SELECT `+skillColumns+` FROM skills WHERE id = $1 AND deleted_at IS NULL`, id)
 	return scanSkill(row)
 }
 
 func (r *PGRepository) ListSkills(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]Skill, error) {
-	query := `SELECT ` + skillColumns + ` FROM skills WHERE 1=1`
+	// deleted_at IS NULL hides soft-deleted skills from /me/skills (forge-0010).
+	query := `SELECT ` + skillColumns + ` FROM skills WHERE deleted_at IS NULL`
 	args := []any{}
 	if accountID != "" {
 		args = append(args, accountID)
@@ -919,4 +923,35 @@ func (r *PGRepository) UpdateSkill(ctx context.Context, skill Skill, events []bu
 		}
 		return appendEventsTx(ctx, tx, events)
 	})
+}
+
+// SoftDeleteSkill flips deleted_at to now() for the owner's live skill
+// (forge-0010 §决策1). The owner predicate is in the WHERE clause, so a
+// missing / wrong-owner / already-deleted skill simply affects 0 rows and
+// returns hit=false (the caller maps that to not-found / idempotent no-op).
+// The skills row and its object-store artifact are never touched —
+// recovery is a manual `UPDATE skills SET deleted_at=NULL`.
+func (r *PGRepository) SoftDeleteSkill(ctx context.Context, accountID, skillID string) (bool, error) {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE skills SET deleted_at = now(), updated_at = now()
+		  WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL`,
+		skillID, accountID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (r *PGRepository) SkillDeleted(ctx context.Context, accountID, skillID string) (bool, error) {
+	var deleted bool
+	err := r.pool.QueryRow(ctx,
+		`SELECT deleted_at IS NOT NULL FROM skills WHERE id = $1 AND account_id = $2`,
+		skillID, accountID).Scan(&deleted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return deleted, nil
 }

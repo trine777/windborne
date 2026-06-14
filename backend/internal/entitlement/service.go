@@ -205,6 +205,28 @@ func (s *Service) Assetize(ctx context.Context, in AssetDetail, now time.Time) (
 	return detail, nil
 }
 
+// RemoveFromLibrary soft-removes an owner's library entry
+// (entitlement-0003 §决策2): the entitlement row + asset_details are kept,
+// only removed_at is stamped, so /me/library hides the asset while download
+// and ownership stay intact (a re-grant/assetize un-hides it). Idempotent.
+// A missing grant returns ErrAssetNotEntitled (the caller never had it).
+func (s *Service) RemoveFromLibrary(ctx context.Context, accountID, assetRef string) error {
+	accountID = strings.TrimSpace(accountID)
+	assetRef = strings.TrimSpace(assetRef)
+	if accountID == "" || assetRef == "" {
+		return ErrValidation
+	}
+	hit, err := s.repo.RemoveFromLibrary(ctx, accountID, assetRef, s.now())
+	if err != nil {
+		return err
+	}
+	if !hit {
+		return ErrAssetNotEntitled
+	}
+	s.metrics.LibraryRemove()
+	return nil
+}
+
 // AssetDetailFor is the owner-scoped detail read: a detail row is only
 // returned when the caller holds an active entitlement on the asset
 // (never bypasses authorization). Returns ErrAssetNotEntitled otherwise.

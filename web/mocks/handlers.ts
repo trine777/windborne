@@ -408,6 +408,21 @@ const meHandlers = [
     return HttpResponse.json({ id, name, version });
   }),
 
+  // DELETE /me/skills/:id → 软删技能（forge-0010 §决策1）：从列表 + 详情移除
+  // （内存 store 删除模拟软删隐藏；底层文件/记录在真实后端保留）。204。
+  http.delete("/me/skills/:id", async ({ request, params }) => {
+    await delay(LATENCY_MS);
+    const guard = authGuard(request);
+    if (guard) return guard;
+    const id = String(params.id);
+    const idx = mockStore.skills.findIndex((s) => s.id === id);
+    const hadDetail = mockStore.skillDetails.has(id);
+    if (idx < 0 && !hadDetail) return err("ErrNotFound", "skill not found", 404);
+    if (idx >= 0) mockStore.skills.splice(idx, 1);
+    mockStore.skillDetails.delete(id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   // POST /me/skills/:id/assetize → 幂等授予资产权益 + asset_details upsert
   http.post("/me/skills/:id/assetize", async ({ request, params }) => {
     await delay(LATENCY_MS);
@@ -500,6 +515,23 @@ const meHandlers = [
       });
     }
     return HttpResponse.json({ ...detail, granted_at: owned.granted_at, ...manifest });
+  }),
+
+  // DELETE /me/library/detail?asset_ref= → 软移除资产库条目（entitlement-0003 §决策2）：
+  // 从 library 列表移除（内存 store 删除模拟软隐藏；底层权益记录在真实后端保留）。
+  // 无权益 → 403。204。
+  http.delete("/me/library/detail", async ({ request }) => {
+    await delay(LATENCY_MS);
+    const guard = authGuard(request);
+    if (guard) return guard;
+    const assetRef = new URL(request.url).searchParams.get("asset_ref") ?? "";
+    if (!assetRef) return err("ValidationError", "asset_ref is required", 400);
+    const idx = mockStore.library.findIndex((l) => l.asset_ref === assetRef);
+    if (idx < 0) {
+      return err("AssetNotEntitled", "no active entitlement for this asset", 403);
+    }
+    mockStore.library.splice(idx, 1);
+    return new HttpResponse(null, { status: 204 });
   }),
 
   http.get("/me/library", async ({ request }) => {

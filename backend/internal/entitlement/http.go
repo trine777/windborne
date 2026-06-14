@@ -38,6 +38,7 @@ func InstallRoutes(svc *Service, outbox OutboxStats, logger *slog.Logger) func(*
 		mux.HandleFunc("GET /internal/entitlements", handler.listEntitlements)
 		mux.HandleFunc("POST /internal/assets/assetize", handler.assetize)
 		mux.HandleFunc("GET /internal/assets", handler.assetDetail)
+		mux.HandleFunc("DELETE /internal/assets", handler.removeAsset)
 		mux.HandleFunc("GET /internal/access-log", handler.listAccessLog)
 		mux.HandleFunc("POST /internal/ops/assets/{asset_ref}/re-sign-url", handler.opsReSignURL)
 		mux.HandleFunc("GET /internal/ops/outbox", handler.opsOutbox)
@@ -220,6 +221,20 @@ func (h Handler) assetDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.JSON(w, http.StatusOK, assetDetailDTO(detail))
+}
+
+// removeAsset soft-removes an owner's library entry (entitlement-0003
+// §决策2). account_id + asset_ref ride the query (gateway forces account_id
+// to the JWT subject, asset_ref via query avoids object-key '/' path
+// splitting — same shape as GET /internal/assets). 204 on success (incl.
+// idempotent re-remove); the grant row + asset_details are retained.
+func (h Handler) removeAsset(w http.ResponseWriter, r *http.Request) {
+	if err := h.service.RemoveFromLibrary(r.Context(),
+		r.URL.Query().Get("account_id"), r.URL.Query().Get("asset_ref")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h Handler) listEntitlements(w http.ResponseWriter, r *http.Request) {

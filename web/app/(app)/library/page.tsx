@@ -6,14 +6,17 @@
  */
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { listLibrary } from "@/lib/api/endpoints/assets";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { listLibrary, removeLibraryAsset } from "@/lib/api/endpoints/assets";
 import type { LibraryItem } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
 import { formatDate } from "@/lib/format";
+import { toast } from "@/lib/toast";
 import {
+  isPurchasedNailPack,
   MARKET_STATUS_LABEL,
   NAIL_PACK_PRODUCT_ID,
   libraryItemView,
@@ -25,6 +28,7 @@ import {
 } from "@/components/download/useAssetDownload";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
+import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton } from "@/components/ui/Skeleton";
 
@@ -133,6 +137,22 @@ function LibraryRow({ item }: { item: LibraryItem }) {
   const subtitle = item.summary?.trim() || view.subtitle;
   const detailHref = `/library/${encodeURIComponent(item.asset_ref)}`;
 
+  const [deleting, setDeleting] = React.useState(false);
+  const qc = useQueryClient();
+  // 付费资产（购买所得成套包）额外提示：移除后权益仍保留（决策2）。
+  // 自建的锻成钉（skills/<id>/nail_pack.zip）isPurchasedNailPack=false，不提示付费。
+  const isPaid = isPurchasedNailPack(item.asset_ref);
+  const del = useMutation({
+    mutationFn: () => removeLibraryAsset(item.asset_ref),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.library });
+      void qc.invalidateQueries({ queryKey: qk.assetDetail(item.asset_ref) });
+      toast("success", "已删除");
+      setDeleting(false);
+    },
+    onError: (e) => toast("error", errorView(e).message),
+  });
+
   return (
     <div className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 last:border-b-0">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -178,27 +198,50 @@ function LibraryRow({ item }: { item: LibraryItem }) {
           </span>
         ) : null}
       </div>
-      <Button
-        variant="wind"
-        className="shrink-0"
-        disabled={btn.disabled}
-        loading={btn.loading}
-        onClick={trigger}
-        style={btn.color ? { color: btn.color, borderColor: btn.color } : undefined}
-      >
-        {/* unavailable = 禁用 + warning 点 pulse（UX §3.7 表） */}
-        {state.phase === "unavailable" ? (
-          <span
-            className="ws-pulse inline-block h-2 w-2 rounded-full"
-            style={{ backgroundColor: "var(--ws-warning)" }}
-            aria-hidden
-          />
-        ) : null}
-        {/* M1：下载按钮状态文案对读屏播报 */}
-        <span role="status" aria-live="polite">
-          {btn.label}
-        </span>
-      </Button>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          variant="wind"
+          disabled={btn.disabled}
+          loading={btn.loading}
+          onClick={trigger}
+          style={btn.color ? { color: btn.color, borderColor: btn.color } : undefined}
+        >
+          {/* unavailable = 禁用 + warning 点 pulse（UX §3.7 表） */}
+          {state.phase === "unavailable" ? (
+            <span
+              className="ws-pulse inline-block h-2 w-2 rounded-full"
+              style={{ backgroundColor: "var(--ws-warning)" }}
+              aria-hidden
+            />
+          ) : null}
+          {/* M1：下载按钮状态文案对读屏播报 */}
+          <span role="status" aria-live="polite">
+            {btn.label}
+          </span>
+        </Button>
+        <Button
+          variant="ghost"
+          className="px-3"
+          style={{ color: "var(--ws-error)" }}
+          onClick={() => setDeleting(true)}
+        >
+          删除
+        </Button>
+      </div>
+      {deleting ? (
+        <DeleteConfirmModal
+          title="从资产库移除"
+          itemLabel={title}
+          warning={
+            isPaid
+              ? "这是你购买的资产，移除后权益仍保留，日后可由站主恢复显示。"
+              : undefined
+          }
+          onConfirm={() => del.mutate()}
+          onClose={() => setDeleting(false)}
+          busy={del.isPending}
+        />
+      ) : null}
     </div>
   );
 }

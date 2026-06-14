@@ -101,6 +101,11 @@ type Entitlement struct {
 	ValidityTo   *time.Time
 	Status       Status
 	GrantedAt    time.Time
+	// RemovedAt is the library soft-remove marker (entitlement-0003 §决策2).
+	// nil = in library; non-nil = removed from the library list. The grant
+	// row + asset_details are retained (ownership/payment unaffected); a
+	// re-grant/assetize resets it to nil. Download/check ignore it entirely.
+	RemovedAt *time.Time
 
 	// Detail is the optional assetized form metadata for this asset_ref
 	// (library enrichment, LEFT JOIN asset_details). nil = no asset

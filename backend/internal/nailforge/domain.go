@@ -585,6 +585,10 @@ type Skill struct {
 	ListCurrency string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// DeletedAt is the soft-delete marker (forge-0010 §决策1). nil = live;
+	// non-nil = soft-deleted (hidden from /me/skills, owner download 404).
+	// The row + object-store artifact are retained for owner recovery.
+	DeletedAt *time.Time
 }
 
 // CommitIntent is one forge_commit_intents row (R8): the engrave

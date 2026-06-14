@@ -57,3 +57,12 @@ export function assetizeSkill(skillId: string, input: AssetizeInput): Promise<As
     body: input,
   });
 }
+
+/**
+ * DELETE /me/skills/:id（forge-0010 §决策1）：软删技能。
+ * 后端只打 deleted_at 标记 + 从 /me/skills 列表隐藏，保留对象存储 nail_pack.zip，
+ * 误删可由站主恢复；owner 校验在后端。204 No Content。
+ */
+export function deleteSkill(id: string): Promise<void> {
+  return apiFetch<void>(`/me/skills/${encodeURIComponent(id)}`, { method: "DELETE" });
+}

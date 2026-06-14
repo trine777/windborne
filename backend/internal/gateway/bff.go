@@ -55,7 +55,14 @@ func (h *Handler) serveMe(w http.ResponseWriter, r *http.Request) {
 		h.proxyMe(w, r, h.cfg.EntitlementURL, "/internal/entitlements", sub)
 		return
 	case "/me/library/detail":
-		// 资产详情读：asset_ref 走 query 参数，避开对象 key 内 '/' 的路径切分。
+		// asset_ref 走 query 参数，避开对象 key 内 '/' 的路径切分。
+		// DELETE = 软移除资产库条目 (entitlement-0003 §决策2): 代理到 entitlement
+		// DELETE /internal/assets, account_id 强制 JWT sub, 权益行保留。
+		if r.Method == http.MethodDelete {
+			h.proxyMe(w, r, h.cfg.EntitlementURL, "/internal/assets", sub)
+			return
+		}
+		// GET = 资产详情读。
 		h.meLibraryDetail(w, r, sub)
 		return
 	case "/me/downloads":
@@ -79,6 +86,10 @@ func (h *Handler) serveMe(w http.ResponseWriter, r *http.Request) {
 		h.proxyMe(w, r, h.cfg.CommerceURL, "/v1/orders/"+parts[1], sub)
 	case len(parts) == 2 && parts[0] == "forge-jobs" && parts[1] != "":
 		h.proxyMe(w, r, h.cfg.NailforgeURL, "/v1/forge/"+parts[1], sub)
+	case len(parts) == 2 && parts[0] == "skills" && parts[1] != "" && r.Method == http.MethodDelete:
+		// 软删技能 (forge-0010 §决策1): 代理到 nailforge DELETE /v1/skills/{id},
+		// account_id 强制 JWT sub (镜像 rename 的 proxyMe 信任边界)。
+		h.proxyMe(w, r, h.cfg.NailforgeURL, "/v1/skills/"+parts[1], sub)
 	case len(parts) == 2 && parts[0] == "skills" && parts[1] != "":
 		h.meSkillDetail(w, r, sub, parts[1])
 	case len(parts) == 3 && parts[0] == "skills" && parts[2] == "download":

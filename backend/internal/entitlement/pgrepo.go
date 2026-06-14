@@ -49,7 +49,15 @@ func (r *PGRepository) Grant(ctx context.Context, accountID string, kind Kind, r
 		case scanErr == nil:
 			created = true
 		case errors.Is(scanErr, pgx.ErrNoRows):
-			// Replay: read the existing grant inside the same tx.
+			// Replay: a removed-then-regranted asset reappears in the library
+			// (entitlement-0003 §决策2 recovery), so clear removed_at first.
+			if _, err := tx.Exec(ctx,
+				`UPDATE entitlements SET removed_at = NULL
+				  WHERE account_id = $1 AND kind = $2 AND ref = $3 AND removed_at IS NOT NULL`,
+				accountID, string(kind), ref); err != nil {
+				return fmt.Errorf("reset removed_at: %w", err)
+			}
+			// Read the existing grant inside the same tx.
 			existing := tx.QueryRow(ctx,
 				`SELECT `+entitlementColumns+` FROM entitlements
 				  WHERE account_id = $1 AND kind = $2 AND ref = $3`,
@@ -150,7 +158,7 @@ func (r *PGRepository) ListEntitlements(ctx context.Context, accountID string, c
 		   FROM entitlements e
 		   LEFT JOIN asset_details d
 		     ON d.account_id = e.account_id AND d.asset_ref = e.ref
-		  WHERE e.account_id = $1 AND e.kind = 'asset'
+		  WHERE e.account_id = $1 AND e.kind = 'asset' AND e.removed_at IS NULL
 		    AND ($2::timestamptz IS NULL OR (e.granted_at, e.id) < ($2::timestamptz, $3::uuid))
 		  ORDER BY e.granted_at DESC, e.id DESC
 		  LIMIT $4`,
@@ -231,7 +239,14 @@ func (r *PGRepository) Assetize(ctx context.Context, detail AssetDetail, now tim
 				return err
 			}
 		case errors.Is(scanErr, pgx.ErrNoRows):
-			// Replay: entitlement already granted, no event.
+			// Replay: entitlement already granted, no event. Re-assetize of a
+			// removed asset un-hides it (entitlement-0003 §决策2 recovery).
+			if _, err := tx.Exec(ctx,
+				`UPDATE entitlements SET removed_at = NULL
+				  WHERE account_id = $1 AND kind = 'asset' AND ref = $2 AND removed_at IS NOT NULL`,
+				detail.AccountID, detail.AssetRef); err != nil {
+				return fmt.Errorf("reset removed_at: %w", err)
+			}
 		default:
 			return fmt.Errorf("grant entitlement: %w", scanErr)
 		}
@@ -273,6 +288,31 @@ func (r *PGRepository) GetAssetDetail(ctx context.Context, accountID, assetRef s
 		return AssetDetail{}, false, fmt.Errorf("get asset detail: %w", err)
 	}
 	return detail, true, nil
+}
+
+// RemoveFromLibrary soft-removes the (account_id, kind=asset, ref) grant
+// (entitlement-0003 §决策2): stamps removed_at while keeping the row +
+// asset_details. The download/check predicate (Find) never reads removed_at,
+// so payment/ownership is unaffected; only /me/library hides it. Idempotent:
+// a CTE distinguishes "grant exists" (hit) from "already removed" so a
+// re-remove is a no-op hit=true; only a missing grant returns hit=false.
+func (r *PGRepository) RemoveFromLibrary(ctx context.Context, accountID, assetRef string, now time.Time) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx,
+		`WITH found AS (
+		   SELECT id FROM entitlements
+		    WHERE account_id = $1 AND kind = 'asset' AND ref = $2
+		 ), upd AS (
+		   UPDATE entitlements SET removed_at = $3
+		    WHERE account_id = $1 AND kind = 'asset' AND ref = $2 AND removed_at IS NULL
+		   RETURNING id
+		 )
+		 SELECT EXISTS (SELECT 1 FROM found)`,
+		accountID, assetRef, now.UTC()).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("remove from library: %w", err)
+	}
+	return exists, nil
 }
 
 func scanAssetDetail(row rowScanner, detail *AssetDetail) error {

@@ -36,6 +36,14 @@ type Repository interface {
 	Assetize(ctx context.Context, detail AssetDetail, now time.Time) (AssetDetail, error)
 	// GetAssetDetail returns the owner's asset_details row, or false.
 	GetAssetDetail(ctx context.Context, accountID, assetRef string) (AssetDetail, bool, error)
+
+	// RemoveFromLibrary soft-removes the owner's library entry
+	// (entitlement-0003 §决策2): stamps removed_at on the (account_id,
+	// kind=asset, ref) grant while keeping the row + asset_details. The
+	// entitlement stays active (download/check unaffected); only the
+	// /me/library list hides it. Idempotent: an already-removed entry is a
+	// no-op. hit=false means there is no such grant for the account.
+	RemoveFromLibrary(ctx context.Context, accountID, assetRef string, now time.Time) (hit bool, err error)
 }
 
 // RecordedEvent is the in-memory stand-in for an outbox row, letting
@@ -65,6 +73,13 @@ func (r *MemoryRepository) Grant(_ context.Context, accountID string, kind Kind,
 
 	key := entitlementKey(accountID, kind, ref)
 	if existing, ok := r.byKey[key]; ok {
+		// Re-grant resets the library soft-remove so a removed-then-regranted
+		// asset reappears in the list (entitlement-0003 §决策2 recovery).
+		if existing.RemovedAt != nil {
+			existing.RemovedAt = nil
+			r.byKey[key] = existing
+			r.setRemovedLocked(existing.ID, nil)
+		}
 		return existing, false, nil
 	}
 
@@ -96,7 +111,7 @@ func (r *MemoryRepository) Assetize(_ context.Context, detail AssetDetail, now t
 	defer r.mu.Unlock()
 
 	key := entitlementKey(detail.AccountID, KindAsset, detail.AssetRef)
-	if _, ok := r.byKey[key]; !ok {
+	if existing, ok := r.byKey[key]; !ok {
 		ent := Entitlement{
 			ID:        NewUUID(),
 			AccountID: detail.AccountID,
@@ -113,6 +128,11 @@ func (r *MemoryRepository) Assetize(_ context.Context, detail AssetDetail, now t
 				EntitlementID: ent.ID, AccountID: ent.AccountID, AssetRef: ent.Ref,
 			},
 		})
+	} else if existing.RemovedAt != nil {
+		// Re-assetize of a removed asset un-hides it (entitlement-0003 recovery).
+		existing.RemovedAt = nil
+		r.byKey[key] = existing
+		r.setRemovedLocked(existing.ID, nil)
 	}
 
 	dk := assetDetailKey(detail.AccountID, detail.AssetRef)
@@ -135,6 +155,37 @@ func (r *MemoryRepository) GetAssetDetail(_ context.Context, accountID, assetRef
 	defer r.mu.Unlock()
 	detail, ok := r.details[assetDetailKey(accountID, assetRef)]
 	return detail, ok, nil
+}
+
+// RemoveFromLibrary soft-removes the (account_id, kind=asset, ref) grant
+// (entitlement-0003 §决策2). hit=false when there is no such grant; an
+// already-removed grant is an idempotent hit=true no-op.
+func (r *MemoryRepository) RemoveFromLibrary(_ context.Context, accountID, assetRef string, now time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := entitlementKey(accountID, KindAsset, assetRef)
+	ent, ok := r.byKey[key]
+	if !ok {
+		return false, nil
+	}
+	if ent.RemovedAt == nil {
+		at := now.UTC()
+		ent.RemovedAt = &at
+		r.byKey[key] = ent
+		r.setRemovedLocked(ent.ID, &at)
+	}
+	return true, nil
+}
+
+// setRemovedLocked syncs the RemovedAt marker into the entitlements slice
+// (the list source) for the given entitlement id. Caller holds r.mu.
+func (r *MemoryRepository) setRemovedLocked(id string, at *time.Time) {
+	for i := range r.entitlements {
+		if r.entitlements[i].ID == id {
+			r.entitlements[i].RemovedAt = at
+			return
+		}
+	}
 }
 
 func (r *MemoryRepository) Find(_ context.Context, accountID string, kind Kind, ref string) (Entitlement, bool, error) {
@@ -173,6 +224,11 @@ func (r *MemoryRepository) ListEntitlements(_ context.Context, accountID string,
 
 	var filtered []Entitlement
 	for _, ent := range r.entitlements {
+		// removed_at IS NULL: soft-removed library entries are hidden
+		// (entitlement-0003 §决策2). The grant stays active for download.
+		if ent.RemovedAt != nil {
+			continue
+		}
 		if ent.AccountID == accountID && ent.Kind == KindAsset && passesCursor(ent.GrantedAt, ent.ID, cursor) {
 			filtered = append(filtered, ent)
 		}

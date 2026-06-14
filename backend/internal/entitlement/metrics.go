@@ -16,18 +16,19 @@ type Metrics struct {
 	signURLDuration prometheus.Histogram
 	signURLErrors   *prometheus.CounterVec
 	assetizations   prometheus.Counter
+	removals        prometheus.Counter
 }
 
 func NewMetrics(reg *metrics.Registry) *Metrics {
 	m := newMetricsCollectors()
-	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors, m.assetizations)
+	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors, m.assetizations, m.removals)
 	return m
 }
 
 // NewMetricsForTest registers into a bare prometheus registry.
 func NewMetricsForTest(reg *prometheus.Registry) *Metrics {
 	m := newMetricsCollectors()
-	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors, m.assetizations)
+	reg.MustRegister(m.downloads, m.grants, m.signURLDuration, m.signURLErrors, m.assetizations, m.removals)
 	return m
 }
 
@@ -53,6 +54,10 @@ func newMetricsCollectors() *Metrics {
 		assetizations: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "entitlement_assetize_total",
 			Help: "Skill→library assetize conversions (grant + asset_details upsert).",
+		}),
+		removals: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "entitlement_library_remove_total",
+			Help: "Owner library soft-removes (removed_at stamped; grant retained).",
 		}),
 	}
 }
@@ -90,4 +95,11 @@ func (m *Metrics) Assetize() {
 		return
 	}
 	m.assetizations.Inc()
+}
+
+func (m *Metrics) LibraryRemove() {
+	if m == nil {
+		return
+	}
+	m.removals.Inc()
 }

@@ -1271,6 +1271,37 @@ func (s *Service) Rename(ctx context.Context, accountID, skillID, name string) (
 	return skill, nil
 }
 
+// DeleteSkill soft-deletes the owner's skill (forge-0010 §决策1): the row
+// + object-store artifact are kept, only deleted_at is stamped so the skill
+// drops out of /me/skills and owner downloads 404. Owner mismatch / missing
+// skill returns ErrNotFound (no ownership leak: a non-owner cannot tell a
+// foreign skill from a missing one). Idempotent: deleting an
+// already-deleted skill is a no-op success (the row affects 0 rows but the
+// post-state is the desired one).
+func (s *Service) DeleteSkill(ctx context.Context, accountID, skillID string) error {
+	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(skillID) == "" {
+		return ErrValidation
+	}
+	hit, err := s.repo.SoftDeleteSkill(ctx, accountID, skillID)
+	if err != nil {
+		return err
+	}
+	if hit {
+		return nil
+	}
+	// hit=false: either already soft-deleted (idempotent success) or the
+	// skill is missing / owned by someone else (not-found). Distinguish via
+	// a raw existence probe that bypasses the deleted_at filter.
+	deleted, err := s.repo.SkillDeleted(ctx, accountID, skillID)
+	if err != nil {
+		return err
+	}
+	if deleted {
+		return nil // idempotent re-delete
+	}
+	return ErrNotFound
+}
+
 func (s *Service) ownedSkill(ctx context.Context, accountID, skillID string) (Skill, error) {
 	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(skillID) == "" {
 		return Skill{}, ErrValidation

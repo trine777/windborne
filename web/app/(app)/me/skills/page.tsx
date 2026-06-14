@@ -8,7 +8,12 @@
 import * as React from "react";
 import Link from "next/link";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { assetizeSkill, listSkills, renameSkill } from "@/lib/api/endpoints/skills";
+import {
+  assetizeSkill,
+  deleteSkill,
+  listSkills,
+  renameSkill,
+} from "@/lib/api/endpoints/skills";
 import type { AssetCategory, Skill } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
@@ -21,6 +26,7 @@ import {
   type OwnerDownloadState,
 } from "@/components/download/useOwnerSkillDownload";
 import { Button, buttonClasses } from "@/components/ui/Button";
+import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { Modal } from "@/components/ui/Modal";
 import { ListSkeleton } from "@/components/ui/Skeleton";
@@ -117,6 +123,18 @@ function SkillRow({ skill }: { skill: Skill }) {
   const btn = ownerButton(state);
   const [renaming, setRenaming] = React.useState(false);
   const [assetizing, setAssetizing] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+  const qc = useQueryClient();
+  const del = useMutation({
+    mutationFn: () => deleteSkill(skill.id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.skills });
+      void qc.invalidateQueries({ queryKey: qk.skill(skill.id) });
+      toast("success", "已删除");
+      setDeleting(false);
+    },
+    onError: (e) => toast("error", errorView(e).message),
+  });
 
   return (
     <div className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 last:border-b-0">
@@ -137,6 +155,14 @@ function SkillRow({ skill }: { skill: Skill }) {
         </Button>
         <Button variant="secondary" className="px-3" onClick={() => setAssetizing(true)}>
           资产化
+        </Button>
+        <Button
+          variant="ghost"
+          className="px-3"
+          style={{ color: "var(--ws-error)" }}
+          onClick={() => setDeleting(true)}
+        >
+          删除
         </Button>
         {state.phase === "notfound" ? (
           // H1：「联系站主」渲染为 mailto 真链接（禁用按钮内链接不可点，改为行内文案+链接）
@@ -177,6 +203,15 @@ function SkillRow({ skill }: { skill: Skill }) {
       ) : null}
       {assetizing ? (
         <AssetizeModal skill={skill} onClose={() => setAssetizing(false)} />
+      ) : null}
+      {deleting ? (
+        <DeleteConfirmModal
+          title="删除技能"
+          itemLabel={skill.name}
+          onConfirm={() => del.mutate()}
+          onClose={() => setDeleting(false)}
+          busy={del.isPending}
+        />
       ) : null}
     </div>
   );

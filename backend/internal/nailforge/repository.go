@@ -26,6 +26,18 @@ type Repository interface {
 
 	GetSkill(ctx context.Context, id string) (Skill, error)
 	ListSkills(ctx context.Context, accountID string, cursor *httpapi.Cursor, limit int) ([]Skill, error)
+	// SoftDeleteSkill marks the owner's skill deleted (deleted_at=now),
+	// hiding it from /me/skills while keeping the row + object-store
+	// artifact for owner-initiated recovery (forge-0010 §决策1). Returns
+	// hit=true when this call set deleted_at; hit=false when the skill is
+	// missing, not owned by accountID, or already soft-deleted (idempotent
+	// no-op). The caller maps hit=false to a not-found semantics.
+	SoftDeleteSkill(ctx context.Context, accountID, skillID string) (hit bool, err error)
+	// SkillDeleted reports whether the skill exists, is owned by accountID,
+	// and is already soft-deleted. Used to distinguish an idempotent
+	// re-delete (deleted=true, success) from a not-found / non-owner
+	// (deleted=false) after SoftDeleteSkill misses.
+	SkillDeleted(ctx context.Context, accountID, skillID string) (deleted bool, err error)
 
 	GetCommitIntent(ctx context.Context, forgeID string) (CommitIntent, error)
 	UnlandedIntents(ctx context.Context, before time.Time, limit int) ([]CommitIntent, error)
@@ -258,7 +270,9 @@ func (r *MemoryRepository) GetSkill(_ context.Context, id string) (Skill, error)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	skill, ok := r.skills[id]
-	if !ok {
+	// Soft-deleted skills read as not-found (forge-0010 §决策1): the detail
+	// read, owner download, rename/publish owner check all 404 consistently.
+	if !ok || skill.DeletedAt != nil {
 		return Skill{}, ErrNotFound
 	}
 	return skill, nil
@@ -270,6 +284,9 @@ func (r *MemoryRepository) ListSkills(_ context.Context, accountID string, curso
 	var out []Skill
 	for _, skill := range r.skills {
 		if accountID != "" && skill.AccountID != accountID {
+			continue
+		}
+		if skill.DeletedAt != nil {
 			continue
 		}
 		out = append(out, skill)
@@ -405,6 +422,30 @@ func (r *MemoryRepository) UpdateSkill(_ context.Context, skill Skill, events []
 	r.skills[skill.ID] = skill
 	r.Outbox = append(r.Outbox, events...)
 	return nil
+}
+
+// SoftDeleteSkill mirrors the PG `UPDATE ... WHERE id AND account_id AND
+// deleted_at IS NULL` semantics: hit only when this call flips a live,
+// owned skill to deleted. Missing / wrong-owner / already-deleted all
+// return hit=false (not-found / idempotent no-op).
+func (r *MemoryRepository) SoftDeleteSkill(_ context.Context, accountID, skillID string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	skill, ok := r.skills[skillID]
+	if !ok || skill.AccountID != accountID || skill.DeletedAt != nil {
+		return false, nil
+	}
+	now := time.Now().UTC()
+	skill.DeletedAt = &now
+	r.skills[skillID] = skill
+	return true, nil
+}
+
+func (r *MemoryRepository) SkillDeleted(_ context.Context, accountID, skillID string) (bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	skill, ok := r.skills[skillID]
+	return ok && skill.AccountID == accountID && skill.DeletedAt != nil, nil
 }
 
 func materialKey(source, externalID string) string { return source + "|" + externalID }

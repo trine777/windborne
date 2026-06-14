@@ -21,6 +21,18 @@ export function getAssetDetail(assetRef: string): Promise<AssetDetail> {
 }
 
 /**
+ * DELETE /me/library/detail?asset_ref=（entitlement-0003 §决策2）：从资产库软移除条目。
+ * asset_ref 走 query 避开对象 key 内 '/' 的路径切分。后端打 removed_at 标记 + 从
+ * /me/library 列表隐藏，但底层付费权益记录保留（不影响已付费的所有权），日后可恢复。
+ * 204 No Content。
+ */
+export function removeLibraryAsset(assetRef: string): Promise<void> {
+  return apiFetch<void>(`/me/library/detail?asset_ref=${encodeURIComponent(assetRef)}`, {
+    method: "DELETE",
+  });
+}
+
+/**
  * GET /v1/assets/:asset_ref/download（jwt+entitlement）→ 原始 Response。
  * 200 {signed_url, expires_at} | 202 DownloadPending(+Retry-After) | 403 | 410 | 503。
  * 401 已由 apiFetchRaw 单飞行轮换重放透明处理（§0.1）。
