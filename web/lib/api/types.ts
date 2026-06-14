@@ -355,6 +355,27 @@ export interface LibraryItem {
   source_skill_id?: string;
 }
 
+/**
+ * nail 包内一个文件的真实清单项（后端 forgeworker buildManifest §11.3 单源：
+ * path/bytes/sha256，mode/role 仅当 manifest 已带时透出）。
+ */
+export interface AssetFile {
+  path: string;
+  bytes: number;
+  sha256: string;
+  mode?: string;
+  role?: string;
+}
+
+/**
+ * 资产内容物 manifest（/me/library/detail 透出）：files[] = 这颗钉逐个文件的
+ * 真实清单。仅 nail 包资产返回；非 nail 包（成套文档包等）省略，前端回落到
+ * catalog 标准化结构描述。
+ */
+export interface AssetManifest {
+  files: AssetFile[];
+}
+
 /** GET /me/library/detail + 资产化回执（skills_rename_assetize_spec §B） */
 export interface AssetDetail {
   asset_ref: string;
@@ -366,6 +387,8 @@ export interface AssetDetail {
   source_skill_id?: string;
   granted_at: string;
   updated_at?: string;
+  /** 真实逐文件清单（nail 包资产）；缺省 → 回落标准化结构描述 */
+  manifest?: AssetManifest;
 }
 
 /** POST /me/skills/:id/assetize 表单（资产详情录入） */

@@ -148,6 +148,43 @@ func TestMeLibraryDetailForwardsAssetRefAsQuery(t *testing.T) {
 	}
 }
 
+func TestMeLibraryDetailPassesThroughManifestFiles(t *testing.T) {
+	gw, priv := newAssetizeGateway(t)
+	const downstream = `{"asset_ref":"skills/fid-1/nail_pack.zip","title":"X",` +
+		`"manifest":{"files":[{"path":"SKILL.md","bytes":1024,"sha256":"aaaa"},` +
+		`{"path":"AGENTS.md","bytes":512,"sha256":"bbbb"}]}}`
+	gw.transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "entitlement.local" || r.URL.Path != "/internal/assets" {
+			t.Fatalf("unexpected downstream %s%s", r.URL.Host, r.URL.Path)
+		}
+		return jsonResponse(http.StatusOK, downstream), nil
+	})
+	req := httptest.NewRequest(http.MethodGet,
+		"/me/library/detail?asset_ref=skills%2Ffid-1%2Fnail_pack.zip", nil)
+	req.Header.Set("Authorization", "Bearer "+signToken(t, priv, "acct_real"))
+	rec := httptest.NewRecorder()
+	gw.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Manifest struct {
+			Files []struct {
+				Path   string `json:"path"`
+				Bytes  int64  `json:"bytes"`
+				SHA256 string `json:"sha256"`
+			} `json:"files"`
+		} `json:"manifest"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v body=%s", err, rec.Body.String())
+	}
+	if len(body.Manifest.Files) != 2 || body.Manifest.Files[0].Path != "SKILL.md" ||
+		body.Manifest.Files[0].Bytes != 1024 {
+		t.Fatalf("manifest.files did not pass through: %#v", body.Manifest.Files)
+	}
+}
+
 func TestMeLibraryDetailRequiresAssetRef(t *testing.T) {
 	gw, priv := newAssetizeGateway(t)
 	gw.transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {

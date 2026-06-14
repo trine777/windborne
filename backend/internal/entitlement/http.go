@@ -134,15 +134,31 @@ type libraryEntitlement struct {
 // assetDetailResponse is the owner-scoped GET /internal/assets shape and
 // the POST /internal/assets/assetize echo.
 type assetDetailResponse struct {
-	AssetRef      string    `json:"asset_ref"`
-	Title         string    `json:"title,omitempty"`
-	Summary       string    `json:"summary,omitempty"`
-	Category      string    `json:"category,omitempty"`
-	Tags          []string  `json:"tags"`
-	Positioning   string    `json:"positioning,omitempty"`
-	SourceSkillID string    `json:"source_skill_id,omitempty"`
-	GrantedAt     time.Time `json:"granted_at"`
-	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+	AssetRef      string            `json:"asset_ref"`
+	Title         string            `json:"title,omitempty"`
+	Summary       string            `json:"summary,omitempty"`
+	Category      string            `json:"category,omitempty"`
+	Tags          []string          `json:"tags"`
+	Positioning   string            `json:"positioning,omitempty"`
+	SourceSkillID string            `json:"source_skill_id,omitempty"`
+	GrantedAt     time.Time         `json:"granted_at"`
+	UpdatedAt     time.Time         `json:"updated_at,omitempty"`
+	Manifest      *manifestResponse `json:"manifest,omitempty"`
+}
+
+// manifestResponse carries the real per-file content listing from the nail
+// package manifest. Omitted entirely for non-nail assets (the frontend
+// then falls back to the standardized structure description).
+type manifestResponse struct {
+	Files []assetFileResponse `json:"files"`
+}
+
+type assetFileResponse struct {
+	Path   string `json:"path"`
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+	Mode   string `json:"mode,omitempty"`
+	Role   string `json:"role,omitempty"`
 }
 
 func assetDetailDTO(d AssetDetail) assetDetailResponse {
@@ -150,11 +166,21 @@ func assetDetailDTO(d AssetDetail) assetDetailResponse {
 	if tags == nil {
 		tags = []string{}
 	}
-	return assetDetailResponse{
+	resp := assetDetailResponse{
 		AssetRef: d.AssetRef, Title: d.Title, Summary: d.Summary, Category: d.Category,
 		Tags: tags, Positioning: d.Positioning, SourceSkillID: d.SourceSkillID,
 		GrantedAt: d.GrantedAt, UpdatedAt: d.UpdatedAt,
 	}
+	if len(d.Files) > 0 {
+		files := make([]assetFileResponse, 0, len(d.Files))
+		for _, f := range d.Files {
+			files = append(files, assetFileResponse{
+				Path: f.Path, Bytes: f.Bytes, SHA256: f.SHA256, Mode: f.Mode, Role: f.Role,
+			})
+		}
+		resp.Manifest = &manifestResponse{Files: files}
+	}
+	return resp
 }
 
 type assetizeRequest struct {
