@@ -119,7 +119,7 @@
 | `LOGIN_LOCKOUT_THRESHOLD` | `5` | | account | 每 identifier 连续失败次数；锁定后对外仍 AuthFailed 文案（423 语义，O4） | S6/S7 |
 | `LOGIN_LOCKOUT_MINUTES` | `15` | | account | 锁定时长（内存表+TTL，不落库） | S6/S7 |
 | `NONCE_TTL` | `5m` | | account | 钱包登录 challenge nonce，单次消费（ConsumeOnce）；handoffs 残差 4 deferred 项就此落键 | S6 + HF§4-4 |
-| `RESERVATION_TTL` | `15m` | | account | 预留 TTL，sweeper 过期释放并发 `CreditsReleased{cause=ttl_sweep}`；✅④C19 裁决: 不上续约，15m 覆盖 p95，接受偶发 ttl_release | SD④C19 + NF§7.1 |
+| `RESERVATION_TTL` | `40m` | | account | 预留 TTL，sweeper 过期释放并发 `CreditsReleased{cause=ttl_sweep}`；✅④C19 原定 15m（不上续约，覆盖 p95）；2026-06-14 站主上调 40m：fire↔earth 回炉循环（MaxReforge=3，单次进火 2–5min）实测会在 15m 内撞 TTL 被 ttl_release（忠实炉次也中招、escalate 上限够不着），40m 给回炉留足头寸，escalate(10m) 仍 ≤ TTL | SD④C19 + NF§7.1 |
 | `RESET_TOKEN_TTL` | `30m` | | account | 密码找回一次性令牌时效（O10 operator 签发 + S11.2 邮箱自助链共用） | O10/S11 |
 | `SMTP_HOST` | — | 开门营业 P0 | account | 邮箱验证码/找回共同发信通道（S11.2/S11.3）；dev 未配置 → 验证码/重置码落 INFO 日志；prod 未配置 → 注册验证码 start 返回 `EmailUnavailable`，prod 永不落码日志 | S11 |
 | `SMTP_PORT` | `587` | | account | STARTTLS | S11 |

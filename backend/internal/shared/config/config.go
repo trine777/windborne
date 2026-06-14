@@ -204,7 +204,7 @@ func Load(service ServiceName) (Config, error) {
 		LoginLockoutThreshold: intEnv("LOGIN_LOCKOUT_THRESHOLD", 5),
 		LoginLockoutMinutes:   intEnv("LOGIN_LOCKOUT_MINUTES", 15),
 		NonceTTL:              durationEnv("NONCE_TTL", 5*time.Minute),
-		ReservationTTL:        durationEnv("RESERVATION_TTL", 15*time.Minute),
+		ReservationTTL:        durationEnv("RESERVATION_TTL", 40*time.Minute),
 		ResetTokenTTL:         durationEnv("RESET_TOKEN_TTL", 30*time.Minute),
 
 		SMTPHost: os.Getenv("SMTP_HOST"),
