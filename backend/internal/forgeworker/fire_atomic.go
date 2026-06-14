@@ -60,6 +60,9 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 		if err != nil {
 			return "", err
 		}
+		if gerr := p.fireGuard(r, planCritique); gerr != nil {
+			return "", gerr
+		}
 		if gerr := p.okAndGate(ctx, r, "fire", "forging", "", tok, map[string]any{"fire_stage": "plan", "plan_attempt": pa}); gerr != nil {
 			return "", gerr
 		}
@@ -90,6 +93,9 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 		if err != nil {
 			return "", err
 		}
+		if gerr := p.fireGuard(r, "per-atom emit"); gerr != nil {
+			return "", gerr
+		}
 		if gerr := p.okAndGate(ctx, r, "fire", "forging", "", tok, map[string]any{"fire_stage": "atom", "atom": atom.ID, "atom_idx": i + 1, "atoms_total": len(plan.Atoms)}); gerr != nil {
 			return "", gerr
 		}
@@ -97,12 +103,16 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 	}
 
 	// ── F3 assemble(逐原子产出 + 其余契约段 → 多文件包) ──
-	fireOut, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAssemblePrompt(r, spec, mat, plan, atomOut, critique))
+	fireOut, tok, err := p.llmCall(ctx, r, "fire", "forging", p.fireAssemblePrompt(r, spec, mat, plan, critique))
 	if err != nil {
 		return "", err
 	}
-	// 末段打 FlagForged(等价单发 fire 的完成态)+ token 闸。
-	if gerr := p.okAndGate(ctx, r, "fire", "forging", FlagForged, tok, map[string]any{"fire_stage": "assemble", "atoms": len(plan.Atoms), "one_shot": false}); gerr != nil {
+	if gerr := p.fireGuard(r, critique); gerr != nil {
+		return "", gerr
+	}
+	// 确定性拼回逐原子执行步骤(防 assemble LLM 把原子又合并成粗步骤)。
+	fireOut = strings.Replace(fireOut, fireStepsPlaceholder, buildAtomSteps(plan, atomOut), 1)
+	if gerr := p.okAndGate(ctx, r, "fire", "forging", FlagForged, tok, map[string]any{"fire_stage": "assemble", "atoms": len(plan.Atoms), "fire_calls": r.fireCalls, "one_shot": false}); gerr != nil {
 		return "", gerr
 	}
 	return fireOut, nil
@@ -168,7 +178,7 @@ func lintAtomPlan(plan atomPlan) []string {
 }
 
 // coarseConnectors 标记「一步揉多动作」的连接词(伪原子信号)。
-var coarseConnectors = []string{"然后", "接着", "再", "并且", "；", ";", " and then ", " then "}
+var coarseConnectors = []string{"然后", "接着", "并且", "；", " and then ", " then "}
 
 const minPlanAtoms = 3
 
@@ -177,6 +187,35 @@ const minPlanAtoms = 3
 const maxFireMaterialsChars = 48000
 
 var errFirePlan = errors.New("ErrFirePlanUngranular")
+var errFireRunaway = errors.New("ErrFireRunaway")
+
+// maxFireCalls 是单炉原子 fire 子调用(plan+atom+assemble,跨回炼累计)的硬上限。
+// 一次健康锻造约 plan(1)+atoms(N)+assemble(1) ≈ 10;允许 ~2 轮后超阈值即熔断,
+// 不再傻磨到 escalate(站主:循环超过~10次开启诊断)。
+const maxFireCalls = 24
+
+// fireStepsPlaceholder 是 assemble 在 Execution Steps 段留的占位,Go 用逐原子步骤
+// 确定性替换(防 assemble LLM 把原子又合并成粗步骤)。
+const fireStepsPlaceholder = "<<EXECUTION_STEPS>>"
+
+// fireGuard 每次 fire 子调用后计数 + 熔断;超限带「最近未过项」诊断返回。
+func (p *Pipeline) fireGuard(r *run, diag string) error {
+	r.fireCalls++
+	if r.fireCalls > maxFireCalls {
+		return fmt.Errorf("%w: fire 子调用累计 %d > %d(回炼/重规划打转);诊断·最近未过项: %s",
+			errFireRunaway, r.fireCalls, maxFireCalls, clip(diag, 400))
+	}
+	return nil
+}
+
+// buildAtomSteps 把逐原子产出确定性拼成编号 Execution Steps(每原子=一步,不被合并)。
+func buildAtomSteps(plan atomPlan, atomOut []string) string {
+	var b strings.Builder
+	for i := range plan.Atoms {
+		fmt.Fprintf(&b, "%d. %s\n\n", i+1, strings.TrimSpace(atomOut[i]))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
 
 // ── 三阶段 prompt ────────────────────────────────────────────────────
 
@@ -210,19 +249,14 @@ func (p *Pipeline) fireAtomPrompt(r *run, spec string, plan atomPlan, i int, pri
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
 			"You are the fire stage emitting EXACTLY ONE execution-step atom of the nail (step " + atom.ID + "). " +
-				"Produce only THIS step's content: a numbered execution step in plain language that performs exactly the single declared atomic action, advances its one state transition, stays in its one cognitive facet, and is checkable by its acceptance. " +
-				"Write the step's PROCEDURE (what an agent does in this step); leave any source citation for the assembly stage. Do NOT emit other sections, do NOT restate other steps, do NOT surface theory symbols in the step text. Output the step's markdown only. phase=fire")},
+				"Produce only THIS step's content in plain language (a few sentences max): perform exactly the single declared atomic action, advance its one state transition, stay in its one cognitive facet, checkable by its acceptance. " +
+				"NO leading step number (numbering is added mechanically at assembly). Write the step's PROCEDURE; leave source citation for the assembly stage. Do NOT emit other sections, do NOT restate other steps, do NOT surface theory symbols. Output ONLY this step's text. phase=fire")},
 		{Role: "user", Content: user},
 	}
 }
 
-func (p *Pipeline) fireAssemblePrompt(r *run, spec, materials string, plan atomPlan, atomOut []string, critique string) []ChatMessage {
-	var steps strings.Builder
-	for i := range plan.Atoms {
-		fmt.Fprintf(&steps, "%d. (atom %s · %s)\n%s\n\n", i+1, plan.Atoms[i].ID, plan.Atoms[i].Transition, atomOut[i])
-	}
-	user := "forge spec:\n" + spec + "\n\nmaterials:\n" + materials +
-		"\n\nPRE-FORGED execution steps (forged atom-by-atom; use these VERBATIM and in order as the Execution Steps section, do NOT merge or rewrite):\n" + steps.String()
+func (p *Pipeline) fireAssemblePrompt(r *run, spec, materials string, plan atomPlan, critique string) []ChatMessage {
+	user := "forge spec:\n" + spec + "\n\nmaterials:\n" + materials
 	if strings.TrimSpace(r.decompScope) != "" {
 		user += "\n" + r.decompScope
 	}
@@ -231,7 +265,7 @@ func (p *Pipeline) fireAssemblePrompt(r *run, spec, materials string, plan atomP
 	}
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
-			"You are the fire assemble stage: emit the COMPLETE nail as a multi-file package. The Execution Steps section of SKILL.md MUST be the PRE-FORGED steps supplied in the user message, verbatim and in order (they were forged atom-by-atom; never merge or rewrite them). Produce all OTHER required sections around them." +
+			"You are the fire assemble stage: emit the COMPLETE nail as a multi-file package, EXCEPT the execution steps. In SKILL.md keep the Execution Steps heading, but its body MUST be EXACTLY the single literal line " + fireStepsPlaceholder + " and nothing else — do NOT write any steps; they are forged separately atom-by-atom and spliced in mechanically. Produce every OTHER required section fully (Intent/Legend/Inputs/Acceptance/Failure/Style/Provenance) and ensure the Symbol Legend covers every theory symbol you use anywhere." +
 				fireNailContract + firePackageContract + " phase=fire")},
 		{Role: "user", Content: user},
 	}

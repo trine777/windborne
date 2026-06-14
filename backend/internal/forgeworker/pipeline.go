@@ -97,6 +97,7 @@ type run struct {
 	tokensSpent int // raw prompt+completion sum (observability truth)
 	budgetSpent int // cache-discounted Billable() sum (R4 L1 gate)
 	costUSD     float64
+	fireCalls   int // 原子 fire 累计子调用数(跨回炼);超 maxFireCalls 触发诊断熔断
 	// attachCtx is the rendered user-attachment prompt block (forge-0008
 	// §A); attachProv is the per-attachment provenance recorded in the
 	// nail manifest so user-brought ore is never silently absorbed.
