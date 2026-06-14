@@ -84,6 +84,7 @@ jobs:
             --exclude 'node_modules/' \
             --exclude 'web/.next/' \
             --exclude '*.pptx' \
+            --exclude 'backend/embed-backfill-linux' \
             ./ "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}:${{ secrets.PROD_APP_DIR }}/"
 
       - name: release on production host
