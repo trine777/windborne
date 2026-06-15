@@ -28,7 +28,7 @@ func callTool(t *testing.T, tool Tool, args string) (string, error) {
 
 func TestToolSetRegistersExpectedNames(t *testing.T) {
 	tools := NewTools(&Client{})
-	want := []string{"forge_submit", "forge_status", "forge_result", "nail_upgrade", "wallet_balance"}
+	want := []string{"forge_submit", "forge_status", "forge_result", "nail_upgrade", "wallet_balance", "account_audit"}
 	if len(tools) != len(want) {
 		t.Fatalf("want %d tools, got %d", len(want), len(tools))
 	}

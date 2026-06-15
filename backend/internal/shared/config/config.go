@@ -261,7 +261,7 @@ func Load(service ServiceName) (Config, error) {
 		TokenGateBaseTokens:         intEnv("TOKEN_GATE_BASE_TOKENS", 150000),
 		TokenGateInputFactor:        intEnv("TOKEN_GATE_INPUT_FACTOR", 50),
 		IntentMaxChars:              intEnv("INTENT_MAX_CHARS", 4000),
-		MaxReforge:                  intEnv("MAX_REFORGE", 3),
+		MaxReforge:                  intEnv("MAX_REFORGE", 5),
 		MaterialLimit:               intEnv("FORGE_MATERIAL_LIMIT", 20),
 		AutoAdjustMax:               intEnv("AUTO_ADJUST_MAX", 2),
 		GranularityLintEnabled:      boolEnv("FORGE_GRANULARITY_LINT", true),

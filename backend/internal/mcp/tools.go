@@ -230,6 +230,76 @@ func NewTools(client *Client) []Tool {
 				return marshal(wallet)
 			},
 		},
+		{
+			Name: "account_audit",
+			Description: "全链路数据审计(只读): 核心不变量 钱包 balance == 信用账本 Σ(delta);" +
+				"另报 reserved/available、按 reason 汇总账本、forge 作业 done/failed 计数、资产库权益数。" +
+				"返回 consistent 与逐项明细,用于确认链上数据一致(锻造/计费/权益)。",
+			InputSchema: schema(`{"type":"object","properties":{}}`),
+			Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+				wallet, err := client.Wallet(ctx)
+				if err != nil {
+					return "", err
+				}
+				ledger, err := client.ListItems(ctx, "/me/wallet/ledger")
+				if err != nil {
+					return "", err
+				}
+				var sum int64
+				byReason := map[string]int64{}
+				for _, e := range ledger {
+					d := toInt64(e["delta"])
+					sum += d
+					if rs, ok := e["reason"].(string); ok {
+						byReason[rs] += d
+					}
+				}
+				balance := toInt64(wallet["balance"])
+				matches := balance == sum
+				forges, _ := client.ListItems(ctx, "/me/forge-jobs")
+				library, _ := client.ListItems(ctx, "/me/library")
+				done, failed := 0, 0
+				for _, j := range forges {
+					switch j["status"] {
+					case "done":
+						done++
+					case "failed", "rejected":
+						failed++
+					}
+				}
+				return marshal(map[string]any{
+					"invariant":              "wallet.balance == Σ(credit_ledger.delta)",
+					"wallet_balance":         balance,
+					"ledger_sum_delta":       sum,
+					"balance_matches_ledger": matches,
+					"reserved":               wallet["reserved"],
+					"available":              wallet["available"],
+					"ledger_entry_count":     len(ledger),
+					"ledger_by_reason":       byReason,
+					"forges_done":            done,
+					"forges_failed":          failed,
+					"library_assets":         len(library),
+					"consistent":             matches,
+				})
+			},
+		},
+	}
+}
+
+// toInt64 coerces a JSON-decoded number (float64/json.Number) to int64.
+func toInt64(v any) int64 {
+	switch n := v.(type) {
+	case float64:
+		return int64(n)
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case json.Number:
+		i, _ := n.Int64()
+		return i
+	default:
+		return 0
 	}
 }
 

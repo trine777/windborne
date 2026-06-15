@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -260,6 +261,36 @@ func (c *Client) Wallet(ctx context.Context) (map[string]any, error) {
 	var out map[string]any
 	err := c.Do(ctx, http.MethodGet, "/me/wallet", nil, nil, &out)
 	return out, err
+}
+
+// ListItems pages a BFF list endpoint (cursor pagination) and returns every
+// item. basePath may already carry query params. Capped at 500 pages.
+func (c *Client) ListItems(ctx context.Context, basePath string) ([]map[string]any, error) {
+	sep := "?"
+	if strings.Contains(basePath, "?") {
+		sep = "&"
+	}
+	var all []map[string]any
+	cursor := ""
+	for i := 0; i < 500; i++ {
+		path := basePath + sep + "limit=100"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		var page struct {
+			Items  []map[string]any `json:"items"`
+			Cursor *string          `json:"cursor"`
+		}
+		if err := c.Do(ctx, http.MethodGet, path, nil, nil, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Items...)
+		if page.Cursor == nil || *page.Cursor == "" {
+			break
+		}
+		cursor = *page.Cursor
+	}
+	return all, nil
 }
 
 // SignedURL is the {signed_url, expires_at} body shared by the owner

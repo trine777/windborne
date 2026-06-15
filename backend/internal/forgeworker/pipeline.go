@@ -401,76 +401,49 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		// artifact -- reject the attempt without spending earth tokens,
 		// reforge semantics identical to an earth rejection.
 		parsed, parseViolations := parsePackage(fireOut)
+		// All deterministic gates run on ONE fire output and reforge ONCE with
+		// the COMBINED critique. Reforging per-gate (each !Passed -> continue)
+		// burned a separate MaxReforge attempt per gate, so the 4-gate stack
+		// (package/symbol/granularity/conformance) routinely exhausted the
+		// budget before earth even ran -> spurious fire_failed. Combining keeps
+		// every fire attempt productive (one round fixes all flagged issues).
+		var lintCritiques []string
+		lintSummary := map[string]any{"passed": true}
 		if violations := validatePackage(parsed, parseViolations); len(violations) > 0 {
-			critique = packageCritique(violations)
+			// Structural break: the content lints need a valid package, so on a
+			// malformed package reforge on the package critique alone.
+			lintCritiques = append(lintCritiques, packageCritique(violations))
+			lintSummary["package_violations"] = violations
+		} else {
+			if lint := lintSymbolCoverage(parsed.concat()); !lint.Passed() {
+				lintCritiques = append(lintCritiques, lint.Critique())
+				lintSummary["missing_symbols"] = lint.Missing
+			}
+			if p.Cfg.GranularityLintEnabled {
+				skillMD, _ := parsed.get(PackageEntry)
+				if glint := lintGranularity(skillMD); !glint.Passed() {
+					lintCritiques = append(lintCritiques, glint.Critique())
+					lintSummary["coarse_steps"] = glint.Coarse
+				}
+				// Theory-conformance ("1强制"): every execution step must carry the
+				// canonical NailForge atomic-algebra tag.
+				if clint := lintTheoryConformance(skillMD); !clint.Passed() {
+					lintCritiques = append(lintCritiques, clint.Critique())
+					lintSummary["non_conformant_steps"] = clint.NonConformant
+				}
+			}
+		}
+		if len(lintCritiques) > 0 {
+			critique = strings.Join(lintCritiques, "\n\n")
+			lintSummary["passed"] = false
 			if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
-				Summary: map[string]any{"passed": false, "package_violations": violations}}); err != nil {
+				Summary: lintSummary}); err != nil {
 				return err
 			}
 			p.Metrics.Phase("lint", "fail", 0)
-			log.Info("package-structure lint failed, reforging", slog.Int("attempt", attempt),
-				slog.String("violations", strings.Join(violations, "; ")))
+			log.Info("deterministic lints failed, reforging (combined)",
+				slog.Int("attempt", attempt), slog.Int("gate_fails", len(lintCritiques)))
 			continue
-		}
-		// Deterministic symbol-coverage lint before the earth audit: a
-		// legend gap is a known-bad nail (earth's form audit false-negatived
-		// exactly this on the 2026-06-12 v3 real forge), so reject the
-		// attempt without spending earth tokens. The scan covers the WHOLE
-		// package (the SKILL.md legend must cover symbols used anywhere,
-		// AGENTS.md included -- §11.4).
-		if lint := lintSymbolCoverage(parsed.concat()); !lint.Passed() {
-			critique = lint.Critique()
-			summary := map[string]any{"passed": false, "legend_found": lint.LegendFound}
-			if len(lint.Missing) > 0 {
-				summary["missing_symbols"] = lint.Missing
-			}
-			if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
-				Summary: summary}); err != nil {
-				return err
-			}
-			p.Metrics.Phase("lint", "fail", 0)
-			log.Info("symbol-coverage lint failed, reforging", slog.Int("attempt", attempt),
-				slog.String("missing", strings.Join(lint.Missing, ",")))
-			continue
-		}
-		// Deterministic atomic-granularity lint (forge_order_loop_spec
-		// §A-atomism B): a coarse-grained execution-steps section (prose
-		// steps that weld several atoms together) is a known-bad nail --
-		// reject the attempt and reforge with the granularity critique
-		// before spending earth tokens. Runs on the SKILL.md task contract
-		// (where the execution steps live); gated so legacy traces are
-		// unaffected when disabled.
-		if p.Cfg.GranularityLintEnabled {
-			skillMD, _ := parsed.get(PackageEntry)
-			if glint := lintGranularity(skillMD); !glint.Passed() {
-				critique = glint.Critique()
-				if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
-					Summary: map[string]any{"passed": false, "coarse_steps": glint.Coarse}}); err != nil {
-					return err
-				}
-				p.Metrics.Phase("lint", "fail", 0)
-				log.Info("granularity lint failed, reforging", slog.Int("attempt", attempt),
-					slog.String("coarse", strings.Join(glint.Coarse, "; ")))
-				continue
-			}
-		}
-		// Deterministic theory-conformance lint ("1强制"): every execution step
-		// must carry the canonical NailForge atomic-algebra tag. Reject + reforge
-		// before earth when any step lacks it -- turns "符合理论" from a prompt
-		// request into a computable gate. Shares the granularity gate flag.
-		if p.Cfg.GranularityLintEnabled {
-			skillMD, _ := parsed.get(PackageEntry)
-			if clint := lintTheoryConformance(skillMD); !clint.Passed() {
-				critique = clint.Critique()
-				if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
-					Summary: map[string]any{"passed": false, "non_conformant_steps": clint.NonConformant}}); err != nil {
-					return err
-				}
-				p.Metrics.Phase("lint", "fail", 0)
-				log.Info("theory-conformance lint failed, reforging", slog.Int("attempt", attempt),
-					slog.String("non_conformant", strings.Join(clint.NonConformant, "; ")))
-				continue
-			}
 		}
 		pkg = parsed
 		earthOut, earthTok, err := p.llmCall(ctx, r, "earth", "auditing", p.earthPrompt(fireOut, r.intentBrief, materialsCtx))
