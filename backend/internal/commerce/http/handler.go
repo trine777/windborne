@@ -163,8 +163,17 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 		Amount:    req.Amount,
 	})
 	if err != nil {
-		// Release the key so the client can retry the same order intent.
-		_ = h.idem.Forget(r.Context(), key)
+		// Release the key ONLY when we're certain no payment intent was created
+		// yet: validation/lookup fail before any write, and ProviderUnavailable
+		// means CreateIntent itself failed (no intent). A generic/unknown error
+		// can be AttachPayInfo (tx2) failing AFTER the intent was created --
+		// Forgetting that would let a same-key retry mint a SECOND order + a
+		// SECOND payment intent (double-charge), since CreateOrder derives a
+		// fresh order_no each call. Leave such keys in-flight (retry -> 409).
+		if errors.Is(err, domain.ErrValidation) || errors.Is(err, domain.ErrProductDelisted) ||
+			errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrProviderUnavailable) {
+			_ = h.idem.Forget(r.Context(), key)
+		}
 		writeError(w, err)
 		return
 	}

@@ -57,14 +57,35 @@ func (s *Store) Begin(ctx context.Context, key, endpoint, accountID string, requ
 		  WHERE key = $1 AND expires_at > now()`, key)
 	if err := row.Scan(&storedHash, &storedResponse); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			// Expired row: replace and own the execution.
-			_, err = s.pool.Exec(ctx,
+			// Expired row: atomically claim the replacement. The guard
+			// `expires_at <= now()` + RowsAffected makes exactly one of N
+			// concurrent retries on an expired key win; the old blind UPDATE
+			// let every concurrent caller return replay=false -> double
+			// execution on an expired key.
+			tag, uerr := s.pool.Exec(ctx,
 				`UPDATE idempotency_keys
 				    SET endpoint=$2, account_id=$3, request_hash=$4, response=NULL,
 				        created_at=now(), expires_at=now()+$5::interval
-				  WHERE key=$1`,
+				  WHERE key=$1 AND expires_at <= now()`,
 				key, endpoint, accountID, requestHash, Window.String())
-			return false, nil, err
+			if uerr != nil {
+				return false, nil, uerr
+			}
+			if tag.RowsAffected() == 1 {
+				return false, nil, nil // claimed the expired key; we own execution
+			}
+			// Lost the race: another caller replaced it first. Re-read the now
+			// live row and apply the normal replay/conflict decision.
+			if err := s.pool.QueryRow(ctx,
+				`SELECT request_hash, response FROM idempotency_keys
+				  WHERE key=$1 AND expires_at > now()`, key).
+				Scan(&storedHash, &storedResponse); err != nil {
+				return false, nil, err
+			}
+			if storedHash != requestHash {
+				return false, nil, ErrKeyConflict
+			}
+			return true, storedResponse, nil
 		}
 		return false, nil, err
 	}
@@ -77,6 +98,15 @@ func (s *Store) Begin(ctx context.Context, key, endpoint, accountID string, requ
 		return true, nil, nil
 	}
 	return true, storedResponse, nil
+}
+
+// Forget releases an in-flight key (response IS NULL) so a client can retry
+// after the handler failed before producing any side effect / result. It is a
+// no-op once a response is stored, so a completed execution stays deduped.
+func (s *Store) Forget(ctx context.Context, key string) error {
+	_, err := s.pool.Exec(ctx,
+		`DELETE FROM idempotency_keys WHERE key = $1 AND response IS NULL`, key)
+	return err
 }
 
 // Complete saves the response snapshot for replays.

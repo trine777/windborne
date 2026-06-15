@@ -35,6 +35,10 @@ var validStatuses = map[string]bool{
 type IdemStore interface {
 	Begin(ctx context.Context, key, endpoint, accountID, requestHash string) (replay bool, response []byte, err error)
 	Complete(ctx context.Context, key string, response any) error
+	// Forget releases an in-flight key after the handler failed before any
+	// side effect, so the client can retry with the same key (else the key is
+	// poisoned for the 24h window -> all retries 409).
+	Forget(ctx context.Context, key string) error
 }
 
 type Handler struct {
@@ -172,6 +176,13 @@ func (h *Handler) createFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	fb.UpdatedAt = fb.CreatedAt
 	if err := h.store.Insert(r.Context(), fb); err != nil {
+		// Insert failed before any side effect -> release the in-flight key so
+		// the client can retry the same Idempotency-Key (otherwise it's poisoned
+		// for the 24h window and every retry returns 409 'still in flight',
+		// losing the feedback). Mirrors commerce's Forget-on-early-failure.
+		if key != "" {
+			_ = h.idem.Forget(r.Context(), key)
+		}
 		httpapi.Error(w, http.StatusInternalServerError, "InternalError", "internal error")
 		return
 	}

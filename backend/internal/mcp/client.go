@@ -168,6 +168,16 @@ func (c *Client) Do(ctx context.Context, method, path string, headers map[string
 	if status >= 400 {
 		return decodeAPIError(status, data)
 	}
+	// 202 is ambiguous: forge_submit returns 202 with a real body, but the
+	// asset download endpoint returns 202 + an error-shaped body
+	// {"error":{"code":"DownloadPending"}}. Surface the latter as an APIError
+	// so callers can map the code and retry, instead of mis-decoding the error
+	// body into an empty result (e.g. SignedURL.SignedURL="").
+	if status == http.StatusAccepted {
+		if e, ok := decodeAPIError(status, data).(*APIError); ok && e.Code != "HTTPError" {
+			return e
+		}
+	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
 			return fmt.Errorf("decode %s %s response: %w", method, path, err)

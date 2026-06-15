@@ -40,13 +40,16 @@ var subActionMarkers = []string{
 
 // Granularity lint thresholds. A step is coarse when it is long enough to
 // judge AND carries too many distinct sub-actions, or when it is grossly
-// oversized on its own. Tuned conservatively (a coarse reject burns a fire
-// attempt) so only genuinely multi-atom steps trip the guard; the mock and
-// well-decomposed single-atom steps pass.
+// oversized on its own. "放大粒度,控制在最大原子数": a step is treated as one
+// atom of bounded size -- it may bundle up to granularityMaxSubActions-1
+// sub-actions before it counts as multi-atom. Raised from the original 4 (which
+// flagged ordinary 4-5 action steps and caused reforge churn / forge failure on
+// complex intents) to 8, so only genuinely welded sub-phases (8+ sub-actions or
+// >1200 runes) trip the guard; borderline steps pass and forges converge.
 const (
 	granularityMinRunesToJudge  = 80
-	granularityMaxSubActions    = 4
-	granularityMaxStepRunes     = 800
+	granularityMaxSubActions    = 8
+	granularityMaxStepRunes     = 1200
 	granularityMaxCoarseReports = 6
 )
 
@@ -62,9 +65,9 @@ func (r granularityLintResult) Passed() bool { return len(r.Coarse) == 0 }
 // Critique renders the reforge feedback in the same actionable-list style
 // the earth/symbol/package lints use.
 func (r granularityLintResult) Critique() string {
-	return "deterministic granularity lint failed -- these execution steps are too coarse (each step must be ONE atom: one state transition, one content plane, one atomic action/judgment per ATOMIC_THEORY/OPERATION_MANUAL): " +
+	return "deterministic granularity lint failed -- these execution steps weld too many sub-actions into one step (a step may bundle a few closely-related sub-actions, but these are whole sub-phases): " +
 		strings.Join(r.Coarse, "; ") +
-		". Split each flagged step into separate numbered steps so every step advances exactly one state and covers exactly one cognitive facet; do not weld multiple actions into one step with 然后/并/and/then."
+		". Split ONLY each flagged step into several numbered steps so no single step strings together a long chain of distinct actions with 然后/并/and/then; leave the already-fine steps unchanged."
 }
 
 // lintGranularity extracts the SKILL.md Execution Steps section and flags

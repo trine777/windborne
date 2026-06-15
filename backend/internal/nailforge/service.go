@@ -893,6 +893,20 @@ func (s *Service) billCommit(ctx context.Context, job ForgeJob, action string) (
 				"completion flags missing before commit: "+strings.Join(missing, ","))
 		}
 	}
+	// Validate the deliverable BEFORE charging the wallet. The nil-payload
+	// check used to run only AFTER the primary commit + tier extras, so a
+	// missing SkillPayload returned an error with the wallet already debited
+	// but the skill never landed (charged-but-not-delivered divergence; the
+	// later releaseExtras then tolerates ResNotHeld and marks them released).
+	// Fetch+check first; on replay (already committed) the payload exists.
+	payload, err := s.latestSkillPayload(ctx, job.ID)
+	if err != nil {
+		return BillingView{}, err
+	}
+	if payload == nil {
+		return BillingView{}, coded(httpapi.CodeValidationError, "no skill_payload reported before commit")
+	}
+
 	var commitErr error
 	if action == ActionCommitFree {
 		commitErr = s.wallet.CommitFree(ctx, job.ReservationID)
@@ -920,14 +934,6 @@ func (s *Service) billCommit(ctx context.Context, job ForgeJob, action string) (
 	// part of the tier.
 	if err := s.commitExtras(ctx, &job); err != nil {
 		return BillingView{}, err
-	}
-
-	payload, err := s.latestSkillPayload(ctx, job.ID)
-	if err != nil {
-		return BillingView{}, err
-	}
-	if payload == nil {
-		return BillingView{}, coded(httpapi.CodeValidationError, "no skill_payload reported before commit")
 	}
 
 	now := s.now().UTC()

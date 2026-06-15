@@ -146,6 +146,13 @@ func (m *memIdem) Complete(_ context.Context, key string, response any) error {
 	return nil
 }
 
+func (m *memIdem) Forget(_ context.Context, key string) error {
+	if _, done := m.saved[key]; !done {
+		delete(m.hash, key) // only release in-flight keys (no stored response)
+	}
+	return nil
+}
+
 type fakeProm struct {
 	samples map[string][]PromSample
 	err     error

@@ -19,7 +19,7 @@ const fineGrainedSkill = `# Some Nail
 const coarseGrainedSkill = `# Some Nail
 
 ## Execution Steps
-1. 首先读取输入文件并解析成结构体，然后校验每个字段是否符合 schema 规则，接着对不合法的字段做归一化处理，再把结果写入输出文件，并记录一条审计日志，同时更新内部状态缓存以便下次运行复用，之后通知下游系统刷新视图。
+1. 首先读取输入文件，然后解析成结构体，接着校验每个字段是否符合 schema 规则，随后对不合法的字段做归一化处理，再把结果写入输出文件，并记录一条审计日志，同时更新内部状态缓存以便下次运行复用，其次重建检索索引，之后通知下游系统刷新视图，以及最后回收临时资源。
 2. Verify the output.
 
 ## Acceptance Criteria
@@ -61,7 +61,7 @@ func TestLintGranularityNoSectionPasses(t *testing.T) {
 
 func TestLintGranularityOversizedStep(t *testing.T) {
 	var huge string
-	for i := 0; i < 900; i++ {
+	for i := 0; i < 1300; i++ {
 		huge += "字"
 	}
 	skill := "## Execution Steps\n1. " + huge + "\n"

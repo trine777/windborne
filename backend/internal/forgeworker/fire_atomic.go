@@ -98,6 +98,12 @@ func (p *Pipeline) fireAtomic(ctx context.Context, r *run, spec, materials strin
 		return "", gerr
 	}
 	// 确定性拼回逐原子执行步骤(防 assemble LLM 把原子又合并成粗步骤)。
+	// 必须先确认占位符在场:若 assemble LLM 漏写/改写了 <<EXECUTION_STEPS>>,
+	// strings.Replace 会静默替换 0 处、产出无任何执行步骤的 nail(granularity/
+	// conformance lint 对"找不到步骤段"宽容、会直接放行)。缺占位符即回炼。
+	if !strings.Contains(fireOut, fireStepsPlaceholder) {
+		return "", fmt.Errorf("assemble output missing %s placeholder; refusing to land a stepless nail", fireStepsPlaceholder)
+	}
 	fireOut = strings.Replace(fireOut, fireStepsPlaceholder, buildAtomSteps(plan), 1)
 	if gerr := p.okAndGate(ctx, r, "fire", "forging", FlagForged, tok, map[string]any{"fire_stage": "assemble", "atoms": len(plan.Atoms), "fire_calls": r.fireCalls, "one_shot": false}); gerr != nil {
 		return "", gerr
