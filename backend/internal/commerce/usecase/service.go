@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/windborne/backend/internal/commerce/domain"
@@ -121,6 +123,16 @@ func (s *Service) CreateOrder(ctx context.Context, input CreateOrderInput) (doma
 	// pricing bounds. The discount/credits are never client-supplied —
 	// they are derived from this amount at settle time (shared/pricing).
 	amount := domain.NormalizeAmount(product.Price)
+	// TEST HOOK (revertable, default-off): override the nail-pack CHARGE amount
+	// for an end-to-end payment walkthrough without touching the catalogue
+	// price or the grant (Snapshot keeps the full product, so the buyer still
+	// receives the real pack). Inert unless PAYMENT_TEST_NAILPACK_PRICE_RMB is
+	// set (e.g. "5.00"); unset = real ¥5000 price. Only the nail_pack SKU.
+	if product.Kind == domain.ProductKindNailPack {
+		if tp := strings.TrimSpace(os.Getenv("PAYMENT_TEST_NAILPACK_PRICE_RMB")); tp != "" {
+			amount = domain.NormalizeAmount(tp)
+		}
+	}
 	if input.Amount != "" {
 		if product.Kind != domain.ProductKindCreditsPack {
 			return domain.Order{}, domain.ErrValidation
