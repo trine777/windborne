@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/windborne/backend/internal/shared/pricing"
 )
 
 // NewTools builds the Windborne tool set over an authenticated client.
@@ -207,12 +209,12 @@ func NewTools(client *Client) []Tool {
 					return "", err
 				}
 				return marshal(map[string]any{
-					"forge_id":       res.ForgeID,
-					"status":         res.Status,
-					"upgraded_from":  map[string]string{"name": pack.Name, "version": pack.Version, "forge_id": pack.ForgeID},
-					"intent_brief":   brief,
-					"billing":        "this is a NEW forge order: 500 credits reserved (or free quota)",
-					"next":           "poll forge_status, then forge_result to download the upgraded pack",
+					"forge_id":      res.ForgeID,
+					"status":        res.Status,
+					"upgraded_from": map[string]string{"name": pack.Name, "version": pack.Version, "forge_id": pack.ForgeID},
+					"intent_brief":  brief,
+					"billing":       "this is a NEW forge order: 500 credits reserved (or free quota)",
+					"next":          "poll forge_status, then forge_result to download the upgraded pack",
 				})
 			},
 		},
@@ -267,23 +269,75 @@ func NewTools(client *Client) []Tool {
 						failed++
 					}
 				}
+				// Recharge discount reconciliation (cross-service: commerce order
+				// RMB -> account ledger credits). balance==Σdelta alone CANNOT
+				// catch a discount miscalc -- a wrong grant makes both the delta
+				// and the balance wrong together. Re-derive each recharge's credits
+				// from its order amount via the authoritative ladder and compare.
+				orders, _ := client.ListItems(ctx, "/me/orders")
+				reconciled, manualGrants, mismatches := reconcileRecharges(ledger, orders)
 				return marshal(map[string]any{
-					"invariant":              "wallet.balance == Σ(credit_ledger.delta)",
-					"wallet_balance":         balance,
-					"ledger_sum_delta":       sum,
-					"balance_matches_ledger": matches,
-					"reserved":               wallet["reserved"],
-					"available":              wallet["available"],
-					"ledger_entry_count":     len(ledger),
-					"ledger_by_reason":       byReason,
-					"forges_done":            done,
-					"forges_failed":          failed,
-					"library_assets":         len(library),
-					"consistent":             matches,
+					"invariant":                  "balance==Σledger.delta AND recharge.credits==ladder(order.rmb)",
+					"wallet_balance":             balance,
+					"ledger_sum_delta":           sum,
+					"balance_matches_ledger":     matches,
+					"reserved":                   wallet["reserved"],
+					"available":                  wallet["available"],
+					"ledger_entry_count":         len(ledger),
+					"ledger_by_reason":           byReason,
+					"forges_done":                done,
+					"forges_failed":              failed,
+					"library_assets":             len(library),
+					"recharge_reconciled":        reconciled,
+					"recharge_manual_grants":     manualGrants,
+					"recharge_discount_mismatch": mismatches,
+					"consistent":                 matches && len(mismatches) == 0,
 				})
 			},
 		},
 	}
+}
+
+// reconcileRecharges cross-checks every recharge ledger entry against its
+// commerce order via the authoritative discount ladder: granted credits must
+// equal pricing.CreditsForAmountRMB(order.amount). Entries whose ref_no is not
+// an order (operator/manual grants) are counted separately, not reconciled.
+// This is what balance==Σdelta cannot catch: a discount miscalc corrupts the
+// delta and the balance together, so only re-deriving from the order RMB
+// surfaces it.
+func reconcileRecharges(ledger, orders []map[string]any) (reconciled, manual int, mismatches []map[string]any) {
+	orderAmt := map[string]string{}
+	for _, o := range orders {
+		no, _ := o["order_no"].(string)
+		amt, _ := o["amount"].(string)
+		if no != "" && amt != "" {
+			orderAmt[no] = amt
+		}
+	}
+	mismatches = []map[string]any{}
+	for _, e := range ledger {
+		if e["reason"] != "recharge" {
+			continue
+		}
+		ref, _ := e["ref_no"].(string)
+		amt, ok := orderAmt[ref]
+		if !ok {
+			manual++ // operator/manual credit grant, no order to reconcile against
+			continue
+		}
+		want, err := pricing.CreditsForAmountRMB(amt)
+		if err != nil {
+			continue
+		}
+		if got := toInt64(e["delta"]); got != want {
+			mismatches = append(mismatches, map[string]any{
+				"ref_no": ref, "order_rmb": amt, "granted": got, "expected_by_ladder": want,
+			})
+		} else {
+			reconciled++
+		}
+	}
+	return reconciled, manual, mismatches
 }
 
 // toInt64 coerces a JSON-decoded number (float64/json.Number) to int64.
@@ -381,16 +435,16 @@ func formatFailReason(reason string) string {
 		return ""
 	}
 	explain := map[string]string{
-		"insufficient_materials":  "confirm 节点驳回: 原料场缺该领域关键质源,缺口已自动登记补矿工单;换个领域或等站主补矿后重试",
-		"plan_rejected":           "confirm 节点驳回: 锻造计划未通过监理,通常 intent 含糊或自相矛盾;改写 intent_brief 后重试",
-		"escalate_abort":          "重锻轮次耗尽(fire<->earth 审查多轮未过): intent 可能过于复杂,拆小或细化验收口径后重试",
-		"ttl_release":             "锻造超时被看门狗释放,费用已退;直接重试",
-		"flags_incomplete":        "完成 flags 不齐,计费拒绝 commit 并退费;属系统侧异常,重试或报站主",
-		"wind_failed":             "wind 节点(意图澄清)失败;重试,若复现请精简 intent_brief",
-		"confirm_failed":          "confirm 节点失败;重试",
-		"fire_failed":             "fire 节点(锻造主笔)失败;重试",
-		"earth_failed":            "earth 节点(审查)失败;重试",
-		"artifact_upload_failed":  "产物上传对象存储失败;重试,复现则报站主",
+		"insufficient_materials": "confirm 节点驳回: 原料场缺该领域关键质源,缺口已自动登记补矿工单;换个领域或等站主补矿后重试",
+		"plan_rejected":          "confirm 节点驳回: 锻造计划未通过监理,通常 intent 含糊或自相矛盾;改写 intent_brief 后重试",
+		"escalate_abort":         "重锻轮次耗尽(fire<->earth 审查多轮未过): intent 可能过于复杂,拆小或细化验收口径后重试",
+		"ttl_release":            "锻造超时被看门狗释放,费用已退;直接重试",
+		"flags_incomplete":       "完成 flags 不齐,计费拒绝 commit 并退费;属系统侧异常,重试或报站主",
+		"wind_failed":            "wind 节点(意图澄清)失败;重试,若复现请精简 intent_brief",
+		"confirm_failed":         "confirm 节点失败;重试",
+		"fire_failed":            "fire 节点(锻造主笔)失败;重试",
+		"earth_failed":           "earth 节点(审查)失败;重试",
+		"artifact_upload_failed": "产物上传对象存储失败;重试,复现则报站主",
 	}
 	if msg, ok := explain[reason]; ok {
 		return fmt.Sprintf(", fail_reason=%s (%s)", reason, msg)
