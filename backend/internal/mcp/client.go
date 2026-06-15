@@ -189,6 +189,10 @@ func (c *Client) doOnce(ctx context.Context, method, path string, headers map[st
 		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
+	// /me/* routes are edge-gated: without Accept: application/json the edge
+	// serves the Next SPA HTML (not the BFF JSON), breaking wallet_balance /
+	// forge_result (§7.27). Set it for every call; callers can override.
+	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
