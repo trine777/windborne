@@ -68,6 +68,36 @@ func TestConformanceLintRejectsPartialTag(t *testing.T) {
 	}
 }
 
+func TestConformanceLintHandlesHeadingStyleSteps(t *testing.T) {
+	// 真 fire 输出用 "### Step N —" 三级标题式步骤(非 1. 列表);标签在步骤
+	// 正文里。lint 必须认出这种格式,否则在真 nail 上空操作。
+	skill := "## Execution Steps\n\n" +
+		"### Step 1 — 切分发言\n读取转写按发言者切分。 [構 · 無→生 · L·s·m]\n\n" +
+		"### Step 2 — 提取锚点\n抽取信号并配锚点。 [判 · 生→構 · K·s·m]\n\n" +
+		"## Acceptance Criteria\n- ok\n"
+	r := lintTheoryConformance(skill)
+	if r.StepCount != 2 {
+		t.Fatalf("heading-style steps not split: StepCount=%d", r.StepCount)
+	}
+	if !r.Passed() {
+		t.Fatalf("tagged heading-style steps should pass, got: %v", r.NonConformant)
+	}
+}
+
+func TestConformanceLintRejectsUntaggedHeadingStep(t *testing.T) {
+	skill := "## Execution Steps\n\n" +
+		"### Step 1 — 切分发言\n读取转写按发言者切分。\n\n" + // 无标签
+		"### Step 2 — 提取锚点\n抽取信号。 [判 · 生→構 · K·s·m]\n\n" +
+		"## End\n"
+	r := lintTheoryConformance(skill)
+	if r.StepCount != 2 {
+		t.Fatalf("StepCount=%d, want 2", r.StepCount)
+	}
+	if r.Passed() {
+		t.Fatal("an untagged heading-style step must fail")
+	}
+}
+
 func TestConformanceLintLenientWhenNoSection(t *testing.T) {
 	// 无执行步骤段 -> 不由本 lint 决定(交给 package/earth 闸)
 	if r := lintTheoryConformance("# Just intent\nno steps here\n"); !r.Passed() {

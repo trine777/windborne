@@ -44,7 +44,39 @@ var (
 	conformanceTransformRe = regexp.MustCompile(`[保構构變変变判生成器]`)
 	conformanceStateRe     = regexp.MustCompile(`[無无構构變変变判生成外]\s*→\s*[無无構构變変变判生成外]`)
 	conformanceFacetRe     = regexp.MustCompile(`[LKDCM]·`)
+	// Steps appear EITHER as ordered-list markers ("1. ", "2) ") OR as
+	// heading-style subsections ("### Step 1 — ...", "#### 步骤 1"). The real
+	// fire output uses the heading form, which splitNumberedSteps (ordered-list
+	// only) silently misses -- so the conformance gate needs its own splitter
+	// that recognises both, otherwise it no-ops on real nails.
+	conformanceStepMarkerRe = regexp.MustCompile(`^(?:\s*\d+[.)、]\s+|#{2,6}\s*(?:Step|步骤|步)\s*\d+)`)
 )
+
+// conformanceSplitSteps groups the section into steps by either marker form.
+func conformanceSplitSteps(section string) []string {
+	var steps []string
+	var current []string
+	open := false
+	flush := func() {
+		if open {
+			steps = append(steps, strings.TrimSpace(strings.Join(current, "\n")))
+		}
+		current = nil
+	}
+	for _, raw := range strings.Split(section, "\n") {
+		if conformanceStepMarkerRe.MatchString(raw) {
+			flush()
+			open = true
+			current = []string{conformanceStepMarkerRe.ReplaceAllString(raw, "")}
+			continue
+		}
+		if open {
+			current = append(current, raw)
+		}
+	}
+	flush()
+	return steps
+}
 
 // lintTheoryConformance extracts the SKILL.md Execution Steps section and flags
 // any numbered step without a conformant canonical tag. A step is conformant
@@ -55,7 +87,7 @@ func lintTheoryConformance(skillMD string) conformanceLintResult {
 	if !found {
 		return conformanceLintResult{}
 	}
-	steps := splitNumberedSteps(section)
+	steps := conformanceSplitSteps(section)
 	res := conformanceLintResult{SectionFound: true, StepCount: len(steps)}
 	for i, step := range steps {
 		if len(res.NonConformant) >= conformanceMaxReports {
