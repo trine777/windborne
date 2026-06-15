@@ -454,6 +454,24 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 				continue
 			}
 		}
+		// Deterministic theory-conformance lint ("1强制"): every execution step
+		// must carry the canonical NailForge atomic-algebra tag. Reject + reforge
+		// before earth when any step lacks it -- turns "符合理论" from a prompt
+		// request into a computable gate. Shares the granularity gate flag.
+		if p.Cfg.GranularityLintEnabled {
+			skillMD, _ := parsed.get(PackageEntry)
+			if clint := lintTheoryConformance(skillMD); !clint.Passed() {
+				critique = clint.Critique()
+				if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
+					Summary: map[string]any{"passed": false, "non_conformant_steps": clint.NonConformant}}); err != nil {
+					return err
+				}
+				p.Metrics.Phase("lint", "fail", 0)
+				log.Info("theory-conformance lint failed, reforging", slog.Int("attempt", attempt),
+					slog.String("non_conformant", strings.Join(clint.NonConformant, "; ")))
+				continue
+			}
+		}
 		pkg = parsed
 		earthOut, earthTok, err := p.llmCall(ctx, r, "earth", "auditing", p.earthPrompt(fireOut, r.intentBrief, materialsCtx))
 		if err != nil {
@@ -1222,7 +1240,7 @@ const fireNailContract = " Output contract -- the nail must be agent-consumable 
 	"(2) Never emit bare compact symbols or unannotated yaml/json: every structured block coexists with prose explanation, and any notation not covered by the legend is forbidden. " +
 	"(3) Audience layering: agent-protocol fields (envelope, confidence, omission declarations, provenance) live in metadata sections of the nail; any deliverable the nail instructs an agent to produce for humans must be free of theory symbols and protocol fields -- when the nail templates a human-facing deliverable, the template carries no protocol vocabulary. " +
 	"(4) Presentation-craft exemption to the zero-invention rule: the no-invention discipline bans unsourced DOMAIN facts and data, never the construction of presentation form. Building charts, diagrams, layouts and visual structures FROM data already present in the materials or the user's brief is craft, not invention -- do it whenever the deliverable's message names a comparison, trend, composition, flow or structure; every number or fact inside the visual still traces to its source. Excluding visualization from scope on provenance grounds is a capability-boundary misdraw and forbidden. " +
-	"(5) Hidden atomic decomposition (ATOMIC_THEORY / OPERATION_MANUAL atomic base) -- MANDATORY for Execution Steps even though the output is prose markdown: the steps must implicitly obey atomic decomposition along three axes -- (a) state chain: each numbered step advances exactly ONE explicit state transition; (b) content plane: each step covers ONE cognitive facet and never mixes facets; (c) atom signature: each step corresponds to exactly ONE atomic action or judgment. RULE: one execution step = one atom. When a step's information entropy/complexity is high (H1 over threshold -- it would bundle multiple actions, decisions or facets), you MUST keep splitting it into finer steps until each is a single atom. Self-check against these NEGATIVE examples of pseudo-atoms / coarse cuts and rewrite any step that matches: a step that strings several verbs with 然后/接着/并/and/then (\"收集数据然后清洗再建模并出图\"); a step that mixes a decision with an action with a check in one breath; a paragraph-length step describing a whole sub-phase; a step whose acceptance would need several independent checks. These collapse multiple atoms into one and are forbidden -- decompose them. Each Execution Step MUST be tagged with the canonical NailForge atomic algebra (these belong to the nail's agent-protocol layer): transform_type ∈ {保,構,變,判,生,成,器}; state_transition over the state set {無,構,變,判,生,成,外} (e.g. 無→構, 構→構); content_facet as <plane>·<sub>·<sub> with plane ∈ {L,K,D,C,M} (e.g. L·s·m→K·g·m). Use these EXACT CJK symbols — NOT ad-hoc English like raw→struct or St(extract). Keep these tags ONLY in the nail's Execution Steps; the human-facing DELIVERABLE the nail later produces stays free of them."
+	"(5) Explicit atomic decomposition WITH canonical symbol tags (ATOMIC_THEORY / OPERATION_MANUAL atomic base) -- MANDATORY for Execution Steps: every numbered step is prose action text FOLLOWED BY an explicit canonical tag in brackets (TAG FORMAT below), and must obey atomic decomposition along three axes -- (a) state chain: each numbered step advances exactly ONE explicit state transition; (b) content plane: each step covers ONE cognitive facet and never mixes facets; (c) atom signature: each step corresponds to exactly ONE atomic action or judgment. RULE: one execution step = one atom. When a step's information entropy/complexity is high (H1 over threshold -- it would bundle multiple actions, decisions or facets), you MUST keep splitting it into finer steps until each is a single atom. Self-check against these NEGATIVE examples of pseudo-atoms / coarse cuts and rewrite any step that matches: a step that strings several verbs with 然后/接着/并/and/then (\"收集数据然后清洗再建模并出图\"); a step that mixes a decision with an action with a check in one breath; a paragraph-length step describing a whole sub-phase; a step whose acceptance would need several independent checks. These collapse multiple atoms into one and are forbidden -- decompose them. TAG FORMAT (mandatory on EVERY numbered step): end the step with a bracket ` [<transform_type> · <state>→<state> · <content_facet>]` using EXACT CJK symbols — transform_type ∈ {保,構,變,判,生,成,器}; state ∈ {無,構,變,判,生,成,外}; content_facet = <plane>·<sub>·<sub> with plane ∈ {L,K,D,C,M}. WORKED EXAMPLE — copy this exact shape: `3. 逐发言切分转写,每段归一个发言者 [構 · 無→構 · L·s·m]` ; `5. 按真问题聚类并计 distinct 频次 [判 · 構→判 · K·g·m]` ; `7. 频次×阻断度评分后降序排列 [生 · 判→生 · D·b·m]`. NEVER use ad-hoc English (raw→struct, St(extract)) and NEVER omit the bracket. These tags live in the nail's Execution Steps (agent-protocol layer); the human-facing DELIVERABLE the nail later produces stays free of them."
 
 // firePackageContract upgrades the fire output from a single file to the
 // nail PACKAGE (forge_order_loop_spec §11): a project folder a general
