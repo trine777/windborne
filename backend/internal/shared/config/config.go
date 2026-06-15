@@ -282,7 +282,7 @@ func Load(service ServiceName) (Config, error) {
 
 		DeepSeekBaseURL:        env("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
 		DeepSeekKeys:           listEnv("DEEPSEEK_KEYS"),
-		DeepSeekModel:          env("DEEPSEEK_MODEL", "deepseek-v4-flash"),
+		DeepSeekModel:          env("DEEPSEEK_MODEL", "deepseek-v4-pro"),
 		RelayMaxInflightPerKey: intEnv("RELAY_MAX_INFLIGHT_PER_KEY", 4),
 		LLMTimeout:             secondsEnv("LLM_TIMEOUT_S", 900),
 		WorkerSlotsPerProc:     intEnv("WORKER_SLOTS_PER_PROC", 8),
