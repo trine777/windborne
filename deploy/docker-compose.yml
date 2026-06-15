@@ -208,6 +208,11 @@ services:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
       MINIO_PROMETHEUS_AUTH_TYPE: public
+      # Presigned download URLs are signed with region us-east-1 (objectstore
+      # signer pins it; empty site-region made minio reject query-auth SigV4 ->
+      # AccessDenied on every download). Pin the site region so it survives a
+      # data-volume reset (2026-06-15 download outage root cause).
+      MINIO_SITE_REGION: us-east-1
     volumes:
       - minio-data:/data
     healthcheck:
