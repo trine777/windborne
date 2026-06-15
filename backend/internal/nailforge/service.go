@@ -981,6 +981,17 @@ func (s *Service) landIntent(ctx context.Context, job ForgeJob, intent CommitInt
 		}
 		return job.SkillID, nil
 	}
+	// Commit tier extras inside the replayable land chain. The live path
+	// commits them in billCommit, but ReconcileOnce calls landIntent directly
+	// (bypassing billCommit) -- without re-committing here, a crash after the
+	// wallet commit but before persistence leaves the extras committed in the
+	// wallet yet reserved in the control plane forever (no sweeper fixes it).
+	// commitExtras is idempotent (already-committed units are skipped and a
+	// ResNotHeld reply is tolerated), so running it on every land is safe and
+	// makes the persisted job (updated := job below) reflect the true state.
+	if err := s.commitExtras(ctx, &job); err != nil {
+		return "", err
+	}
 	payload := intent.SkillPayload
 	skill := Skill{
 		ID: s.newID(), AccountID: job.AccountID, ForgeJobID: job.ID,
