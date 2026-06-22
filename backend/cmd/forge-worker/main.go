@@ -121,6 +121,7 @@ func run() error {
 			GranularityLintEnabled: cfg.GranularityLintEnabled,
 			FireAtomicEnabled:      cfg.FireAtomicEnabled,
 			FirePlanRetry:          cfg.FirePlanRetry,
+			DagLintEnabled:         cfg.DagLintEnabled,
 			DecompEnabled:          cfg.DecompEnabled,
 			DecompPackagesPerUnit:  cfg.DecompPackagesPerUnit,
 			DecompMaxUnits:         cfg.DecompMaxUnits,

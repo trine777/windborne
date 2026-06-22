@@ -232,7 +232,7 @@ func (p *Pipeline) firePlanPrompt(r *run, spec, materials string, attempt int, c
 		{Role: "system", Content: p.systemFor(
 			"You are the fire-plan stage: from the forge spec, plan ONLY the nail's Execution Steps as a chain of ATOMS per the cognitive atomic theory above. " +
 				"Output STRICT JSON: {\"atoms\":[{\"id\":\"a1\",\"transition\":\"<one state transition>\",\"facet\":\"<one content-plane transform, e.g. L·s·m→K·g·m>\",\"action\":\"<exactly ONE atomic action or judgment, ONE sentence, NEVER chain multiple actions with 然后/接着/再/并且/;>\",\"acceptance\":\"<one independent verifiable check for this atom>\"}, ...]}. " +
-				"Discipline: one atom = one state transition + one cognitive facet + one atomic action/judgment; if a candidate step bundles several actions/decisions/facets (H1 high) split into more atoms; at least 3 atoms; ids unique a1..aN in execution order. Output ONLY the JSON object, no prose, no code fences. phase=fire")},
+				"Discipline: one atom = one state transition + one cognitive facet + one atomic action/judgment; if a candidate step bundles several actions/decisions/facets (H1 high) split into more atoms; at least 5 atoms (the deterministic granularity gate rejects fewer than minPlanAtoms); ids unique a1..aN in execution order. Output ONLY the JSON object, no prose, no code fences. phase=fire")},
 		{Role: "user", Content: user},
 	}
 }
@@ -270,7 +270,7 @@ func (p *Pipeline) fireAssemblePrompt(r *run, spec, materials string, plan atomP
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
 			"You are the fire assemble stage: emit the COMPLETE nail as a multi-file package, EXCEPT the execution steps. In SKILL.md keep the Execution Steps heading, but its body MUST be EXACTLY the single literal line " + fireStepsPlaceholder + " and nothing else — do NOT write any steps; they are forged separately atom-by-atom and spliced in mechanically. Produce every OTHER required section fully (Intent/Legend/Inputs/Acceptance/Failure/Style/Provenance) and ensure the Symbol Legend covers every theory symbol you use anywhere." +
-				fireNailContract + firePackageContract + " phase=fire")},
+				fireNailContract + firePackageContract + p.dagContract() + " phase=fire")},
 		{Role: "user", Content: user},
 	}
 }

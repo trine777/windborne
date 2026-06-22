@@ -70,6 +70,11 @@ type PipelineConfig struct {
 	// atom plan fails the granularity lint (0 -> 2).
 	FireAtomicEnabled bool
 	FirePlanRetry     int
+	// DagLintEnabled gates the deterministic DAG lint (火升级第3层): when on,
+	// fire must also emit dag.yaml (the executable composition chaining the
+	// Execution Steps as modules) and it is rejected unless well-formed
+	// (daglint.go). Off (default) keeps the prose-only package.
+	DagLintEnabled bool
 }
 
 // Pipeline executes a single forge job end-to-end. It is stateless across
@@ -430,6 +435,19 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 				if clint := lintTheoryConformance(skillMD); !clint.Passed() {
 					lintCritiques = append(lintCritiques, clint.Critique())
 					lintSummary["non_conformant_steps"] = clint.NonConformant
+				}
+			}
+			// DAG lint (火升级第3层): when enabled, the package must ALSO carry a
+			// well-formed dag.yaml (the executable composition that chains the
+			// Execution Steps as modules). A missing file is demanded here so a
+			// disabled lint never requires it (daglint.go caller contract).
+			if p.Cfg.DagLintEnabled {
+				if dagYaml, ok := parsed.get(PackageDag); !ok || strings.TrimSpace(dagYaml) == "" {
+					lintCritiques = append(lintCritiques, dagMissingCritique())
+					lintSummary["dag_missing"] = true
+				} else if dl := lintDag(dagYaml); !dl.Passed() {
+					lintCritiques = append(lintCritiques, dl.Critique())
+					lintSummary["dag_issues"] = dl.Issues
 				}
 			}
 		}
@@ -1258,6 +1276,15 @@ func (p *Pipeline) confirmPrompt(r *run, spec, materials string) []ChatMessage {
 // nail -- the canonical "reference the yard, then transform" procedure);
 // five-step deduction + Ω defaults (v0.3 §0.5/§0.16); fireNailContract
 // carries the per-clause anchors.
+// dagContract returns the dag.yaml emission instruction when the DAG lint is
+// on (火升级第3层); empty otherwise so the default package stays prose-only.
+func (p *Pipeline) dagContract() string {
+	if p.Cfg.DagLintEnabled {
+		return dagPackageContract
+	}
+	return ""
+}
+
 func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, critique string) []ChatMessage {
 	user := "intent:\n" + p.userIntake(r, r.intentBrief) + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials
 	if strings.TrimSpace(r.decompScope) != "" {
@@ -1272,7 +1299,7 @@ func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, criti
 		{Role: "system", Content: p.systemFor(fmt.Sprintf(
 			"You are the fire domain: forge the skill content following the operation manual SOP above (five-step deduction, CEA/Ω defaults, canonical skeleton). "+
 				"Transformer contract: you convert ore, you do not author it. The retrieved materials plus the user's intent text are the ONLY permitted sources of domain knowledge -- apply the manual's ore-dressing steps to them (sort by content plane, sift out the unusable, crush into sub-chains, smelt into the nail's sections) and cite each material by its id. "+
-				"Your own knowledge may shape structure, organisation and wording only; it must never contribute a domain assertion. A domain claim that appears in neither the materials nor the intent must not appear in the nail.%s%s phase=fire attempt=%d", fireNailContract, firePackageContract, attempt))},
+				"Your own knowledge may shape structure, organisation and wording only; it must never contribute a domain assertion. A domain claim that appears in neither the materials nor the intent must not appear in the nail.%s%s%s phase=fire attempt=%d", fireNailContract, firePackageContract, p.dagContract(), attempt))},
 		{Role: "user", Content: user},
 	}
 }

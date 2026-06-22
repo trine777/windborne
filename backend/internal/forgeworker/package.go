@@ -31,6 +31,10 @@ const (
 	// convention respectively (§11.1).
 	PackageEntry        = "SKILL.md"
 	PackageAgentContext = "AGENTS.md"
+	// PackageDag is the nail's executable composition: a DAG that chains the
+	// SKILL.md Execution Steps as modules (input_from edges = data flow). Prose
+	// SKILL.md is the human gloss; dag.yaml is the composable executable form.
+	PackageDag = "dag.yaml"
 
 	// Go-owned object names inside the package prefix; the LLM must not
 	// claim them.
