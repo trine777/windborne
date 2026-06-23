@@ -30,6 +30,29 @@ make staging-ps          # 状态
 `scripts/release.sh` 第 3 步金线闸自动起本环境验候选版本,绿了才滚到正式
 (`make staging-up` 等价被内嵌)。
 
+## 验收网址:staging.windborneos.com
+
+给预发布一个稳定 URL 做验收。staging 边缘在 Vultr **同机 :8080/:8443**(与正式 :80/:443 错开)。
+
+1. **Cloudflare DNS**(windborneos.com 区 → DNS → 加记录)
+   `staging` A(IPv6-only 机用 AAAA)→ Vultr 正式机 IP → **橙云(代理)**。
+2. **Cloudflare Origin Rule**(把代理回源端口指到 8443)
+   Rules → Origin Rules → Create:When Hostname = `staging.windborneos.com` → Then Rewrite to
+   **Destination Port = 8443**。SSL/TLS 模式用 **Full**(staging Caddy 在 8443 跑 HTTPS;
+   **别用 Flexible** —— 会和 Caddy 的 HTTP→HTTPS 跳转打成回环)。
+3. **`.env.staging`**(生产机,模板已是这些值)
+   ```
+   PUBLIC_BASE_URL=https://staging.windborneos.com
+   PUBLIC_HOST=staging.windborneos.com
+   STAGING_BASE_URL=https://staging.windborneos.com
+   ```
+   改完 `make staging-down && make staging-up` 生效。
+4. **验收**:浏览器开 **https://staging.windborneos.com**(Cloudflare 出证、绿锁)+ `make staging-goldline`(GL 打 STAGING_BASE_URL)。
+
+> TLS 唯一需在机上确认一次的点:Full(非 strict)下 Cloudflare 接受源站自签即可;若 8443 握手报错,
+> 用 **Cloudflare Origin Certificate**(SSL/TLS → Origin Server → 建 `*.windborneos.com` 证书)挂进 staging Caddy,
+> 或内部验收临时灰云直连 `https://staging.windborneos.com:8443`(点过证书告警即可)。
+
 ## .env.staging 必填键(其余可空)
 - `INTERNAL_TOKEN` / `ACCOUNT_JWT_PRIVATE_KEY` / `GATEWAY_JWT_PUBLIC_KEYS`(`go run ./cmd/genkeys`)
   / `POSTGRES_PASSWORD` / `ADMIN_TOKEN` —— **务必与正式不同**。
