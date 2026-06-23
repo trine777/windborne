@@ -1,5 +1,7 @@
-# CI（ops_and_deploy §6.5 的 GitHub 跑道化 + 补充 lane）。
-# 本地等价命令：make ci（Go vet/test + secret_scan）；web/compose/migrate lane 为 CI 增量。
+# CI（ops_and_deploy §6.5 的 GitHub 跑道化）。治理 = monorepo 内按路径分道
+# （docs/PROJECT_GOVERNANCE.md §4）：一个 changes job 出路径 outputs，各重 job 按
+# 路径 if: 跳过。**job 级 if 跳过对 required check 安全**（工作流仍运行，不像 workflow
+# 级 paths: 那样让 PR 永远 pending）。secret_scan 始终跑（安全闸，不设路径门）。
 name: ci
 
 on:
@@ -11,8 +13,37 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: path filter
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      backend: ${{ steps.f.outputs.backend }}
+      web: ${{ steps.f.outputs.web }}
+      deploy: ${{ steps.f.outputs.deploy }}
+      docs: ${{ steps.f.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+            web:
+              - 'web/**'
+            deploy:
+              - 'deploy/**'
+              - 'Makefile'
+              - 'scripts/**'
+            docs:
+              - 'docs/**'
+              - '**/*.md'
+
   go:
     name: go build/vet/test
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -30,6 +61,8 @@ jobs:
 
   web:
     name: web typecheck/test
+    needs: changes
+    if: ${{ needs.changes.outputs.web == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -58,12 +91,14 @@ jobs:
 
   compose_validate:
     name: compose config validate
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.deploy == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      # .env.example 即模板键集；config --quiet 校验 prod/staging 两套叠加渲染。
-      # staging 叠加层有 env_file:required ../.env.staging —— 用模板造个 stub 满足它。
+      # .env.example 即模板键集；staging 叠加层有 env_file:required ../.env.staging，
+      # 用模板造 stub 满足它（docs/runbooks/staging.md）。
       - name: validate prod + staging stacks
         run: |
           cp .env.example .env
@@ -73,6 +108,8 @@ jobs:
 
   migrate_dryrun:
     name: migrate up->down->up dryrun
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -83,3 +120,22 @@ jobs:
           cache-dependency-path: backend/go.sum
       # 脚本自带 throwaway pgvector 容器（runner 原生 docker），与本地跑道同一载体
       - run: scripts/migrate_dryrun.sh
+
+  docs_lint:
+    name: docs lane
+    needs: changes
+    if: ${{ needs.changes.outputs.docs == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      # 轻量 docs 闸：无合并冲突残留、无空文档。可后续扩 markdownlint / spec § 引用校验。
+      - name: markdown sanity
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            grep -nE '^(<<<<<<<|>>>>>>>)' "$f" >/dev/null && { echo "merge conflict marker: $f"; fail=1; }
+            [ -s "$f" ] || { echo "empty doc: $f"; fail=1; }
+          done < <(git ls-files '*.md')
+          [ "$fail" = 0 ] && echo "docs ok"
+          exit $fail
