@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Scripted release (ops_and_deploy §0.1 five steps; runbook docs/ops/runbooks/release.md).
-# Usage: scripts/release.sh [TAG] [--skip-ci] [--skip-staging] [--allow-dirty] [--first-deploy]
+# Usage: scripts/release.sh [TAG] [--skip-ci] [--skip-staging] [--staging-only] [--allow-dirty] [--first-deploy]
 #   TAG defaults to `git rev-parse --short HEAD`.
+#   --staging-only: the 预发布 button -- ci+build+staging goldline only, then
+#     stop. Prod is never touched (no set_tag/rollout). Same gated pipeline as a
+#     full release, so "what you validate in staging IS what you'll release".
 # Agent contract: OPS_STEP <name> OK|FAIL|SKIP lines, final OPS_RESULT OK|FAIL.
 # Exit: 0 ok / 1 step failed / 2 usage or precondition (no side effects).
 set -uo pipefail
@@ -12,19 +15,24 @@ SKIP_STAGING=0
 SKIP_CI=0
 ALLOW_DIRTY=0
 FIRST_DEPLOY=0
+STAGING_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --skip-ci)      SKIP_CI=1 ;;
     --skip-staging) SKIP_STAGING=1 ;;
+    --staging-only) STAGING_ONLY=1 ;;
     --allow-dirty)  ALLOW_DIRTY=1 ;;
     --first-deploy) FIRST_DEPLOY=1 ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     -*) echo "unknown flag: $arg" >&2; exit 2 ;;
     *) TAG="$arg" ;;
   esac
 done
 TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || true)}"
 [ -n "$TAG" ] || { echo "cannot derive TAG (not a git repo?); pass it explicitly" >&2; exit 2; }
+if [ "$STAGING_ONLY" = "1" ] && [ "$SKIP_STAGING" = "1" ]; then
+  echo "precondition: --staging-only conflicts with --skip-staging (nothing would run)" >&2; exit 2
+fi
 
 COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml"
 step_ok()   { echo "OPS_STEP $1 OK ${2:-}"; }
@@ -36,7 +44,8 @@ if [ "$ALLOW_DIRTY" != "1" ] && [ -n "$(git status --porcelain 2>/dev/null)" ]; 
 fi
 grep -qE '^IMAGE_TAG=' .env 2>/dev/null \
   || { echo "precondition: .env missing IMAGE_TAG line" >&2; exit 2; }
-if [ "$FIRST_DEPLOY" != "1" ]; then
+# staging-only never touches prod, so the "prod stack running" gate doesn't apply.
+if [ "$FIRST_DEPLOY" != "1" ] && [ "$STAGING_ONLY" != "1" ]; then
   RUNNING=$($COMPOSE ps --status running -q 2>/dev/null || true)
   [ -n "$RUNNING" ] || { echo "precondition: prod stack not running (use --first-deploy)" >&2; exit 2; }
 fi
@@ -64,6 +73,13 @@ else
     --env-file .env.staging up -d || step_fail staging_gate "staging up failed"
   scripts/staging_goldline.sh && step_ok staging_gate "GL all green" \
     || step_fail staging_gate "goldline red - candidate rejected"
+fi
+
+# 预发布按钮在此停:候选版本已在 staging 验过金线,正式分毫未动。
+if [ "$STAGING_ONLY" = "1" ]; then
+  echo "OPS_STEP staging_only OK candidate $TAG validated on staging; prod untouched"
+  echo "OPS_RESULT OK tag=$TAG staging-only"
+  exit 0
 fi
 
 # --- 4 set_tag ---------------------------------------------------------------

@@ -1,0 +1,41 @@
+# Coolify 做法二(原地同机·卷收养)叠加层 —— 与 deploy/docker-compose.yml 合并使用。
+# 详细步序见 deploy/coolify/CUTOVER_INPLACE.md。
+#
+# 核心作用:把 7 个命名卷声明为 external + 钉死正式机现有卷名(项目名 windborne,
+# 仓库 /home/ops/windborne)。Coolify 用它自己的项目名部署,但 external+name 让 Docker
+# 挂载**同一份真实数据卷** —— 真·零数据迁移(订单/钱包/账号/工件都在原卷)。
+#
+# ⚠ 铁律:部署 green 前必须先 `make down` 停掉 blue 老栈。严禁 blue 与 green 两个
+#    postgres/minio 同时挂同一卷 —— 会数据损坏。维护窗 = down blue → up green。
+#
+# ⚠ 代理/TLS 不在本文件:Traefik(Coolify)接管 80/443;前置代理二选一(CUTOVER_INPLACE.md
+#    §4),raw Traefik label 须按你的 Coolify 版本在 UI 设,避免与 Coolify 自动 label 打架。
+#    这里只去掉 front-proxy 的宿主端口发布,把对外入口让给 Traefik。
+
+volumes:
+  postgres-data:
+    external: true
+    name: windborne_postgres-data
+  minio-data:
+    external: true
+    name: windborne_minio-data
+  nats-data:
+    external: true
+    name: windborne_nats-data
+  caddy-data:
+    external: true
+    name: windborne_caddy-data
+  prometheus-data:
+    external: true
+    name: windborne_prometheus-data
+  grafana-data:
+    external: true
+    name: windborne_grafana-data
+  embedding-model-cache:
+    external: true
+    name: windborne_embedding-model-cache
+
+services:
+  # 对外入口交给 Traefik;front-proxy 不再抢宿主 80/443。
+  front-proxy:
+    ports: !override []

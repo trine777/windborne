@@ -3,16 +3,31 @@ SHELL := /bin/bash
 TAG ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 # Production stack = base + hardening override (compose.prod.yml).
 COMPOSE := docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml
+# Pre-release (staging) stack = base + staging override, isolated from prod by
+# the -p windborne-staging project name (own volumes/networks/containers) and
+# the staging port map (8080/8443, grafana 3002). Runs on the SAME host as prod
+# (ops_and_deploy §8) — "用完即 down" to respect the 4C8G memory budget.
+STAGING := docker compose -p windborne-staging --env-file .env.staging -f deploy/docker-compose.yml -f deploy/compose.staging.yml
 SERVICES := gateway account commerce payment entitlement nailforge forge-worker admin
 DBS := account_db commerce_db payment_db entitlement_db forge_db forge_worker_db admin_db
 
-.PHONY: up down release ci backup test e2e migrate-% build-% mcp-release
+.PHONY: up down release ci backup test e2e migrate-% build-% mcp-release \
+        staging-up staging-down staging-nuke staging-config staging-ps staging-logs staging-goldline \
+        coolify-bootstrap versions
 
 up:
 	$(COMPOSE) up -d
 
 down:
 	$(COMPOSE) down
+
+# 版本可见性:各环境当前跑的镜像 tag + 回滚目标(release.sh 写的上一版)。
+versions:
+	@echo "正式(prod)  IMAGE_TAG = $$(grep -E '^IMAGE_TAG=' .env 2>/dev/null | head -1 | cut -d= -f2 | cut -d' ' -f1 || echo '-')"
+	@echo "上一版(回滚) prev    = $$(cat .env.image_tag.prev 2>/dev/null || echo '-')"
+	@echo "预发布(stg) IMAGE_TAG = $$(grep -E '^IMAGE_TAG=' .env.staging 2>/dev/null | head -1 | cut -d= -f2 | cut -d' ' -f1 || echo '-(未配)')"
+	@echo "本机 git HEAD        = $$(git rev-parse --short HEAD 2>/dev/null || echo '-')"
+	@echo "正式实跑镜像:"; $(COMPOSE) ps --format '  {{.Service}}\t{{.Image}}' 2>/dev/null | grep -E 'windborne/' || echo "  (栈未运行)"
 
 # Build every service image with the git-sha tag (release step 1).
 release:
@@ -56,3 +71,35 @@ test:
 # deploy/compose.test.yml with provider mocks, drives SCOPE §9 key rows.
 e2e:
 	scripts/e2e_smoke.sh
+
+# ---- pre-release (staging) stack (ops_and_deploy §8) -----------------------
+# Isolated from prod by -p windborne-staging; reads .env.staging (gitignored).
+# These wrap the exact command release.sh runs for its staging goldline gate.
+staging-config:                 ## validate merged staging compose (CI gate)
+	@[ -f .env.staging ] || { echo "missing .env.staging (cp .env.staging.example .env.staging)"; exit 2; }
+	$(STAGING) config --quiet && echo "staging compose OK"
+
+staging-up: staging-config      ## raise the isolated staging stack
+	$(STAGING) up -d
+	@echo "staging edge -> http://localhost:8080  (grafana 127.0.0.1:3002)"
+
+staging-ps:                     ## staging stack status
+	$(STAGING) ps
+
+staging-logs:                   ## tail one staging service: make staging-logs SVC=account
+	$(STAGING) logs -f --tail 100 $(SVC)
+
+staging-goldline:               ## GL-1..5 real-edge smoke against the live staging stack
+	set -a; . ./.env.staging; set +a; scripts/staging_goldline.sh
+
+staging-down:                   ## stop staging, KEEP volumes (fast re-up; "用完即 down")
+	$(STAGING) down
+
+staging-nuke:                   ## stop staging AND wipe its volumes (clean slate)
+	$(STAGING) down -v
+
+# ---- Coolify visual deploy platform (deploy/coolify/README.md) -------------
+# Installs the Coolify control plane on a LINUX host (the VPS or a separate
+# small box) -- NOT macOS. After it's up, onboard via the Web UI per the README.
+coolify-bootstrap:              ## install Coolify on a Linux host (run on the VPS)
+	sudo bash scripts/coolify_bootstrap.sh

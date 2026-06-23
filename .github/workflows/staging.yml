@@ -1,0 +1,85 @@
+# CD：预发布按钮（pre-release）。选一个 version → 在隔离 staging 栈上构建该版本并跑
+# GL-1..5 金线，**正式分毫不动**。与「发布按钮」(cd-deploy) 共用同一条带闸流水线
+# (scripts/release.sh)，只是 --staging-only 在 staging 验完即停 —— 保证「你在预发布
+# 测的那一版，就是发布按钮会晋级的那一版」。
+# Secrets（Environment "production"，与 cd-deploy 同源）：
+#   PROD_SSH_KEY / PROD_HOST / PROD_USER / PROD_APP_DIR / PROD_KNOWN_HOSTS(可选)
+# 前置：正式机 PROD_APP_DIR 下已有 .env.staging（cp .env.staging.example 后填密钥）。
+name: 预发布 (pre-release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本（git tag/分支/sha）—— 要在预发布验证的版本
+        required: true
+        default: main
+      teardown:
+        description: 勾选 = 只拆 staging（用完即 down），忽略 version
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-ops
+  cancel-in-progress: false
+
+jobs:
+  prerelease:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+
+      - name: resolve version sha
+        id: ver
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: setup ssh
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "${{ secrets.PROD_KNOWN_HOSTS }}" ]; then
+            printf '%s\n' "${{ secrets.PROD_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            echo "STRICT_OPT=yes" >> "$GITHUB_ENV"
+          else
+            echo "STRICT_OPT=accept-new" >> "$GITHUB_ENV"
+          fi
+
+      # 拆栈分支：用完即 down，不需要同步代码
+      - name: teardown staging
+        if: ${{ inputs.teardown }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="$STRICT_OPT" \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+              "set -euo pipefail; cd '${{ secrets.PROD_APP_DIR }}'; make staging-down"
+
+      # 预发布分支：同步该版本代码 → 构建 + 起 staging + 金线（不碰正式）
+      - name: sync version workspace to host
+        if: ${{ !inputs.teardown }}
+        run: |
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=$STRICT_OPT -o ServerAliveInterval=30 -o ServerAliveCountMax=10" \
+            --exclude '.git/' --exclude '.env' --exclude '.env.*' \
+            --exclude 'data/' --exclude 'backups/' --exclude 'node_modules/' \
+            --exclude 'web/.next/' --exclude '*.pptx' --exclude 'backend/embed-backfill-linux' \
+            ./ "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}:${{ secrets.PROD_APP_DIR }}/"
+
+      - name: pre-release on staging (goldline, prod untouched)
+        if: ${{ !inputs.teardown }}
+        run: |
+          echo "::notice::预发布版本 ${{ inputs.version }} (sha=${{ steps.ver.outputs.sha }}) → staging 金线"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="$STRICT_OPT" \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+              "set -euo pipefail
+               cd '${{ secrets.PROD_APP_DIR }}'
+               scripts/release.sh '${{ steps.ver.outputs.sha }}' --skip-ci --staging-only --allow-dirty"

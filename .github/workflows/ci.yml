@@ -62,12 +62,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      # .env.example 即模板键集；config --quiet 校验 prod/staging 两套叠加渲染
+      # .env.example 即模板键集；config --quiet 校验 prod/staging 两套叠加渲染。
+      # staging 叠加层有 env_file:required ../.env.staging —— 用模板造个 stub 满足它。
       - name: validate prod + staging stacks
         run: |
           cp .env.example .env
+          cp .env.staging.example .env.staging
           docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml config --quiet
-          docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.staging.yml config --quiet
+          docker compose -p windborne-staging --env-file .env.staging -f deploy/docker-compose.yml -f deploy/compose.staging.yml config --quiet
 
   migrate_dryrun:
     name: migrate up->down->up dryrun
