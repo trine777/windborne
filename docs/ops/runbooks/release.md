@@ -11,6 +11,29 @@ risk: medium
 
 > **CI/CD 关系注记（2026-06-12）**：GitHub Actions `cd-deploy.yml`（手动 workflow_dispatch + Environment `production` 审批闸）即「SSH 到生产机跑本脚本」的触发器化——闸门单源在 release.sh，CD 不复制任何闸；GitHub 不可用时 SSH 手跑本 runbook 完全等价。回滚对应 `cd-rollback.yml` → `rollback.md`。CI（push/PR 自动）覆盖 make ci + web 测试 + compose validate + migrate dryrun，详见 ops_and_deploy §11。
 
+## 两个按钮 + 版本控制（日常操作主入口）
+
+地址：**https://github.com/trine777/windborne/actions**（按钮在左栏，须工作流文件已在 main）。
+
+**版本模型**：版本 = git ref（**建议打 tag `vX.Y.Z`**）；镜像 tag = 该版本的**短 sha**（不可变、可追溯）。
+**核心保证**：预发布按钮验证的那一版 sha，**就是**发布按钮晋级正式的那一版 sha —— 两按钮共用同一条 `release.sh` 带闸流水线。
+
+| 动作 | 入口 | 填什么 | 效果 |
+|---|---|---|---|
+| **预发布** | Actions → **预发布 (pre-release)** | `version`（tag/分支/sha） | 构建该版本 → staging 跑 GL-1..5 金线，**正式不动**（`release.sh --staging-only`）。勾 `teardown`=只拆 staging |
+| **发布** | Actions → **发布 (release)** | `version` + `confirm=DEPLOY` | 同版本经 staging 金线闸 → set_tag（存上一版）→ rollout 正式 → verify |
+| **回滚** | Actions → **cd-rollback** | `confirm=ROLLBACK`（留空 tag=退上一版） | 退回 `.env.image_tag.prev` 的版本 |
+| **看版本** | 生产机 `make versions` | — | 正式/上一版(回滚目标)/预发布 各自 IMAGE_TAG + 正式实跑镜像 + git HEAD |
+
+**典型流程**：
+```bash
+git tag v0.2.1 && git push --tags          # 1. 打版本 tag
+# 2. Actions → 预发布 (pre-release) → version=v0.2.1 → 看金线全绿
+# 3. Actions → 发布 (release) → version=v0.2.1 + confirm=DEPLOY
+# 4.（如异常）Actions → cd-rollback → confirm=ROLLBACK
+```
+GitHub 不可用时全部等价于生产机 SSH 手跑：预发布 `scripts/release.sh <sha> --staging-only`、发布 `scripts/release.sh <sha>`、回滚 `scripts/rollback.sh`。预发布环境用法详见 `staging.md`。
+
 ## Preconditions（脚本内置，列出供 agent 预判）
 
 | 检查 | 命令 | 通过判据 |
@@ -33,6 +56,7 @@ risk: medium
 2. `build` — `make release TAG=<tag>`；FAIL → 终止，无副作用。
 3. `staging_gate` — 滚 staging + `scripts/staging_goldline.sh`（GL-1..5）；FAIL → 终止（候选 tag 不准入生产）。
    仅当显式 `--skip-staging` 时跳过（输出 `OPS_STEP staging_gate SKIP`），此时整次发布按 confirm_required 处理。
+   **`--staging-only`（预发布按钮）在此停**：验完金线即 `OPS_RESULT OK staging-only` 退出，不执行 4-6 步，正式分毫未动。
 4. `set_tag` — `.env` 的 IMAGE_TAG 写为 `<tag>`，旧值存 `.env.image_tag.prev`（回滚读这里）。
 5. `rollout` — `docker compose up -d`（逐容器滚动替换，单服务停机窗秒级）。
 6. `verify` — 全部 windborne 服务 healthz 轮询（≤120s）+ gateway `/metrics` 抓取一轮非空。

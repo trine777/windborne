@@ -1,6 +1,10 @@
-# Operator secrets (real LLM keys etc.) -- template lives in .env.example
+# Operator secrets (real LLM keys etc.) -- templates live in .env.example
+# and .env.staging.example; every other .env.* (incl. .env.staging, the
+# release.sh sed .bak files, and .env.image_tag.prev) holds live secrets.
 .env
-.env.local
+.env.*
+!.env.example
+!.env.staging.example
 *.pem
 *.key
 

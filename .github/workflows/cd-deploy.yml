@@ -14,7 +14,7 @@
 # 即自动叠加原生审批，与 confirm 输入形成双闸，workflow 无需改动。
 # 注意：staging 金线 GL-1 为半自动真单——触发后留意 Discord 通知完成人工付款，
 # 或在生产机 .env.staging 设 GL_SKIP 调整范围。
-name: cd-deploy
+name: 发布 (release)
 
 on:
   workflow_dispatch:
@@ -23,8 +23,8 @@ on:
         description: 确认闸：必须输入 DEPLOY（大写）才会执行
         required: true
         default: ""
-      ref:
-        description: 发布的 git ref（分支/tag/sha）
+      version:
+        description: 发布的版本（git tag/分支/sha）—— 建议填预发布已验证的同一版本
         required: true
         default: main
       skip_staging:
@@ -50,6 +50,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+
+      - name: resolve version sha
+        id: ver
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       # Free 私库无 required reviewers——确认输入即替代闸，误触发零成本失败
       - name: confirm gate
@@ -92,10 +98,11 @@ jobs:
           FLAGS="--skip-ci"
           [ "${{ inputs.skip_staging }}" = "true" ] && FLAGS="$FLAGS --skip-staging"
           [ "${{ inputs.first_deploy }}" = "true" ] && FLAGS="$FLAGS --first-deploy"
+          echo "::notice::发布版本 ${{ inputs.version }} (sha=${{ steps.ver.outputs.sha }}) → 正式（经 staging 金线闸）"
           ssh -i ~/.ssh/deploy_key \
               -o StrictHostKeyChecking="$STRICT_OPT" \
               -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
               "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
               "set -euo pipefail
                cd '${{ secrets.PROD_APP_DIR }}'
-               scripts/release.sh '${{ github.sha }}' $FLAGS --allow-dirty"
+               scripts/release.sh '${{ steps.ver.outputs.sha }}' $FLAGS --allow-dirty"

@@ -6,8 +6,19 @@
 #
 # Isolation comes from the compose project name (-p windborne-staging):
 # networks / volumes / containers are all prefixed, zero sharing with prod.
-# This file only overrides: host ports (80/443 -> 8080/8443, grafana 3001 -> 3002)
+# This file overrides: per-service secret env_file (.env -> .env.staging, the
+# real secret isolation), host ports (80/443 -> 8080/8443, grafana 3001 -> 3002)
 # and the Alertmanager message channel (Telegram -> Discord webhook).
+#
+# Why the env_file override: base x-go-service hardcodes `env_file: ../.env`
+# (the prod secret file). --env-file only feeds ${...} interpolation, NOT the
+# literal env_file load, so without this every staging service would read prod
+# INTERNAL_TOKEN / JWT / provider keys. !override swaps it to ../.env.staging so
+# staging runs entirely on its own secret set (api keys, JWT, payment, admin).
+x-staging-env-file: &staging-env-file
+  env_file: !override
+    - path: ../.env.staging
+      required: true
 
 services:
   front-proxy:
@@ -31,3 +42,13 @@ services:
         && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
     volumes: !override
       - ./observability/alertmanager/alertmanager.staging.yml:/etc/alertmanager/alertmanager.tmpl.yml:ro
+
+  # Every Go service loads its secrets from .env.staging instead of prod .env.
+  gateway:           { <<: *staging-env-file }
+  account:           { <<: *staging-env-file }
+  commerce:          { <<: *staging-env-file }
+  payment:           { <<: *staging-env-file }
+  entitlement:       { <<: *staging-env-file }
+  nailforge-control: { <<: *staging-env-file }
+  forge-worker:      { <<: *staging-env-file }
+  admin:             { <<: *staging-env-file }
