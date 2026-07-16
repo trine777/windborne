@@ -20,6 +20,7 @@
 
 | 源文档 | 状态 | 最高优先级 | 审计文件 |
 |---|---|---:|---|
+| 核心业务闭环 | 未完全确认 | P0 | [CORE_FUNCTIONS.audit.md](CORE_FUNCTIONS.audit.md) |
 | `docs/ARCHITECTURE.md` | 部分一致 | P2 | [ARCHITECTURE.audit.md](ARCHITECTURE.audit.md) |
 | `docs/MICROSERVICE_BACKEND_SCOPE.md` | 部分一致 | P1 | [MICROSERVICE_BACKEND_SCOPE.audit.md](MICROSERVICE_BACKEND_SCOPE.audit.md) |
 | `docs/SECURITY_DESIGN.md` | 不一致 | P0 | [SECURITY_DESIGN.audit.md](SECURITY_DESIGN.audit.md) |
@@ -35,9 +36,10 @@
 
 1. `P0`：文档将钱包 reserve/commit/release/credit 定义为内部接口，但 Gateway 会把全部 `/v1/wallet/**` 作为 JWT 公网接口代理，写接口可被外部调用。
 2. `P0`：文档声明 `/admin/**` 仅内网/SSH 使用，但 Next.js 提供公开同源 `/admin/**` 代理及 `/ops` 页面。
-3. `P1`：outbox relay 没有实现文档声明的组间并行、单行指数退避和 7 天清理任务。
-4. `P1`：配置文档与代码在 token budget、重锻次数、默认模型等关键默认值上不一致。
-5. `P1`：迁移计划落后于实际迁移，不能作为当前数据库完整重建清单。
+3. `P1`：完整 E2E 在 Forge conformance lint 处失败，mock fixture 与生产默认开关不一致。
+4. `P1`：outbox relay 没有实现文档声明的组间并行、单行指数退避和 7 天清理任务。
+5. `P1`：配置文档与代码在 token budget、重锻次数、默认模型等关键默认值上不一致。
+6. `P1`：迁移计划落后于实际迁移，不能作为当前数据库完整重建清单。
 
 ## 更新规则
 
