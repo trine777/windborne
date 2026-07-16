@@ -16,6 +16,7 @@ import { qk } from "@/lib/query/keys";
 import { onWalletIdentityBound } from "@/lib/query/invalidation";
 import { errorView } from "@/lib/errors";
 import { toast } from "@/lib/toast";
+import { useT } from "@/lib/i18n/provider";
 import {
   discoverWallets,
   isUserRejected,
@@ -30,16 +31,16 @@ import { Skeleton } from "@/components/ui/Skeleton";
 
 type Step = "idle" | "discovering" | "picking" | EvmFlowStep | "binding";
 
-const STEP_LABEL: Record<Exclude<Step, "idle" | "picking">, string> = {
-  discovering: "检测钱包中…",
-  connecting: "连接钱包中…",
-  challenging: "获取签名请求…",
-  signing: "等待钱包签名…",
-  binding: "绑定地址中…",
-};
-
 export function OnchainWalletCard() {
+  const t = useT();
   const qc = useQueryClient();
+  const STEP_LABEL: Record<Exclude<Step, "idle" | "picking">, string> = {
+    discovering: t("me.onchainStepDiscovering"),
+    connecting: t("me.onchainStepConnecting"),
+    challenging: t("me.onchainStepChallenging"),
+    signing: t("me.onchainStepSigning"),
+    binding: t("me.onchainStepBinding"),
+  };
   const [step, setStep] = useState<Step>("idle");
   const [wallets, setWallets] = useState<DetectedWallet[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -59,23 +60,23 @@ export function OnchainWalletCard() {
         ...signed,
       });
       onWalletIdentityBound(qc);
-      toast("success", `已绑定 ${shortAddress(identity.provider_uid)}`);
+      toast("success", t("me.onchainBoundToast", { address: shortAddress(identity.provider_uid) }));
       setStep("idle");
     } catch (e) {
       if (isUserRejected(e)) {
-        toast("info", "已取消");
+        toast("info", t("me.onchainCanceled"));
       } else if (e instanceof ApiError && e.code === "IdentityConflict") {
-        setError("该地址已绑定到其他账号。一个地址只能属于一个账号");
+        setError(t("me.onchainErrConflict"));
       } else if (e instanceof ApiError && e.code === "NonceExpired") {
-        setError("签名已过期，请重新发起");
+        setError(t("me.onchainErrNonceExpired"));
       } else if (e instanceof ApiError && e.code === "NonceReplay") {
-        setError("签名请求已失效，请重试");
+        setError(t("me.onchainErrNonceReplay"));
       } else if (e instanceof ApiError && e.code === "AuthFailed") {
-        setError("签名验证失败");
+        setError(t("me.onchainErrAuthFailed"));
       } else if (e instanceof ApiError && e.code === "ValidationError") {
-        setError("钱包地址格式异常");
+        setError(t("me.onchainErrValidation"));
       } else {
-        setError(errorView(e).message);
+        setError(errorView(e, t).message);
       }
       setStep("idle");
     }
@@ -87,9 +88,7 @@ export function OnchainWalletCard() {
     const found = await discoverWallets();
     if (found.length === 0) {
       setStep("idle");
-      setError(
-        "未检测到 EVM 注入钱包。请先安装 MetaMask 或币安 Web3 钱包浏览器扩展",
-      );
+      setError(t("me.onchainErrNoWallet"));
       return;
     }
     if (found.length === 1) {
@@ -106,13 +105,13 @@ export function OnchainWalletCard() {
     <Card>
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg">链上钱包</h2>
+          <h2 className="text-lg">{t("me.onchainTitle")}</h2>
           {step === "picking" ? (
             <button
               className="text-xs text-[var(--ws-ink-soft)] underline"
               onClick={() => setStep("idle")}
             >
-              取消
+              {t("common.cancel")}
             </button>
           ) : (
             <Button
@@ -120,14 +119,13 @@ export function OnchainWalletCard() {
               loading={busy}
               onClick={() => void start()}
             >
-              {busy ? STEP_LABEL[step as Exclude<Step, "idle" | "picking">] : "绑定钱包地址"}
+              {busy ? STEP_LABEL[step as Exclude<Step, "idle" | "picking">] : t("me.onchainBindAddress")}
             </Button>
           )}
         </div>
 
         <p className="text-xs text-[var(--ws-ink-faint)]">
-          连接 MetaMask / 币安 Web3 钱包并签名一条验证消息（不发起链上交易、不产生费用），
-          将地址绑定到当前账号；绑定后可在登录页用钱包签名直接登录。
+          {t("me.onchainIntro")}
         </p>
 
         {step === "picking" ? (
@@ -150,7 +148,7 @@ export function OnchainWalletCard() {
         ) : null}
 
         {step === "signing" ? (
-          <p className="text-xs text-[var(--ws-ink-soft)]">请在钱包弹窗中确认签名</p>
+          <p className="text-xs text-[var(--ws-ink-soft)]">{t("me.onchainSignPrompt")}</p>
         ) : null}
 
         {error ? (
@@ -165,7 +163,7 @@ export function OnchainWalletCard() {
         {profile.isLoading ? (
           <Skeleton className="h-6 w-64" />
         ) : bound.length === 0 ? (
-          <p className="text-xs text-[var(--ws-ink-soft)]">还没有绑定的钱包地址</p>
+          <p className="text-xs text-[var(--ws-ink-soft)]">{t("me.onchainNoneBound")}</p>
         ) : (
           <div className="flex flex-col gap-1.5">
             {bound.map((i) => (

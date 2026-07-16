@@ -10,6 +10,7 @@ import { getAssetDetail } from "@/lib/api/endpoints/assets";
 import type { LibraryItemView } from "@/lib/catalog";
 import { qk } from "@/lib/query/keys";
 import { AssetContents } from "@/components/library/AssetContents";
+import { useT } from "@/lib/i18n/provider";
 
 export function LibraryInlineContents({
   assetRef,
@@ -18,6 +19,7 @@ export function LibraryInlineContents({
   assetRef: string;
   fallbackView: LibraryItemView;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const q = useQuery({
     queryKey: qk.assetDetail(assetRef),
@@ -32,11 +34,11 @@ export function LibraryInlineContents({
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary className="cursor-pointer text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
-        内容物清单
+        {t("catalog.contentsListTitle")}
       </summary>
       {open ? (
         q.isLoading ? (
-          <p className="mt-1 text-[var(--ws-ink-faint)]">加载清单…</p>
+          <p className="mt-1 text-[var(--ws-ink-faint)]">{t("catalog.loadingContents")}</p>
         ) : (
           <AssetContents
             compact

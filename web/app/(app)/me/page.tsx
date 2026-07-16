@@ -14,32 +14,36 @@ import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { buttonClasses } from "@/components/ui/Button";
+import { useT } from "@/lib/i18n/provider";
 
-const ORDER_STATUS_TEXT: Record<string, string> = {
-  placed: "待支付",
-  paid: "入账中",
-  fulfilled: "已完成",
-  expired: "已过期",
+/** 订单状态 → 字典 key（M6：enum 仅 wire，展示走 t()） */
+const ORDER_STATUS_KEY: Record<string, string> = {
+  placed: "me.orderStatusPlaced",
+  paid: "me.orderStatusPaid",
+  fulfilled: "me.orderStatusFulfilled",
+  expired: "me.orderStatusExpired",
 };
 
 function Degraded() {
+  const t = useT();
   return (
-    <p className="text-sm text-[var(--ws-ink-faint)]">该分区暂时不可用</p>
+    <p className="text-sm text-[var(--ws-ink-faint)]">{t("me.dashSectionUnavailable")}</p>
   );
 }
 
 export default function DashboardPage() {
+  const t = useT();
   const q = useQuery({ queryKey: qk.dashboard, queryFn: getDashboard });
   const wallet = useQuery({ queryKey: qk.wallet, queryFn: getWallet });
   const d = q.data;
 
   return (
     <div className="ws-fade-up flex flex-col gap-6">
-      <h1 className="text-2xl">总览</h1>
+      <h1 className="text-2xl">{t("me.dashTitle")}</h1>
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {/* 余额卡 */}
         <Card>
-          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">可用余额</h2>
+          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">{t("me.dashAvailableBalance")}</h2>
           {q.isLoading ? (
             <Skeleton className="h-8 w-32" />
           ) : d?.wallet ? (
@@ -49,15 +53,15 @@ export default function DashboardPage() {
               </p>
               {wallet.data && wallet.data.free_forge_quota > 0 ? (
                 <p className="mt-1 text-xs" style={{ color: "var(--ws-info)" }}>
-                  ⬡ 首锻免费 ×{wallet.data.free_forge_quota}
+                  {t("me.dashFreeForge", { n: wallet.data.free_forge_quota })}
                 </p>
               ) : null}
               <div className="mt-3 flex gap-3">
                 <Link href="/me/wallet" className={buttonClasses("secondary")}>
-                  充值
+                  {t("me.dashTopUp")}
                 </Link>
                 <Link href="/me/wallet" className={buttonClasses("ghost")}>
-                  明细
+                  {t("me.dashDetails")}
                 </Link>
               </div>
             </>
@@ -68,12 +72,12 @@ export default function DashboardPage() {
 
         {/* 最近炉次 */}
         <Card>
-          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">最近炉次</h2>
+          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">{t("me.dashRecentJobs")}</h2>
           {q.isLoading ? (
             <Skeleton className="h-16 w-full" />
           ) : d?.recent_jobs ? (
             d.recent_jobs.length === 0 ? (
-              <p className="text-sm text-[var(--ws-ink-faint)]">还没有炉次</p>
+              <p className="text-sm text-[var(--ws-ink-faint)]">{t("me.dashNoJobs")}</p>
             ) : (
               <div className="flex flex-col gap-2">
                 {d.recent_jobs.slice(0, 3).map((job) => {
@@ -87,11 +91,11 @@ export default function DashboardPage() {
                       <span className="flex items-center gap-2">
                         <span className="ws-mono">{shortId(job.id)}</span>
                         <Chip color={chip.color} pulse={chip.pulse}>
-                          {chip.label}
+                          {t(chip.labelKey)}
                         </Chip>
                       </span>
                       <span className="text-xs text-[var(--ws-ink-faint)]">
-                        {relativeTime(job.created_at)}
+                        {relativeTime(job.created_at, t)}
                       </span>
                     </Link>
                   );
@@ -105,38 +109,38 @@ export default function DashboardPage() {
             href="/forge"
             className="mt-3 block text-right text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
           >
-            全部炉次 →
+            {t("me.dashAllJobs")}
           </Link>
         </Card>
 
         {/* 资产 */}
         <Card>
-          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">资产</h2>
+          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">{t("me.dashAssets")}</h2>
           {q.isLoading ? (
             <Skeleton className="h-8 w-16" />
           ) : d?.library_count !== undefined ? (
             <p className="ws-mono text-[32px] leading-[1.2]">
-              {d.library_count} <span className="text-base">件</span>
+              {d.library_count} <span className="text-base">{t("me.dashAssetsUnit")}</span>
             </p>
           ) : (
             <Degraded />
           )}
           <Link
             href="/library"
-            className="mt-3 block text-right text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
+            className="mt-3 block text-end text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
           >
-            去资产库 →
+            {t("me.dashToLibrary")}
           </Link>
         </Card>
 
         {/* 最近订单 */}
         <Card>
-          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">最近订单</h2>
+          <h2 className="mb-3 text-base text-[var(--ws-ink-soft)]">{t("me.dashRecentOrders")}</h2>
           {q.isLoading ? (
             <Skeleton className="h-16 w-full" />
           ) : d?.recent_orders ? (
             d.recent_orders.length === 0 ? (
-              <p className="text-sm text-[var(--ws-ink-faint)]">还没有订单</p>
+              <p className="text-sm text-[var(--ws-ink-faint)]">{t("me.dashNoOrders")}</p>
             ) : (
               <div className="flex flex-col gap-2">
                 {d.recent_orders.slice(0, 3).map((o) => (
@@ -146,7 +150,7 @@ export default function DashboardPage() {
                   >
                     <span className="ws-mono">◦ {truncateRef(o.order_no)}</span>
                     <span className="text-xs text-[var(--ws-ink-soft)]">
-                      {ORDER_STATUS_TEXT[o.status] ?? o.status}{" "}
+                      {ORDER_STATUS_KEY[o.status] ? t(ORDER_STATUS_KEY[o.status]) : o.status}{" "}
                       <span className="ws-mono">¥{o.amount}</span>
                     </span>
                   </div>
@@ -158,9 +162,9 @@ export default function DashboardPage() {
           )}
           <Link
             href="/me/orders"
-            className="mt-3 block text-right text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
+            className="mt-3 block text-end text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
           >
-            全部订单 →
+            {t("me.dashAllOrders")}
           </Link>
         </Card>
       </div>

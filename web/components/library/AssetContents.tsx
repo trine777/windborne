@@ -13,8 +13,10 @@ import type { AssetFile } from "@/lib/api/types";
 import { assetContents, type LibraryItemView } from "@/lib/catalog";
 import { formatBytes, shortHash } from "@/lib/format";
 import { toast } from "@/lib/toast";
+import { useT } from "@/lib/i18n/provider";
 
 function FileRow({ file }: { file: AssetFile }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const canCopy = file.sha256.length > 0;
 
@@ -22,10 +24,10 @@ function FileRow({ file }: { file: AssetFile }) {
     void navigator.clipboard.writeText(file.sha256).then(
       () => {
         setCopied(true);
-        toast("success", "已复制 sha256");
+        toast("success", t("catalog.copiedSha256"));
         window.setTimeout(() => setCopied(false), 1600);
       },
-      () => toast("error", "复制失败，请手动选择文本"),
+      () => toast("error", t("catalog.copyFailed")),
     );
   };
 
@@ -44,7 +46,7 @@ function FileRow({ file }: { file: AssetFile }) {
         <button
           onClick={onCopy}
           title={file.sha256}
-          aria-label={`复制 ${file.path} 的 sha256`}
+          aria-label={t("catalog.copyShaAria", { path: file.path })}
           className="ws-mono inline-flex shrink-0 items-center gap-1 text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
         >
           {copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
@@ -65,6 +67,7 @@ export function AssetContents({
   fallbackView: LibraryItemView;
   compact?: boolean;
 }) {
+  const t = useT();
   const hasReal = Array.isArray(manifestFiles) && manifestFiles.length > 0;
 
   return (
@@ -77,14 +80,16 @@ export function AssetContents({
     >
       {!compact ? (
         <span className="flex items-center justify-between text-xs text-[var(--ws-ink-faint)]">
-          内容物清单
+          {t("catalog.contentsListTitle")}
           {hasReal ? (
-            <span className="ws-mono tabular-nums">{manifestFiles!.length} 个文件</span>
+            <span className="ws-mono tabular-nums">
+              {t("catalog.fileCount", { n: manifestFiles!.length })}
+            </span>
           ) : null}
         </span>
       ) : hasReal ? (
         <span className="ws-mono text-xs tabular-nums text-[var(--ws-ink-faint)]">
-          {manifestFiles!.length} 个文件
+          {t("catalog.fileCount", { n: manifestFiles!.length })}
         </span>
       ) : null}
       {hasReal ? (
@@ -96,7 +101,7 @@ export function AssetContents({
       ) : (
         <ul className="flex flex-col gap-0.5 text-sm text-[var(--ws-ink-soft)]">
           {assetContents(fallbackView).map((line) => (
-            <li key={line}>· {line}</li>
+            <li key={line}>· {t(line)}</li>
           ))}
         </ul>
       )}

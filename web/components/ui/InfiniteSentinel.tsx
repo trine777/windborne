@@ -6,6 +6,7 @@
 
 import { useEffect, useRef } from "react";
 import { Skeleton } from "./Skeleton";
+import { useT } from "@/lib/i18n/provider";
 
 export function InfiniteSentinel({
   hasNextPage,
@@ -18,6 +19,7 @@ export function InfiniteSentinel({
   fetchNextPage: () => void;
   loadedCount: number;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -48,7 +50,7 @@ export function InfiniteSentinel({
         </div>
       ) : !hasNextPage && loadedCount > 0 ? (
         <p className="text-center text-xs text-[var(--ws-ink-faint)]">
-          已经到底了
+          {t("misc.reachedEnd")}
         </p>
       ) : null}
     </div>

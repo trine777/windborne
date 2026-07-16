@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Chip, type ChipTone } from "@/components/ui/Chip";
+import { useT } from "@/lib/i18n/provider";
 
 type FeedbackStatus = "new" | "triaged" | "resolved";
 
@@ -135,6 +136,7 @@ async function adminFetch<T>(
 }
 
 export default function OpsPage() {
+  const t = useT();
   const [token, setToken] = useState("");
   const [draftToken, setDraftToken] = useState("");
   const [feedback, setFeedback] = useState<Feedback[]>([]);
@@ -212,7 +214,7 @@ export default function OpsPage() {
             <p className="text-xs uppercase tracking-[0.14em] text-[var(--ws-ink-faint)]">
               windborne ops
             </p>
-            <h1 className="mt-1 text-2xl">课程产品运营台</h1>
+            <h1 className="mt-1 text-2xl">{t("misc.opsTitle")}</h1>
           </div>
           <div className="flex w-full flex-col gap-2 md:w-auto md:min-w-[420px] md:flex-row">
             <input
@@ -224,11 +226,11 @@ export default function OpsPage() {
             />
             <Button variant="primary" onClick={saveToken}>
               <ShieldCheck size={16} />
-              连接
+              {t("misc.opsConnect")}
             </Button>
             <Button onClick={() => refresh()} disabled={!token || loading}>
               {loading ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-              刷新
+              {t("misc.opsRefresh")}
             </Button>
           </div>
         </div>
@@ -243,12 +245,12 @@ export default function OpsPage() {
         ) : null}
 
         <section className="grid gap-3 md:grid-cols-4">
-          <MetricCard icon={<ClipboardList size={18} />} label="待处理反馈" value={stats.openFeedback} />
-          <MetricCard icon={<KeyRound size={18} />} label="API 池异常 key" value={stats.keyErrors} />
-          <MetricCard icon={<AlertTriangle size={18} />} label="待补原料缺口" value={stats.openMaterials} />
+          <MetricCard icon={<ClipboardList size={18} />} label={t("misc.opsMetricOpenFeedback")} value={stats.openFeedback} />
+          <MetricCard icon={<KeyRound size={18} />} label={t("misc.opsMetricKeyErrors")} value={stats.keyErrors} />
+          <MetricCard icon={<AlertTriangle size={18} />} label={t("misc.opsMetricOpenMaterials")} value={stats.openMaterials} />
           <MetricCard
             icon={<CircleDollarSign size={18} />}
-            label="今日 LLM 成本"
+            label={t("misc.opsMetricLlmCost")}
             value={stats.cost == null ? "—" : `$${stats.cost.toFixed(3)}`}
           />
         </section>
@@ -303,19 +305,20 @@ function FeedbackPanel({
   setNote: (v: string) => void;
   moveFeedback: (id: string, status: FeedbackStatus) => void;
 }) {
+  const t = useT();
   return (
     <Card className="p-0">
-      <PanelHeader title="用户反馈" subtitle="课程交付、支付、forge 质量问题" />
+      <PanelHeader title={t("misc.opsFeedbackTitle")} subtitle={t("misc.opsFeedbackSubtitle")} />
       <div className="border-b border-[var(--ws-line)] p-3">
         <input
           className="ws-input"
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="处理备注"
+          placeholder={t("misc.opsFeedbackNotePlaceholder")}
         />
       </div>
       <div className="divide-y divide-[var(--ws-line)]">
-        {items.length === 0 ? <EmptyLine text="暂无反馈" /> : null}
+        {items.length === 0 ? <EmptyLine text={t("misc.opsFeedbackEmpty")} /> : null}
         {items.map((f) => (
           <article key={f.id} className="grid gap-3 p-3 md:grid-cols-[1fr_auto]">
             <div>
@@ -365,15 +368,16 @@ function FeedbackPanel({
 }
 
 function KeyPoolPanel({ data }: { data: LLMKeysResponse | null }) {
+  const t = useT();
   return (
     <Card className="p-0">
       <PanelHeader
-        title="API 池"
-        subtitle={data ? `${data.model} · max ${data.max_inflight_per_key}/key` : "DeepSeek relay"}
-        right={<Chip tone={data?.prometheus_ok ? "success" : "warning"}>{data?.prometheus_ok ? "metrics" : "degraded"}</Chip>}
+        title={t("misc.opsKeyPoolTitle")}
+        subtitle={data ? `${data.model} · max ${data.max_inflight_per_key}/key` : t("misc.opsKeyPoolSubtitle")}
+        right={<Chip tone={data?.prometheus_ok ? "success" : "warning"}>{data?.prometheus_ok ? t("misc.opsKeyPoolMetrics") : t("misc.opsKeyPoolDegraded")}</Chip>}
       />
       <div className="divide-y divide-[var(--ws-line)]">
-        {!data ? <EmptyLine text="未连接" /> : null}
+        {!data ? <EmptyLine text={t("misc.opsKeyPoolNotConnected")} /> : null}
         {data?.keys.map((k) => (
           <div key={`${k.idx}-${k.hash}`} className="grid gap-2 p-3">
             <div className="flex items-center justify-between">
@@ -401,11 +405,12 @@ function KeyPoolPanel({ data }: { data: LLMKeysResponse | null }) {
 }
 
 function MaterialsPanel({ items }: { items: MaterialRequest[] }) {
+  const t = useT();
   return (
     <Card className="p-0">
-      <PanelHeader title="补矿工单" subtitle="课程质量缺口和高频素材请求" />
+      <PanelHeader title={t("misc.opsMaterialsTitle")} subtitle={t("misc.opsMaterialsSubtitle")} />
       <div className="divide-y divide-[var(--ws-line)]">
-        {items.length === 0 ? <EmptyLine text="暂无开放缺口" /> : null}
+        {items.length === 0 ? <EmptyLine text={t("misc.opsMaterialsEmpty")} /> : null}
         {items.map((m) => (
           <div key={m.id} className="p-3">
             <div className="flex items-center justify-between gap-3">
@@ -432,20 +437,21 @@ function MaterialsPanel({ items }: { items: MaterialRequest[] }) {
 }
 
 function OverviewPanel({ data }: { data: OverviewResponse | null }) {
+  const t = useT();
   const rows = [
-    ["服务存活", firstValue(data, "services", "up")],
-    ["5xx 速率", firstValue(data, "http", "error_rate_5xx_15m")],
-    ["订单 24h", firstValue(data, "business", "orders_placed_24h")],
-    ["支付 24h", firstValue(data, "business", "orders_paid_24h")],
-    ["履约 24h", firstValue(data, "business", "orders_fulfilled_24h")],
-    ["key switch 1h", firstValue(data, "llm_relay", "key_switches_1h")],
+    [t("misc.opsOverviewRowServicesUp"), firstValue(data, "services", "up")],
+    [t("misc.opsOverviewRow5xx"), firstValue(data, "http", "error_rate_5xx_15m")],
+    [t("misc.opsOverviewRowOrders24h"), firstValue(data, "business", "orders_placed_24h")],
+    [t("misc.opsOverviewRowPaid24h"), firstValue(data, "business", "orders_paid_24h")],
+    [t("misc.opsOverviewRowFulfilled24h"), firstValue(data, "business", "orders_fulfilled_24h")],
+    [t("misc.opsOverviewRowKeySwitch1h"), firstValue(data, "llm_relay", "key_switches_1h")],
   ] as const;
   return (
     <Card className="p-0">
       <PanelHeader
-        title="运营指标"
-        subtitle="个人课程产品够用的健康面"
-        right={<Chip tone={data?.prometheus_ok ? "success" : "warning"}>{data?.prometheus_ok ? "prometheus" : "degraded"}</Chip>}
+        title={t("misc.opsOverviewTitle")}
+        subtitle={t("misc.opsOverviewSubtitle")}
+        right={<Chip tone={data?.prometheus_ok ? "success" : "warning"}>{data?.prometheus_ok ? t("misc.opsOverviewPrometheus") : t("misc.opsOverviewDegraded")}</Chip>}
       />
       <div className="grid grid-cols-2 divide-x divide-y divide-[var(--ws-line)] md:grid-cols-3">
         {rows.map(([label, value]) => (

@@ -23,6 +23,16 @@ import {
   libraryItemView,
 } from "@/lib/catalog";
 
+/** 测试用恒等取词：返回 key 路径本身（带 vars 渲染），文案校验归 i18n 字典 */
+const t = (path: string, vars?: Record<string, string | number>): string => {
+  if (!vars) return path;
+  let s = path;
+  for (const [k, v] of Object.entries(vars)) {
+    s = s.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
+  }
+  return s;
+};
+
 describe("C6 format 纯函数", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -51,16 +61,17 @@ describe("C6 format 纯函数", () => {
     expect(truncateRef("short_ref")).toBe("short_ref");
   });
 
-  it("relativeTime：刚刚/分钟/小时/昨天/日期", () => {
+  it("relativeTime：刚刚/分钟/小时/昨天/日期（恒等 t 返回 key + 插值）", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-11T12:00:00Z"));
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-    expect(relativeTime(ago(30_000))).toBe("刚刚");
-    expect(relativeTime(ago(5 * 60_000))).toBe("5 分钟前");
-    expect(relativeTime(ago(3 * 3_600_000))).toBe("3 小时前");
-    expect(relativeTime(ago(25 * 3_600_000))).toBe("昨天");
-    expect(relativeTime(ago(5 * 86_400_000))).toMatch(/^\d{2}-\d{2}$/);
-    expect(relativeTime("not-a-date")).toBe("not-a-date");
+    expect(relativeTime(ago(30_000), t)).toBe("misc.timeJustNow");
+    expect(relativeTime(ago(5 * 60_000), t)).toBe(t("misc.timeMinutesAgo", { min: 5 }));
+    expect(relativeTime(ago(3 * 3_600_000), t)).toBe(t("misc.timeHoursAgo", { hours: 3 }));
+    expect(relativeTime(ago(25 * 3_600_000), t)).toBe("misc.timeYesterday");
+    // 超 24h → 纯数字日期（无需译）
+    expect(relativeTime(ago(5 * 86_400_000), t)).toMatch(/^\d{2}-\d{2}$/);
+    expect(relativeTime("not-a-date", t)).toBe("not-a-date");
   });
 
   it("formatDate / formatDateTime：本地时区自洽", () => {
@@ -71,11 +82,11 @@ describe("C6 format 纯函数", () => {
     expect(formatDateTime("garbage")).toBe("garbage");
   });
 
-  it("ledgerReasonText：词表命中 + 未知原值透传（开口语义）", () => {
-    expect(ledgerReasonText("forge_commit")).toBe("锻造扣费");
-    expect(ledgerReasonText("forge_commit_free")).toBe("首锻免费");
-    expect(ledgerReasonText("recharge")).toBe("充值到账");
-    expect(ledgerReasonText("forge_release")).toBe("锻造释放");
+  it("ledgerReasonText：词表命中 → 字典 key + 未知原值透传（开口语义）", () => {
+    expect(ledgerReasonText("forge_commit")).toBe("me.ledgerReasonForgeCommit");
+    expect(ledgerReasonText("forge_commit_free")).toBe("me.ledgerReasonForgeCommitFree");
+    expect(ledgerReasonText("recharge")).toBe("me.ledgerReasonRecharge");
+    expect(ledgerReasonText("forge_release")).toBe("me.ledgerReasonForgeRelease");
     expect(ledgerReasonText("mystery_reason")).toBe("mystery_reason");
   });
 
@@ -134,13 +145,18 @@ describe("C6 catalog 资产内容物清单（站主反馈 2026-06-14）", () => 
       libraryItemView("skills/f8879e2c-377c-4ac0-badc-a2232f5be44d/nail_pack.zip"),
     );
     expect(forgedZip).toBe(NAIL_STANDARD_CONTENTS);
-    expect(forgedZip.join("\n")).not.toMatch(/认知原子论/);
+    // 内容物现为字典 key（catalog 命名空间）；认知原子论 key 仅在 NAIL_PACK_CONTENTS。
+    expect(forgedZip).not.toContain(NAIL_PACK_CONTENTS[0]);
     const forged = assetContents(libraryItemView("skills/ppt.tar.gz"));
     expect(forged).toBe(NAIL_STANDARD_CONTENTS);
-    expect(forged.join("\n")).not.toMatch(/认知原子论/);
-    // 标准化命名出自 NailForge §11.1（SKILL.md/AGENTS.md/manifest.json 必现）
-    expect(forged.some((l) => l.startsWith("SKILL.md"))).toBe(true);
-    expect(forged.some((l) => l.startsWith("AGENTS.md"))).toBe(true);
-    expect(forged.some((l) => l.startsWith("manifest.json"))).toBe(true);
+    expect(forged).not.toContain(NAIL_PACK_CONTENTS[0]);
+    // 标准化结构 4 条（SKILL.md/AGENTS.md/README.md/manifest.json，NailForge §11.1）
+    expect(forged).toHaveLength(4);
+    expect(forged).toEqual([
+      "catalog.nailStandardContents1",
+      "catalog.nailStandardContents2",
+      "catalog.nailStandardContents3",
+      "catalog.nailStandardContents4",
+    ]);
   });
 });

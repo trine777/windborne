@@ -11,6 +11,7 @@
 import * as React from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { useT } from "@/lib/i18n/provider";
 
 export interface DeleteConfirmModalProps {
   /** 弹窗标题（如「删除技能」「从资产库移除」） */
@@ -40,9 +41,15 @@ export function DeleteConfirmModal({
   onClose,
   busy = false,
 }: DeleteConfirmModalProps) {
+  const t = useT();
   const [typed, setTyped] = React.useState("");
   // 精确匹配：input.trim() === confirmWord 才解锁（站主原话）。
   const unlocked = typed.trim() === confirmWord;
+  // 问句模板含 {item} 占位：用哨兵 token 在占位处切开，让对象名以 font-medium 高亮渲染。
+  const ITEM_SENTINEL = "\u0000";
+  const [questionBefore, questionAfter = ""] = t("misc.deleteConfirmQuestion", {
+    item: ITEM_SENTINEL,
+  }).split(ITEM_SENTINEL);
 
   return (
     <Modal open title={title} onClose={onClose} busy={busy}>
@@ -54,10 +61,12 @@ export function DeleteConfirmModal({
         }}
       >
         <p className="text-sm text-[var(--ws-ink)]">
-          确认删除「<span className="font-medium">{itemLabel}</span>」？
+          {questionBefore}
+          <span className="font-medium">{itemLabel}</span>
+          {questionAfter}
         </p>
         <p className="text-xs text-[var(--ws-ink-soft)]">
-          此操作会把它从列表移除（软删除），文件与记录仍保留在后台，可联系站主恢复。
+          {t("misc.deleteConfirmSoftNote")}
         </p>
         {warning ? (
           <p
@@ -72,7 +81,7 @@ export function DeleteConfirmModal({
         ) : null}
         <label className="flex flex-col gap-1">
           <span className="text-xs text-[var(--ws-ink-soft)]">
-            请输入「{confirmWord}」二字以确认
+            {t("misc.deleteConfirmTypePrompt", { word: confirmWord })}
           </span>
           <input
             className={inputClass}
@@ -80,17 +89,17 @@ export function DeleteConfirmModal({
             autoFocus
             onChange={(e) => setTyped(e.target.value)}
             placeholder={confirmWord}
-            aria-label={`输入${confirmWord}以确认`}
+            aria-label={t("misc.deleteConfirmTypeAria", { word: confirmWord })}
             disabled={busy}
           />
         </label>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-            取消
+            {t("common.cancel")}
           </Button>
           {/* 危险色确认按钮：input 非 confirmWord 时禁用（摩擦设计核心） */}
           <Button type="submit" variant="danger" loading={busy} disabled={!unlocked}>
-            确认删除
+            {t("misc.deleteConfirmButton")}
           </Button>
         </div>
       </form>

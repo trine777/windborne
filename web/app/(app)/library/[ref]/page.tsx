@@ -8,6 +8,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { useT } from "@/lib/i18n/provider";
 import { getAssetDetail } from "@/lib/api/endpoints/assets";
 import {
   ASSET_CATEGORY_LABELS,
@@ -29,7 +30,10 @@ import { Button, buttonClasses } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { ListSkeleton } from "@/components/ui/Skeleton";
 
-function downloadButton(state: DownloadState): {
+function downloadButton(
+  state: DownloadState,
+  t: (path: string, vars?: Record<string, string | number>) => string,
+): {
   label: string;
   disabled: boolean;
   loading: boolean;
@@ -37,36 +41,37 @@ function downloadButton(state: DownloadState): {
 } {
   switch (state.phase) {
     case "idle":
-      return { label: "下载", disabled: false, loading: false };
+      return { label: t("catalog.download"), disabled: false, loading: false };
     case "requesting":
     case "downloading":
-      return { label: "下载", disabled: true, loading: true };
+      return { label: t("catalog.download"), disabled: true, loading: true };
     case "done":
-      return { label: "已开始下载", disabled: false, loading: false, color: "var(--ws-success)" };
+      return { label: t("catalog.downloadStarted"), disabled: false, loading: false, color: "var(--ws-success)" };
     case "preparing":
-      return { label: "准备中…", disabled: true, loading: true };
+      return { label: t("catalog.downloadPreparing"), disabled: true, loading: true };
     case "denied":
       return {
-        label: "当前账号没有这个文件的下载权益",
+        label: t("catalog.downloadDenied"),
         disabled: true,
         loading: false,
         color: "var(--ws-error)",
       };
     case "gone":
-      return { label: "已下架，下载已停止", disabled: true, loading: false, color: "var(--ws-error)" };
+      return { label: t("catalog.downloadGone"), disabled: true, loading: false, color: "var(--ws-error)" };
     case "unavailable":
       return {
-        label: `暂不可用，${state.nextRetryInSec}s 后自动重试`,
+        label: t("catalog.downloadUnavailable", { sec: state.nextRetryInSec }),
         disabled: true,
         loading: false,
         color: "var(--ws-warning)",
       };
     case "timeout":
-      return { label: "准备超时，点击重试", disabled: false, loading: false, color: "var(--ws-warning)" };
+      return { label: t("catalog.downloadTimeout"), disabled: false, loading: false, color: "var(--ws-warning)" };
   }
 }
 
 export default function AssetDetailPage() {
+  const t = useT();
   const params = useParams<{ ref: string }>();
   const assetRef = decodeURIComponent(
     Array.isArray(params.ref) ? params.ref[0] : params.ref,
@@ -78,34 +83,34 @@ export default function AssetDetailPage() {
   });
 
   const { state, trigger } = useAssetDownload(assetRef);
-  const btn = downloadButton(state);
+  const btn = downloadButton(state, t);
   const fallback = libraryItemView(assetRef);
   const detail = q.data;
-  const title = detail?.title?.trim() || fallback.title;
+  // fallback.title 为字典 key（catalog 命名空间）；真实后端标题优先且不译，回落时 t() 取词。
+  const title = detail?.title?.trim() || t(fallback.title);
   const tags = detail?.tags ?? [];
 
   return (
     <div className="ws-fade-up flex flex-col gap-4">
       <Link href="/library" className="text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
-        ← 返回资产库
+        {t("catalog.backToLibrary")}
       </Link>
 
       {q.isLoading ? (
         <ListSkeleton />
       ) : q.isError ? (
         <div className="flex flex-col gap-3 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6 text-sm">
-          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error).message}</span>
-          {errorView(q.error).message.includes("权益") ||
-          (q.error as { code?: string })?.code === "AssetNotEntitled" ? (
+          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error, t).message}</span>
+          {(q.error as { code?: string })?.code === "AssetNotEntitled" ? (
             <Link
               href={`/buy/${NAIL_PACK_PRODUCT_ID}`}
               className="text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
             >
-              购买入口 →
+              {t("catalog.buyEntry")}
             </Link>
           ) : (
             <button className="self-start underline" onClick={() => void q.refetch()}>
-              重试
+              {t("common.retry")}
             </button>
           )}
         </div>
@@ -115,10 +120,10 @@ export default function AssetDetailPage() {
             <div className="flex min-w-0 flex-col gap-2">
               <h1 className="text-2xl">{title}</h1>
               <span className="flex flex-wrap items-center gap-2">
-                <Chip tone="info">{assetCategoryLabel(detail?.category)}</Chip>
+                <Chip tone="info">{t(assetCategoryLabel(detail?.category))}</Chip>
                 {/* 标签即全文，不传 title——否则 Chip 会再渲染一份 sr-only
                     「（市场化 · 敬请期待）」造成重复显示。 */}
-                <Chip tone="neutral">{MARKET_STATUS_LABEL}</Chip>
+                <Chip tone="neutral">{t(MARKET_STATUS_LABEL)}</Chip>
               </span>
             </div>
             <Button
@@ -158,7 +163,7 @@ export default function AssetDetailPage() {
 
           {detail?.positioning ? (
             <div className="flex flex-col gap-1">
-              <span className="text-xs text-[var(--ws-ink-faint)]">定位说明</span>
+              <span className="text-xs text-[var(--ws-ink-faint)]">{t("catalog.positioning")}</span>
               <p className="text-sm text-[var(--ws-ink-soft)]">{detail.positioning}</p>
             </div>
           ) : null}
@@ -171,18 +176,18 @@ export default function AssetDetailPage() {
 
           <dl className="grid grid-cols-1 gap-2 border-t border-[var(--ws-line)] pt-4 text-xs sm:grid-cols-2">
             <div className="flex flex-col gap-1">
-              <dt className="text-[var(--ws-ink-faint)]">资产标识</dt>
+              <dt className="text-[var(--ws-ink-faint)]">{t("catalog.assetRef")}</dt>
               <dd className="ws-mono break-all text-[var(--ws-ink-soft)]">{assetRef}</dd>
             </div>
             <div className="flex flex-col gap-1">
-              <dt className="text-[var(--ws-ink-faint)]">分类</dt>
+              <dt className="text-[var(--ws-ink-faint)]">{t("catalog.category")}</dt>
               <dd className="text-[var(--ws-ink-soft)]">
-                {ASSET_CATEGORY_LABELS[detail?.category ?? "skill"] ?? detail?.category}
+                {t(ASSET_CATEGORY_LABELS[detail?.category ?? "skill"] ?? detail?.category ?? "")}
               </dd>
             </div>
             {detail?.granted_at ? (
               <div className="flex flex-col gap-1">
-                <dt className="text-[var(--ws-ink-faint)]">入库时间</dt>
+                <dt className="text-[var(--ws-ink-faint)]">{t("catalog.addedAt")}</dt>
                 <dd className="text-[var(--ws-ink-soft)]">{formatDate(detail.granted_at)}</dd>
               </div>
             ) : null}
@@ -191,9 +196,9 @@ export default function AssetDetailPage() {
           {/* 市场化占位（本期不开发上架售卖，仅预留位） */}
           <div className="rounded-[var(--ws-radius-sm)] border border-dashed border-[var(--ws-line)] p-4">
             <span className="flex items-center gap-2 text-sm">
-              <Chip tone="neutral">{MARKET_STATUS_LABEL}</Chip>
+              <Chip tone="neutral">{t(MARKET_STATUS_LABEL)}</Chip>
             </span>
-            <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">{MARKET_STATUS_NOTE}</p>
+            <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">{t(MARKET_STATUS_NOTE)}</p>
           </div>
 
           {state.phase === "denied" ? (
@@ -201,12 +206,12 @@ export default function AssetDetailPage() {
               href={`/buy/${NAIL_PACK_PRODUCT_ID}`}
               className={buttonClasses("ghost", "self-start")}
             >
-              购买入口 →
+              {t("catalog.buyEntry")}
             </Link>
           ) : null}
           {state.phase === "gone" ? (
             <span className="text-xs" style={{ color: "var(--ws-error)" }}>
-              下载已停止——该文件已不可用，你的权益仍在，请联系站主恢复
+              {t("catalog.downloadStoppedGone")}
             </span>
           ) : null}
         </div>

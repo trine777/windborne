@@ -14,6 +14,7 @@ import { ApiError } from "@/lib/api/client";
 import { requestAssetDownloadRaw } from "@/lib/api/endpoints/assets";
 import type { SignedUrl } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
+import { useT } from "@/lib/i18n/provider";
 import { toast } from "@/lib/toast";
 
 export type DownloadState =
@@ -45,6 +46,7 @@ export function useAssetDownload(assetRef: string): {
   /** === trigger（语义别名，错误态 CTA 用） */
   retry: () => void;
 } {
+  const t = useT();
   const [state, setState] = useState<DownloadState>({ phase: "idle" });
   const stateRef = useRef<DownloadState>(state);
   const abortRef = useRef<AbortController | null>(null);
@@ -150,10 +152,10 @@ export function useAssetDownload(assetRef: string): {
       }
       // 400 ValidationError 等工程面：通用错误 toast，回 idle
       const err = new ApiError(code || "InternalError", res.status, code);
-      toast("error", errorView(err).message, { dedupeKey: `dl_${code}` });
+      toast("error", errorView(err, t).message, { dedupeKey: `dl_${code}` });
       set({ phase: "idle" });
     },
-    [assetRef, set],
+    [assetRef, set, t],
   );
 
   const trigger = useCallback(() => {

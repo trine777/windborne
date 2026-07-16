@@ -2,18 +2,18 @@
 
 exports[`C5 timeline 六节点映射 > fail_reason 12 值文案（R3 扩 confirm 驳回两值 + forge-0008 澄清超时 + 分解闸超时）+ 未知值/缺省兜底 1`] = `
 {
-  "accept_timeout": "受理超时，任务未能开始",
-  "artifact_upload_failed": "产物保存失败",
-  "audit_failed": "质量审查未通过，本次锻造未达交付标准",
-  "clarify_timeout": "澄清问题超时未回答，本次锻造已取消——未扣费",
-  "decompose_timeout": "锻造范围确认超时未操作，本次锻造已取消——未扣费",
-  "enqueue_lost": "任务投递失败",
-  "escalate_abort": "锻造需要人工裁夺而中止",
-  "insufficient_materials": "原料不足，本次锻造未进火——补充相关原料后可重新锻造",
-  "pipeline_error": "锻造执行出现异常",
-  "plan_rejected": "锻造计划未通过确认，本次未进火——调整意图后可重新锻造",
-  "token_budget_exceeded": "锻造规模超出预算被终止",
-  "ttl_release": "锻造超时已终止",
+  "accept_timeout": "forge.failAcceptTimeout",
+  "artifact_upload_failed": "forge.failArtifactUploadFailed",
+  "audit_failed": "forge.failAuditFailed",
+  "clarify_timeout": "forge.failClarifyTimeout",
+  "decompose_timeout": "forge.failDecomposeTimeout",
+  "enqueue_lost": "forge.failEnqueueLost",
+  "escalate_abort": "forge.failEscalateAbort",
+  "insufficient_materials": "forge.failInsufficientMaterials",
+  "pipeline_error": "forge.failPipelineError",
+  "plan_rejected": "forge.failPlanRejected",
+  "token_budget_exceeded": "forge.failTokenBudgetExceeded",
+  "ttl_release": "forge.failTtlRelease",
 }
 `;
 
@@ -21,37 +21,37 @@ exports[`C5 timeline 六节点映射 > statusChip 六态快照 1`] = `
 {
   "clarifying": {
     "color": "var(--ws-warning)",
-    "label": "待澄清",
+    "labelKey": "forge.statusClarifying",
     "pulse": true,
   },
   "done": {
     "color": "var(--ws-success)",
-    "label": "已锻成",
+    "labelKey": "forge.statusDone",
     "pulse": false,
   },
   "failed": {
     "color": "var(--ws-error)",
-    "label": "失败",
+    "labelKey": "forge.statusFailed",
     "pulse": false,
   },
   "forging": {
     "color": "var(--ws-accent)",
-    "label": "锻造中",
+    "labelKey": "forge.statusForging",
     "pulse": true,
   },
   "pending": {
     "color": "var(--ws-ink-faint)",
-    "label": "排队中",
+    "labelKey": "forge.statusPending",
     "pulse": true,
   },
   "queued": {
     "color": "var(--ws-ink-faint)",
-    "label": "排队中",
+    "labelKey": "forge.statusPending",
     "pulse": true,
   },
   "rejected": {
     "color": "var(--ws-error)",
-    "label": "已取消",
+    "labelKey": "forge.statusRejected",
     "pulse": false,
   },
 }
@@ -452,37 +452,37 @@ exports[`C5 timeline 六节点映射 > 六节点常量表形状（index/id/label
   [
     1,
     "queue",
-    "排队",
+    "forge.nodeQueueLabel",
     null,
   ],
   [
     2,
     "parse",
-    "解析",
+    "forge.nodeParseLabel",
     "wind",
   ],
   [
     3,
     "forge",
-    "锻造",
+    "forge.nodeForgeLabel",
     "fire",
   ],
   [
     4,
     "audit",
-    "审查",
+    "forge.nodeAuditLabel",
     "earth",
   ],
   [
     5,
     "document",
-    "成文",
+    "forge.nodeDocumentLabel",
     "water",
   ],
   [
     6,
     "settle",
-    "沉淀",
+    "forge.nodeSettleLabel",
     "void",
   ],
 ]

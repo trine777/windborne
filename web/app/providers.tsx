@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { getQueryClient } from "@/lib/query/client";
 import { ToastHost } from "@/components/ui/Toast";
+import { LocaleProvider } from "@/lib/i18n/provider";
+import { defaultLocale, type Locale } from "@/lib/i18n/config";
 
 /**
  * mock 模式（ACCEPTANCE D3）：仅 dev 且 NEXT_PUBLIC_MOCK=1 时启用（A5 口径
@@ -39,14 +41,22 @@ function useMockWorker(): boolean {
   return ready;
 }
 
-export function Providers({ children }: { children: React.ReactNode }) {
+export function Providers({
+  children,
+  initialLocale = defaultLocale,
+}: {
+  children: React.ReactNode;
+  initialLocale?: Locale;
+}) {
   const queryClient = getQueryClient();
   // mock 模式下 worker 就绪前不渲染页面树，避免首批请求漏过拦截
   const mockReady = useMockWorker();
   return (
-    <QueryClientProvider client={queryClient}>
-      {mockReady ? children : null}
-      <ToastHost />
-    </QueryClientProvider>
+    <LocaleProvider initialLocale={initialLocale}>
+      <QueryClientProvider client={queryClient}>
+        {mockReady ? children : null}
+        <ToastHost />
+      </QueryClientProvider>
+    </LocaleProvider>
   );
 }

@@ -1,5 +1,5 @@
 /**
- * EIP-1193 注入钱包接入（MetaMask / 币安 Web3 钱包 / 其它 EVM 注入钱包）。
+ * EIP-1193 注入钱包接入（MetaMask / 欧易 OKX / 币安 Web3 / 其它 EVM 注入钱包）。
  *
  * 选型说明：本系统只需要「连接（eth_requestAccounts）+ 消息签名
  * （personal_sign）」两个动作，不做链上读写，因此不引入 viem/wagmi
@@ -13,6 +13,9 @@
 export interface Eip1193Provider {
   request<T = unknown>(args: { method: string; params?: unknown[] }): Promise<T>;
   isMetaMask?: boolean;
+  /** 欧易 OKX 钱包注入标记（新版 isOkxWallet / 旧版 isOKExWallet 都出现过） */
+  isOkxWallet?: boolean;
+  isOKExWallet?: boolean;
   /** 币安 Web3 钱包旧版注入标记 */
   isBinance?: boolean;
   /** 多扩展共存时部分钱包聚合的 provider 数组（非标准但广泛存在） */
@@ -39,6 +42,8 @@ interface Eip6963AnnounceEvent extends Event {
 declare global {
   interface Window {
     ethereum?: Eip1193Provider;
+    /** 欧易 OKX 钱包的专属注入对象（EIP-1193 兼容；即便不走 EIP-6963 也能直连） */
+    okxwallet?: Eip1193Provider;
   }
 }
 
@@ -54,6 +59,7 @@ export function isUserRejected(e: unknown): boolean {
 
 function legacyName(p: Eip1193Provider): string {
   if (p.isMetaMask) return "MetaMask";
+  if (p.isOkxWallet || p.isOKExWallet) return "OKX Wallet";
   if (p.isBinance) return "Binance Wallet";
   return "浏览器钱包";
 }
@@ -78,17 +84,20 @@ export function discoverWallets(timeoutMs = 250): Promise<DetectedWallet[]> {
     window.dispatchEvent(new Event("eip6963:requestProvider"));
     setTimeout(() => {
       window.removeEventListener("eip6963:announceProvider", onAnnounce);
-      // 回退：不支持 EIP-6963 的注入（含 providers 聚合数组）
+      // 回退：不支持 EIP-6963 的注入（含 providers 聚合数组）+ 欧易专属注入。
       const legacy = window.ethereum;
-      const candidates = legacy?.providers?.length ? legacy.providers : legacy ? [legacy] : [];
+      const base = legacy?.providers?.length ? legacy.providers : legacy ? [legacy] : [];
+      // 欧易 OKX 常注入独立的 window.okxwallet（部分版本不广播 EIP-6963，
+      // 单靠 window.ethereum 可能被 MetaMask 抢占）——显式纳入以保证可直连。
+      const candidates = window.okxwallet ? [...base, window.okxwallet] : base;
       for (const [i, p] of candidates.entries()) {
         if (seen.has(p)) continue;
         seen.add(p);
         found.push({ id: `legacy-${i}`, name: legacyName(p), provider: p });
       }
-      // MetaMask / 币安 靠前，便于一键直连
+      // MetaMask / 欧易(OKX) 靠前——一键直连的两个主力钱包。
       const rank = (w: DetectedWallet) =>
-        /metamask/i.test(w.name) ? 0 : /binance/i.test(w.name) ? 1 : 2;
+        /metamask/i.test(w.name) ? 0 : /okx|okex|欧易/i.test(w.name) ? 1 : 2;
       resolve(found.sort((a, b) => rank(a) - rank(b)));
     }, timeoutMs);
   });

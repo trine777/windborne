@@ -19,11 +19,13 @@ import {
   nodeVisualState,
   activeNodeIndex,
 } from "@/lib/forge/timeline";
+import { useT } from "@/lib/i18n/provider";
 
 /** 沉淀收尾补完动画时长（一次性，之后终态静止——K4） */
 const SETTLE_ANIMATION_MS = 1_600;
 
 export function PhaseTimeline({ job }: { job: ForgeJob }) {
+  const t = useT();
   // done 收尾：沉淀节点短暂 active（accent 脉动 + 活跃段流动）→ 静止全亮
   const [settled, setSettled] = React.useState(false);
   React.useEffect(() => {
@@ -38,10 +40,13 @@ export function PhaseTimeline({ job }: { job: ForgeJob }) {
   const settling = job.status === "done" && !settled;
   const active = settling ? 6 : job.status === "done" ? null : activeNodeIndex(job.status, job.phase, job.steps);
 
-  // L12：节点行整体作一张「进度图」语义化（内部圆点/连线为装饰）
-  const timelineLabel = `锻造进度：${TIMELINE_NODES.map((n) => n.label).join("→")}，当前${
-    active ? TIMELINE_NODES[active - 1].label : "已结束"
-  }`;
+  // L12：节点行整体作一张「进度图」语义化（内部圆点/连线为装饰）。
+  // 节点 label 取自 timeline.ts 数据（现为字典 key，多处共用，本任务范围外不改其结构）——
+  // 渲染处经 t() 取词。
+  const timelineLabel = t("forge.timelineLabel", {
+    nodes: TIMELINE_NODES.map((n) => t(n.label)).join("→"),
+    current: active ? t(TIMELINE_NODES[active - 1].label) : t("forge.timelineEnded"),
+  });
 
   return (
     <div className="w-full">
@@ -104,7 +109,7 @@ export function PhaseTimeline({ job }: { job: ForgeJob }) {
                           : NODE_DONE_COLOR,
                   }}
                 >
-                  {node.label}
+                  {t(node.label)}
                 </span>
               </div>
             </React.Fragment>

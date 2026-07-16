@@ -16,8 +16,10 @@ import { errorView } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { useT } from "@/lib/i18n/provider";
 
 export default function SettingsPage() {
+  const t = useT();
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
   const { register, handleSubmit, formState, setError } =
@@ -31,16 +33,16 @@ export default function SettingsPage() {
         new_password: values.new_password,
       });
       // 成功后强制重登（§1.5）：toast → 清 store/storage/queryClient → /login（不带 next）
-      toast("success", "密码已修改，请重新登录");
+      toast("success", t("me.settingsPasswordChanged"));
       dropSession();
       router.replace("/login");
     } catch (e) {
       if (e instanceof ApiError && e.code === "AuthFailed") {
-        setError("old_password", { message: "当前密码不正确" });
+        setError("old_password", { message: t("me.settingsOldPasswordWrong") });
       } else if (e instanceof ApiError && e.code === "ValidationError") {
-        setError("new_password", { message: "请求内容不合法" });
+        setError("new_password", { message: t("me.settingsRequestInvalid") });
       } else {
-        toast("error", errorView(e).message); // L1：兜底文案走 errors.ts 单源
+        toast("error", errorView(e, t).message); // L1：兜底文案走 errors.ts 单源
       }
       setSubmitting(false);
     }
@@ -48,13 +50,13 @@ export default function SettingsPage() {
 
   return (
     <div className="ws-fade-up flex max-w-[480px] flex-col gap-6">
-      <h1 className="text-2xl">设置</h1>
+      <h1 className="text-2xl">{t("me.settingsTitle")}</h1>
 
       <Card>
-        <h2 className="mb-4 text-base">修改密码</h2>
+        <h2 className="mb-4 text-base">{t("me.settingsChangePassword")}</h2>
         <form onSubmit={onSubmit} className="flex flex-col gap-3">
           <label htmlFor="old_password" className="text-xs text-[var(--ws-ink-soft)]">
-            旧密码
+            {t("me.settingsOldPassword")}
           </label>
           <input
             id="old_password"
@@ -69,7 +71,7 @@ export default function SettingsPage() {
             </p>
           ) : null}
           <label htmlFor="new_password" className="text-xs text-[var(--ws-ink-soft)]">
-            新密码
+            {t("me.settingsNewPassword")}
           </label>
           <input
             id="new_password"
@@ -84,7 +86,7 @@ export default function SettingsPage() {
             </p>
           ) : null}
           <label htmlFor="confirm_password" className="text-xs text-[var(--ws-ink-soft)]">
-            确认新密码
+            {t("me.settingsConfirmPassword")}
           </label>
           <input
             id="confirm_password"
@@ -100,24 +102,24 @@ export default function SettingsPage() {
           ) : null}
           <div className="mt-2 flex items-center gap-3">
             <Button type="submit" variant="secondary" loading={submitting}>
-              保存新密码
+              {t("me.settingsSavePassword")}
             </Button>
           </div>
           {/* 后果敏感区：先说后做（UX §3.11） */}
           <p className="text-xs text-[var(--ws-ink-faint)]">
-            保存后所有设备将退出登录，需要用新密码重新登录
+            {t("me.settingsPasswordNote")}
           </p>
         </form>
       </Card>
 
       <Card>
-        <h2 className="mb-4 text-base">退出登录</h2>
+        <h2 className="mb-4 text-base">{t("me.settingsLogoutTitle")}</h2>
         <button
           onClick={() => logout()}
           className="text-sm hover:underline"
           style={{ color: "var(--ws-error)" }}
         >
-          登出
+          {t("me.settingsLogout")}
         </button>
       </Card>
     </div>

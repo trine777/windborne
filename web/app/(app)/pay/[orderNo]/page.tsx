@@ -12,6 +12,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
+import { useT } from "@/lib/i18n/provider";
 import { getOrder } from "@/lib/api/endpoints/orders";
 import { ApiError } from "@/lib/api/client";
 import type { OrderStatus } from "@/lib/api/types";
@@ -29,6 +30,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 const PAID_CAP_MS = 600_000; // paid 起 10min 封顶（§3.2）
 
 export default function PayPage() {
+  const t = useT();
   const { orderNo } = useParams<{ orderNo: string }>();
   const qc = useQueryClient();
 
@@ -97,9 +99,9 @@ export default function PayPage() {
   if (q.isError && q.error instanceof ApiError && q.error.code === "ErrNotFound") {
     return (
       <div className="flex flex-col items-center gap-4 py-24">
-        <p className="text-base text-[var(--ws-ink-soft)]">订单不存在</p>
+        <p className="text-base text-[var(--ws-ink-soft)]">{t("catalog.orderNotFound")}</p>
         <Link href="/me/orders" className={buttonClasses("secondary")}>
-          查看订单
+          {t("catalog.viewOrders")}
         </Link>
       </div>
     );
@@ -123,22 +125,22 @@ export default function PayPage() {
         <p className="text-4xl text-[var(--ws-ink-faint)]" aria-hidden>
           ◌
         </p>
-        <p className="text-base">订单已过期，二维码已失效</p>
+        <p className="text-base">{t("catalog.orderExpired")}</p>
         <Link
           href={kind === "nail_pack" ? `/buy/${NAIL_PACK_PRODUCT_ID}` : "/me/wallet"}
           className={buttonClasses("primary")}
         >
-          重新下单
+          {t("catalog.reorder2")}
         </Link>
         <p className="text-xs text-[var(--ws-ink-faint)]">
-          如果你已在过期后付款，款项不会丢失——请邮件
+          {t("catalog.expiredPaidNote")}
           <a
             href={SITE_CONTACT_MAILTO}
             className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
           >
-            联系站主
+            {t("catalog.contactOwner")}
           </a>
-          人工核对
+          {t("catalog.expiredPaidNoteTail")}
         </p>
       </div>
     );
@@ -153,17 +155,17 @@ export default function PayPage() {
           style={{ backgroundColor: "var(--ws-success)" }}
           aria-hidden
         />
-        <p className="text-base">已完成</p>
+        <p className="text-base">{t("catalog.done")}</p>
         <p className="text-sm text-[var(--ws-ink-soft)]">
           {kind === "nail_pack"
-            ? "已入库——文件已在资产库就绪"
-            : "已到账——credits 已计入钱包"}
+            ? t("catalog.doneNailPack")
+            : t("catalog.doneCredits")}
         </p>
         <Link
           href={kind === "nail_pack" ? "/library" : "/me/wallet"}
           className={buttonClasses("primary")}
         >
-          {kind === "nail_pack" ? "去资产库下载" : "查看钱包余额"}
+          {kind === "nail_pack" ? t("catalog.ctaGoLibrary") : t("catalog.ctaViewWallet")}
         </Link>
       </div>
     );
@@ -178,11 +180,12 @@ export default function PayPage() {
     <div className="ws-fade-up mx-auto flex max-w-[420px] flex-col gap-6">
       <div className="flex items-center justify-between">
         <span className="ws-mono text-sm text-[var(--ws-ink-soft)]">
-          订单 {order.order_no}
+          {t("catalog.orderNo", { orderNo: order.order_no })}
         </span>
         {payInfo && !isPaid ? (
           <span className="text-sm">
-            剩 <CountdownTimer expiresAt={payInfo.expires_at} onZero={() => setMasked(true)} />
+            {t("catalog.remaining")}
+            <CountdownTimer expiresAt={payInfo.expires_at} onZero={() => setMasked(true)} />
           </span>
         ) : null}
       </div>
@@ -204,22 +207,21 @@ export default function PayPage() {
                 window.open(payInfo.checkout_link, "_blank", "noopener")
               }
             >
-              前往支付（BTCPay 收银台）
+              {t("catalog.goPayBtcpay")}
               <ExternalLink size={14} aria-hidden />
             </Button>
             <p className="text-center text-xs text-[var(--ws-ink-soft)]">
-              将在新窗口打开收银台，请按页面金额精确转账（TRON
-              网络）；链上确认约需 36 秒
+              {t("catalog.btcpayNote")}
             </p>
             {masked ? (
               <div className="absolute inset-0 flex items-center justify-center rounded-[var(--ws-radius-md)] bg-[var(--ws-paper)]/90 p-4">
                 <p className="text-center text-sm text-[var(--ws-ink-soft)]">
-                  支付窗口已结束，请勿再付款；如已付款请
+                  {t("catalog.payWindowEnded")}
                   <a
                     href={SITE_CONTACT_MAILTO}
                     className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
                   >
-                    联系站主
+                    {t("catalog.contactOwnerShort")}
                   </a>
                 </p>
               </div>
@@ -243,13 +245,13 @@ export default function PayPage() {
           stalled ? (
             <>
               <span style={{ color: "var(--ws-warning)" }}>
-                入账延迟，可留在本页等待或稍后在订单页查看
+                {t("catalog.paidStalled")}
               </span>
               <button
                 className="text-xs underline"
                 onClick={() => void q.refetch()}
               >
-                手动刷新
+                {t("catalog.manualRefresh")}
               </button>
             </>
           ) : (
@@ -259,11 +261,11 @@ export default function PayPage() {
                 style={{ backgroundColor: "var(--ws-info)" }}
                 aria-hidden
               />
-              <span style={{ color: "var(--ws-info)" }}>已收到付款，正在入账…</span>
+              <span style={{ color: "var(--ws-info)" }}>{t("catalog.paidCrediting")}</span>
             </>
           )
         ) : (
-          <span className="text-[var(--ws-ink-soft)]">◌ 等待支付中…</span>
+          <span className="text-[var(--ws-ink-soft)]">{t("catalog.waitingPayment")}</span>
         )}
       </div>
     </div>

@@ -30,6 +30,10 @@ import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { Modal } from "@/components/ui/Modal";
 import { ListSkeleton } from "@/components/ui/Skeleton";
+import { useT } from "@/lib/i18n/provider";
+
+/** t 函数类型（传入 ownerButton 取按钮态文案） */
+type TFn = (path: string, vars?: Record<string, string | number>) => string;
 
 const NAME_MAX = 80;
 const TITLE_MAX = 120;
@@ -41,6 +45,7 @@ const TAG_MAX = 24;
 const CATEGORY_OPTIONS: AssetCategory[] = ["skill", "dataset", "prompt", "doc", "other"];
 
 export default function SkillsPage() {
+  const t = useT();
   const q = useInfiniteQuery({
     queryKey: qk.skills,
     queryFn: ({ pageParam }) => listSkills(pageParam),
@@ -51,23 +56,23 @@ export default function SkillsPage() {
 
   return (
     <div className="ws-fade-up flex flex-col gap-4">
-      <h1 className="text-2xl">我的技能</h1>
+      <h1 className="text-2xl">{t("me.skillsTitle")}</h1>
       {q.isLoading ? (
         <ListSkeleton />
       ) : q.isError ? (
         <div className="flex items-center justify-between rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4 text-sm">
-          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error).message}</span>
+          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error, t).message}</span>
           <button className="underline" onClick={() => void q.refetch()}>
-            重试
+            {t("common.retry")}
           </button>
         </div>
       ) : items.length === 0 ? (
         <div className="flex flex-col items-center gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-12">
           <p className="text-sm text-[var(--ws-ink-soft)]">
-            还没有锻成的技能——去工作台开始第一次锻造（首锻免费）
+            {t("me.skillsEmpty")}
           </p>
           <Link href="/forge" className={buttonClasses("primary")}>
-            去锻造
+            {t("me.skillsToForge")}
           </Link>
         </div>
       ) : (
@@ -88,7 +93,7 @@ export default function SkillsPage() {
 }
 
 /** owner 态集（INTERACTION §4.2）：无 preparing/gone */
-function ownerButton(state: OwnerDownloadState): {
+function ownerButton(state: OwnerDownloadState, t: TFn): {
   label: string;
   disabled: boolean;
   loading: boolean;
@@ -96,31 +101,32 @@ function ownerButton(state: OwnerDownloadState): {
 } {
   switch (state.phase) {
     case "idle":
-      return { label: "下载", disabled: false, loading: false };
+      return { label: t("me.skillsDownload"), disabled: false, loading: false };
     case "requesting":
     case "downloading":
-      return { label: "下载", disabled: true, loading: true };
+      return { label: t("me.skillsDownload"), disabled: true, loading: true };
     case "done":
-      return { label: "已开始下载", disabled: false, loading: false, color: "var(--ws-success)" };
+      return { label: t("me.skillsDownloadStarted"), disabled: false, loading: false, color: "var(--ws-success)" };
     case "notfound":
-      return { label: "文件缺失，请联系站主", disabled: true, loading: false, color: "var(--ws-error)" };
+      return { label: t("me.skillsFileMissing"), disabled: true, loading: false, color: "var(--ws-error)" };
     case "denied":
-      return { label: "下载不可用", disabled: true, loading: false, color: "var(--ws-error)" };
+      return { label: t("me.skillsDownloadUnavailable"), disabled: true, loading: false, color: "var(--ws-error)" };
     case "unavailable":
       return {
-        label: `暂不可用，${state.nextRetryInSec}s 后自动重试`,
+        label: t("me.skillsRetryIn", { n: state.nextRetryInSec }),
         disabled: true,
         loading: false,
         color: "var(--ws-warning)",
       };
     case "timeout":
-      return { label: "准备超时，点击重试", disabled: false, loading: false, color: "var(--ws-warning)" };
+      return { label: t("me.skillsTimeoutRetry"), disabled: false, loading: false, color: "var(--ws-warning)" };
   }
 }
 
 function SkillRow({ skill }: { skill: Skill }) {
+  const t = useT();
   const { state, trigger } = useOwnerSkillDownload(skill.id);
-  const btn = ownerButton(state);
+  const btn = ownerButton(state, t);
   const [renaming, setRenaming] = React.useState(false);
   const [assetizing, setAssetizing] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
@@ -130,10 +136,10 @@ function SkillRow({ skill }: { skill: Skill }) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.skills });
       void qc.invalidateQueries({ queryKey: qk.skill(skill.id) });
-      toast("success", "已删除");
+      toast("success", t("me.skillsDeleted"));
       setDeleting(false);
     },
-    onError: (e) => toast("error", errorView(e).message),
+    onError: (e) => toast("error", errorView(e, t).message),
   });
 
   return (
@@ -146,15 +152,15 @@ function SkillRow({ skill }: { skill: Skill }) {
           </span>
         </span>
         <span className="text-xs text-[var(--ws-ink-faint)]">
-          锻成于 {formatDate(skill.created_at)}
+          {t("me.skillsForgedAt", { date: formatDate(skill.created_at) })}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <Button variant="ghost" className="px-3" onClick={() => setRenaming(true)}>
-          重命名
+          {t("me.skillsRename")}
         </Button>
         <Button variant="secondary" className="px-3" onClick={() => setAssetizing(true)}>
-          资产化
+          {t("me.skillsAssetize")}
         </Button>
         <Button
           variant="ghost"
@@ -162,17 +168,17 @@ function SkillRow({ skill }: { skill: Skill }) {
           style={{ color: "var(--ws-error)" }}
           onClick={() => setDeleting(true)}
         >
-          删除
+          {t("me.skillsDelete")}
         </Button>
         {state.phase === "notfound" ? (
           // H1：「联系站主」渲染为 mailto 真链接（禁用按钮内链接不可点，改为行内文案+链接）
           <span className="text-sm" style={{ color: "var(--ws-error)" }}>
-            文件缺失，请
+            {t("me.skillsFileMissingInline")}
             <a
               href={SITE_CONTACT_MAILTO}
               className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
             >
-              联系站主
+              {t("me.skillsContactOwner")}
             </a>
           </span>
         ) : (
@@ -206,7 +212,7 @@ function SkillRow({ skill }: { skill: Skill }) {
       ) : null}
       {deleting ? (
         <DeleteConfirmModal
-          title="删除技能"
+          title={t("me.skillsDeleteTitle")}
           itemLabel={skill.name}
           onConfirm={() => del.mutate()}
           onClose={() => setDeleting(false)}
@@ -230,6 +236,7 @@ const inputClass =
   "w-full rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper)] px-3 py-2 text-sm focus:border-[var(--ws-accent)] focus:outline-none";
 
 function RenameModal({ skill, onClose }: { skill: Skill; onClose: () => void }) {
+  const t = useT();
   const qc = useQueryClient();
   const [name, setName] = React.useState(skill.name);
   const m = useMutation({
@@ -237,10 +244,10 @@ function RenameModal({ skill, onClose }: { skill: Skill; onClose: () => void }) 
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: qk.skills });
       void qc.invalidateQueries({ queryKey: qk.skill(skill.id) });
-      toast("success", `已重命名为「${res.name}」`);
+      toast("success", t("me.skillsRenamedTo", { name: res.name }));
       onClose();
     },
-    onError: (e) => toast("error", errorView(e).message),
+    onError: (e) => toast("error", errorView(e, t).message),
   });
 
   const trimmed = name.trim();
@@ -248,7 +255,7 @@ function RenameModal({ skill, onClose }: { skill: Skill; onClose: () => void }) 
   const valid = trimmed.length > 0 && !tooLong;
 
   return (
-    <Modal open title="重命名技能" onClose={onClose} busy={m.isPending}>
+    <Modal open title={t("me.skillsRenameTitle")} onClose={onClose} busy={m.isPending}>
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -257,24 +264,24 @@ function RenameModal({ skill, onClose }: { skill: Skill; onClose: () => void }) 
         }}
       >
         <label className="flex flex-col gap-1">
-          {fieldLabel("展示名", `${[...trimmed].length}/${NAME_MAX}`)}
+          {fieldLabel(t("me.skillsDisplayName"), `${[...trimmed].length}/${NAME_MAX}`)}
           <input
             className={inputClass}
             value={name}
             autoFocus
             onChange={(e) => setName(e.target.value)}
-            placeholder="给技能起一个好记的名字"
+            placeholder={t("me.skillsNamePlaceholder")}
           />
         </label>
         <p className="text-xs text-[var(--ws-ink-faint)]">
-          只改展示名，版本号不变（当前 v{skill.version}）。
+          {t("me.skillsRenameNote", { version: skill.version })}
         </p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={m.isPending}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={m.isPending} disabled={!valid}>
-            保存
+            {t("common.save")}
           </Button>
         </div>
       </form>
@@ -283,6 +290,7 @@ function RenameModal({ skill, onClose }: { skill: Skill; onClose: () => void }) 
 }
 
 function AssetizeModal({ skill, onClose }: { skill: Skill; onClose: () => void }) {
+  const t = useT();
   const qc = useQueryClient();
   const [title, setTitle] = React.useState(skill.name);
   const [summary, setSummary] = React.useState("");
@@ -316,16 +324,16 @@ function AssetizeModal({ skill, onClose }: { skill: Skill; onClose: () => void }
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.library });
-      toast("success", "已入库到资产库", {
-        action: { label: "去资产库", href: "/library" },
+      toast("success", t("me.skillsAssetizedToast"), {
+        action: { label: t("me.skillsAssetizeGoLibrary"), href: "/library" },
       });
       onClose();
     },
-    onError: (e) => toast("error", errorView(e).message),
+    onError: (e) => toast("error", errorView(e, t).message),
   });
 
   return (
-    <Modal open title="资产化入库" onClose={onClose} busy={m.isPending}>
+    <Modal open title={t("me.skillsAssetizeTitle")} onClose={onClose} busy={m.isPending}>
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -334,29 +342,29 @@ function AssetizeModal({ skill, onClose }: { skill: Skill; onClose: () => void }
         }}
       >
         <p className="text-xs text-[var(--ws-ink-soft)]">
-          补充资产详情后，「{skill.name}」将入库为资产库的私有条目。
+          {t("me.skillsAssetizeIntro", { name: skill.name })}
         </p>
         <label className="flex flex-col gap-1">
-          {fieldLabel("标题（必填）", `${[...title].length}/${TITLE_MAX}`)}
+          {fieldLabel(t("me.skillsTitleLabel"), `${[...title].length}/${TITLE_MAX}`)}
           <input
             className={inputClass}
             value={title}
             autoFocus
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="资产标题"
+            placeholder={t("me.skillsTitlePlaceholder")}
           />
         </label>
         <label className="flex flex-col gap-1">
-          {fieldLabel("简介", `${[...summary].length}/${SUMMARY_MAX}`)}
+          {fieldLabel(t("me.skillsSummaryLabel"), `${[...summary].length}/${SUMMARY_MAX}`)}
           <textarea
             className={`${inputClass} min-h-[72px] resize-y`}
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
-            placeholder="这份资产是做什么的"
+            placeholder={t("me.skillsSummaryPlaceholder")}
           />
         </label>
         <label className="flex flex-col gap-1">
-          {fieldLabel("分类")}
+          {fieldLabel(t("me.skillsCategoryLabel"))}
           <select
             className={inputClass}
             value={category}
@@ -364,40 +372,40 @@ function AssetizeModal({ skill, onClose }: { skill: Skill; onClose: () => void }
           >
             {CATEGORY_OPTIONS.map((c) => (
               <option key={c} value={c}>
-                {ASSET_CATEGORY_LABELS[c]}
+                {t(ASSET_CATEGORY_LABELS[c])}
               </option>
             ))}
           </select>
         </label>
         <label className="flex flex-col gap-1">
-          {fieldLabel("标签", `逗号/空格分隔，≤${TAGS_MAX} 个`)}
+          {fieldLabel(t("me.skillsTagsLabel"), t("me.skillsTagsHint", { max: TAGS_MAX }))}
           <input
             className={inputClass}
             value={tagsRaw}
             onChange={(e) => setTagsRaw(e.target.value)}
-            placeholder="如：解析, 自动化"
+            placeholder={t("me.skillsTagsPlaceholder")}
           />
           {tagsTooMany || tagTooLong ? (
             <span className="text-xs" style={{ color: "var(--ws-error)" }}>
-              标签最多 {TAGS_MAX} 个，每个不超过 {TAG_MAX} 字
+              {t("me.skillsTagsError", { maxTags: TAGS_MAX, maxTag: TAG_MAX })}
             </span>
           ) : null}
         </label>
         <label className="flex flex-col gap-1">
-          {fieldLabel("定位说明", `${[...positioning].length}/${POSITIONING_MAX}`)}
+          {fieldLabel(t("me.skillsPositioningLabel"), `${[...positioning].length}/${POSITIONING_MAX}`)}
           <textarea
             className={`${inputClass} min-h-[56px] resize-y`}
             value={positioning}
             onChange={(e) => setPositioning(e.target.value)}
-            placeholder="它适合谁、怎么用"
+            placeholder={t("me.skillsPositioningPlaceholder")}
           />
         </label>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={m.isPending}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={m.isPending} disabled={!valid}>
-            资产化入库
+            {t("me.skillsAssetizeTitle")}
           </Button>
         </div>
       </form>

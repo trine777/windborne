@@ -21,6 +21,9 @@ import {
   TIMELINE_NODES,
 } from "@/lib/forge/timeline";
 
+/** 测试用恒等取词：返回 key 路径本身，便于断言「映射到哪个 key」（文案归 i18n 字典覆盖） */
+const t = (path: string): string => path;
+
 const STATUSES: ForgeStatus[] = [
   "pending",
   "queued",
@@ -128,15 +131,16 @@ describe("C5 timeline 六节点映射", () => {
   it("fail_reason 12 值文案（R3 扩 confirm 驳回两值 + forge-0008 澄清超时 + 分解闸超时）+ 未知值/缺省兜底", () => {
     expect(Object.keys(FAIL_REASON_TEXT)).toHaveLength(12);
     expect(FAIL_REASON_TEXT).toMatchSnapshot();
-    expect(failReasonText("audit_failed")).toBe(
-      "质量审查未通过，本次锻造未达交付标准",
+    // reason → 字典 key（恒等 t 返回 key 路径；文案校验归 i18n 字典）
+    expect(failReasonText(t, "audit_failed")).toBe("forge.failAuditFailed");
+    expect(failReasonText(t, "insufficient_materials")).toBe(
+      "forge.failInsufficientMaterials",
     );
-    expect(failReasonText("insufficient_materials")).toMatch(/原料不足/);
-    expect(failReasonText("plan_rejected")).toMatch(/未通过确认/);
-    expect(failReasonText("clarify_timeout")).toMatch(/澄清/);
-    expect(failReasonText("decompose_timeout")).toMatch(/确认超时/);
-    expect(failReasonText("some_future_reason")).toBe(FAIL_REASON_FALLBACK);
-    expect(failReasonText(undefined)).toBe(FAIL_REASON_FALLBACK);
+    expect(failReasonText(t, "plan_rejected")).toBe("forge.failPlanRejected");
+    expect(failReasonText(t, "clarify_timeout")).toBe("forge.failClarifyTimeout");
+    expect(failReasonText(t, "decompose_timeout")).toBe("forge.failDecomposeTimeout");
+    expect(failReasonText(t, "some_future_reason")).toBe(FAIL_REASON_FALLBACK);
+    expect(failReasonText(t, undefined)).toBe(FAIL_REASON_FALLBACK);
   });
 
   // ✅R2-4：步骤流时间工具（StepLog 单源）

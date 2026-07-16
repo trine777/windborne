@@ -7,6 +7,7 @@
 "use client";
 
 import { z } from "zod";
+import { useT } from "@/lib/i18n/provider";
 
 export const INTENT_MAX_CHARS = 4000;
 export const INTENT_WARN_THRESHOLD = 3600;
@@ -16,12 +17,16 @@ export function intentLength(s: string): number {
   return [...s].length;
 }
 
-/** 本地镜像校验；错误文案 = UX §5.2 #13 子码定稿 */
+/**
+ * 本地镜像校验；错误文案 = UX §5.2 #13 子码定稿。
+ * schema 在模块级、无 hook 上下文：message 存「字典 key」,由调用方（page.tsx）
+ * 用 t(key) 解析后再展示。
+ */
 export const intentBriefSchema = z
   .string()
-  .refine((v) => v.trim().length > 0, { message: "先写下你的意图" })
+  .refine((v) => v.trim().length > 0, { message: "forge.intentRequired" })
   .refine((v) => intentLength(v) <= INTENT_MAX_CHARS, {
-    message: "意图描述超过 4000 字上限",
+    message: "forge.intentTooLong",
   });
 
 export function IntentInput({
@@ -35,6 +40,7 @@ export function IntentInput({
   disabled?: boolean;
   error?: string | null;
 }) {
+  const t = useT();
   const n = intentLength(value);
   const over = n > INTENT_MAX_CHARS;
   const warn = !over && n > INTENT_WARN_THRESHOLD;
@@ -48,14 +54,12 @@ export function IntentInput({
     <div className="relative">
       <textarea
         className="ws-input min-h-[240px] resize-y pb-8"
-        placeholder={
-          "描述你要锻造的能力。说清楚输入是什么、产出是什么、在什么场景用……"
-        }
+        placeholder={t("forge.intentPlaceholder")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
         aria-invalid={Boolean(error) || over}
-        aria-label="锻造意图描述"
+        aria-label={t("forge.intentAria")}
         aria-describedby={error ? "intent-brief-error" : undefined}
       />
       <span

@@ -9,6 +9,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useT } from "@/lib/i18n/provider";
 import { listLibrary, removeLibraryAsset } from "@/lib/api/endpoints/assets";
 import type { LibraryItem } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
@@ -33,6 +34,7 @@ import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton } from "@/components/ui/Skeleton";
 
 export default function LibraryPage() {
+  const t = useT();
   const q = useInfiniteQuery({
     queryKey: qk.library,
     queryFn: ({ pageParam }) => listLibrary(pageParam),
@@ -43,31 +45,31 @@ export default function LibraryPage() {
 
   return (
     <div className="ws-fade-up flex flex-col gap-4">
-      <h1 className="text-2xl">资产库</h1>
+      <h1 className="text-2xl">{t("catalog.libraryTitle")}</h1>
 
       {q.isLoading ? (
         <ListSkeleton />
       ) : q.isError ? (
         <div className="flex items-center justify-between rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4 text-sm">
-          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error).message}</span>
+          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error, t).message}</span>
           <button className="underline" onClick={() => void q.refetch()}>
-            重试
+            {t("common.retry")}
           </button>
         </div>
       ) : items.length === 0 ? (
         <div className="flex flex-col items-center gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-12">
           <p className="text-sm text-[var(--ws-ink-soft)]">
-            资产库还是空的——锻造或购买后会出现在这里
+            {t("catalog.emptyHint")}
           </p>
           <div className="flex gap-3">
             <Link href="/forge" className={buttonClasses("secondary")}>
-              去锻造
+              {t("catalog.goForge")}
             </Link>
             <Link
               href={`/buy/${NAIL_PACK_PRODUCT_ID}`}
               className={buttonClasses("ghost")}
             >
-              看看成套包
+              {t("catalog.viewPack")}
             </Link>
           </div>
         </div>
@@ -90,7 +92,10 @@ export default function LibraryPage() {
 }
 
 /** 7 态按钮视觉映射（UX §3.7 表 / INTERACTION §4.1） */
-function downloadButton(state: DownloadState): {
+function downloadButton(
+  state: DownloadState,
+  t: (path: string, vars?: Record<string, string | number>) => string,
+): {
   label: string;
   disabled: boolean;
   loading: boolean;
@@ -98,43 +103,46 @@ function downloadButton(state: DownloadState): {
 } {
   switch (state.phase) {
     case "idle":
-      return { label: "下载", disabled: false, loading: false };
+      return { label: t("catalog.download"), disabled: false, loading: false };
     case "requesting":
     case "downloading":
-      return { label: "下载", disabled: true, loading: true };
+      return { label: t("catalog.download"), disabled: true, loading: true };
     case "done":
-      return { label: "已开始下载", disabled: false, loading: false, color: "var(--ws-success)" };
+      return { label: t("catalog.downloadStarted"), disabled: false, loading: false, color: "var(--ws-success)" };
     case "preparing":
-      return { label: "准备中…", disabled: true, loading: true };
+      return { label: t("catalog.downloadPreparing"), disabled: true, loading: true };
     case "denied":
       return {
-        label: "当前账号没有这个文件的下载权益",
+        label: t("catalog.downloadDenied"),
         disabled: true,
         loading: false,
         color: "var(--ws-error)",
       };
     case "gone":
-      return { label: "已下架，下载已停止", disabled: true, loading: false, color: "var(--ws-error)" };
+      return { label: t("catalog.downloadGone"), disabled: true, loading: false, color: "var(--ws-error)" };
     case "unavailable":
       return {
-        label: `暂不可用，${state.nextRetryInSec}s 后自动重试`,
+        label: t("catalog.downloadUnavailable", { sec: state.nextRetryInSec }),
         disabled: true,
         loading: false,
         color: "var(--ws-warning)",
       };
     case "timeout":
-      return { label: "准备超时，点击重试", disabled: false, loading: false, color: "var(--ws-warning)" };
+      return { label: t("catalog.downloadTimeout"), disabled: false, loading: false, color: "var(--ws-warning)" };
   }
 }
 
 function LibraryRow({ item }: { item: LibraryItem }) {
+  const t = useT();
   const { state, trigger } = useAssetDownload(item.asset_ref);
-  const btn = downloadButton(state);
+  const btn = downloadButton(state, t);
   // ✅R3-UX1：友好标题主行。资产化条目优先用 asset_details.title/summary，
   // 缺省回落 catalog 单源映射（购买所得资产）。asset_ref 降为次行 mono。
   const view = libraryItemView(item.asset_ref);
-  const title = item.title?.trim() || view.title;
-  const subtitle = item.summary?.trim() || view.subtitle;
+  // view.title/subtitle 为字典 key（catalog 命名空间）；仅在回落到兜底视图时经 t() 取词，
+  // 真实后端标题（item.title/summary）优先且不译。
+  const title = item.title?.trim() || t(view.title);
+  const subtitle = item.summary?.trim() || (view.subtitle ? t(view.subtitle) : undefined);
   const detailHref = `/library/${encodeURIComponent(item.asset_ref)}`;
 
   const [deleting, setDeleting] = React.useState(false);
@@ -147,10 +155,10 @@ function LibraryRow({ item }: { item: LibraryItem }) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.library });
       void qc.invalidateQueries({ queryKey: qk.assetDetail(item.asset_ref) });
-      toast("success", "已删除");
+      toast("success", t("catalog.toastDeleted"));
       setDeleting(false);
     },
-    onError: (e) => toast("error", errorView(e).message),
+    onError: (e) => toast("error", errorView(e, t).message),
   });
 
   return (
@@ -168,7 +176,7 @@ function LibraryRow({ item }: { item: LibraryItem }) {
           </span>
           {/* 市场化占位标注（本期不开发上架售卖）。标签即全文，不再传 title——
               否则 Chip 会再渲染一份 sr-only「（市场化 · 敬请期待）」造成重复。 */}
-          <Chip tone="neutral">{MARKET_STATUS_LABEL}</Chip>
+          <Chip tone="neutral">{t(MARKET_STATUS_LABEL)}</Chip>
         </span>
         {subtitle ? (
           <span className="text-xs text-[var(--ws-ink-soft)]">{subtitle}</span>
@@ -177,9 +185,9 @@ function LibraryRow({ item }: { item: LibraryItem }) {
           {item.asset_ref}
         </span>
         <span className="flex items-center gap-3 text-xs text-[var(--ws-ink-faint)]">
-          入库于 {formatDate(item.granted_at)}
+          {t("catalog.grantedAt", { date: formatDate(item.granted_at) })}
           <Link href={detailHref} className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
-            查看详情 →
+            {t("catalog.viewDetail")}
           </Link>
         </span>
         {/* 展开时懒加载 detail API 的 manifest.files[]，与详情页 AssetContents 同源 */}
@@ -189,12 +197,12 @@ function LibraryRow({ item }: { item: LibraryItem }) {
             href={`/buy/${NAIL_PACK_PRODUCT_ID}`}
             className="text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
           >
-            购买入口 →
+            {t("catalog.buyEntry")}
           </Link>
         ) : null}
         {state.phase === "gone" ? (
           <span className="text-xs" style={{ color: "var(--ws-error)" }}>
-            下载已停止——该文件已不可用，你的权益仍在，请联系站主恢复
+            {t("catalog.downloadStoppedGone")}
           </span>
         ) : null}
       </div>
@@ -225,16 +233,16 @@ function LibraryRow({ item }: { item: LibraryItem }) {
           style={{ color: "var(--ws-error)" }}
           onClick={() => setDeleting(true)}
         >
-          删除
+          {t("catalog.delete")}
         </Button>
       </div>
       {deleting ? (
         <DeleteConfirmModal
-          title="从资产库移除"
+          title={t("catalog.removeFromLibrary")}
           itemLabel={title}
           warning={
             isPaid
-              ? "这是你购买的资产，移除后权益仍保留，日后可由站主恢复显示。"
+              ? t("catalog.removePaidWarning")
               : undefined
           }
           onConfirm={() => del.mutate()}
