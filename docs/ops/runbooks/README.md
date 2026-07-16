@@ -38,5 +38,6 @@ risk: low | medium | high
 | `alert_dispatch.md` | 任一 A1-A33 告警 firing | 按行内标注 |
 | `feedback_triage.md` | 反馈积压巡检（BL-1） | auto（只读+归类建议） |
 | `material_review.md` | 缺矿工单巡检（BL-4）/ 蒸馏复核 | 复核动作 confirm_required |
+| `local_test.md` | 本机长期联调 / 分支切换后回归 | auto |
 
 维护规则（X2 公设）：每次真实处置后，把新发现的判据/坑回写对应 runbook 并在文尾 changelog 记一行。

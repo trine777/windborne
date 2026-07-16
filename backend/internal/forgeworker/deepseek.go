@@ -132,7 +132,7 @@ func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 		// task contract + AGENTS.md operations context, sentinel-delimited.
 		skill := "# Mock Nail " + digest + "\n\n## Intent & Scope\nmock intent distilled from the brief.\n\n" +
 			"## Symbol & Term Legend\n(no theory symbols used)\n\n## Inputs & Outputs\nmock io.\n\n" +
-			"## Execution Steps\n1. mock step.\n\n## Acceptance Criteria\n- mock criterion.\n\n" +
+			"## Execution Steps\n1. mock step [構 · 無→構 · L·s·m].\n\n## Acceptance Criteria\n- mock criterion.\n\n" +
 			"## Failure Handling & Escalation\nmock handling.\n\n## Provenance\n[source: user intent]\n"
 		agents := "# Agent Operations Context " + digest + "\n\n## Context Probe\nmock probe: check inputs exist.\n\n" +
 			"## Situation Routing\n| situation | detection | action |\n|---|---|---|\n| first run | no prior output | run the steps |\n| re-run | output exists | verify then refresh |\n\n" +
