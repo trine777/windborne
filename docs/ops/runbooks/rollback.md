@@ -13,14 +13,14 @@ risk: medium
 
 | 检查 | 命令 | 通过判据 |
 |---|---|---|
-| 目标 tag 镜像存在 | `docker image inspect windborne/gateway:<tag>` | exit 0（不存在 = 该 tag 从未构建，exit 2 拒跑） |
+| 目标 tag 合法且全套镜像存在 | `scripts/rollback.sh <7–40 位小写 SHA>` | web 与全部应用镜像逐一存在；任一缺失即 exit 2，修改 `.env` 前拒跑 |
 | 回滚来源明确 | 无参时 `.env.image_tag.prev` 存在且非空 | 文件存在（否则必须显式给 TAG） |
 
 ## Steps
 
 1. `set_tag` — IMAGE_TAG 写回 `<tag>`（当前值先存 `.env.image_tag.prev`，支持回滚的回滚）。
 2. `rollout` — `docker compose up -d`。
-3. `verify` — 全服务 healthz 轮询 ≤120s。
+3. `verify` — 应用、web、核心依赖和可观测组件逐服务最多轮询 120s，并确认 front-proxy 正在运行。
 
 ## Verify
 

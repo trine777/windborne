@@ -30,6 +30,8 @@ for arg in "$@"; do
 done
 TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || true)}"
 [ -n "$TAG" ] || { echo "cannot derive TAG (not a git repo?); pass it explicitly" >&2; exit 2; }
+[[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] \
+  || { echo "precondition: TAG is not a valid Docker image tag" >&2; exit 2; }
 if [ "$STAGING_ONLY" = "1" ] && [ "$SKIP_STAGING" = "1" ]; then
   echo "precondition: --staging-only conflicts with --skip-staging (nothing would run)" >&2; exit 2
 fi
@@ -44,6 +46,14 @@ if [ "$ALLOW_DIRTY" != "1" ] && [ -n "$(git status --porcelain 2>/dev/null)" ]; 
 fi
 grep -qE '^IMAGE_TAG=' .env 2>/dev/null \
   || { echo "precondition: .env missing IMAGE_TAG line" >&2; exit 2; }
+# Fail before the expensive build/rollout when the newly enforced production
+# account mail contract is absent from an older host configuration.
+(set -a; . ./.env; set +a
+ if [ "${ENV:-dev}" = "prod" ]; then
+   for key in SMTP_HOST SMTP_USER SMTP_PASS SMTP_FROM; do
+     [ -n "${!key:-}" ] || { echo "precondition: prod .env missing $key" >&2; exit 2; }
+   done
+ fi) || exit $?
 # staging-only never touches prod, so the "prod stack running" gate doesn't apply.
 if [ "$FIRST_DEPLOY" != "1" ] && [ "$STAGING_ONLY" != "1" ]; then
   RUNNING=$($COMPOSE ps --status running -q 2>/dev/null || true)
@@ -65,14 +75,30 @@ if [ "$SKIP_STAGING" = "1" ]; then
   echo "OPS_STEP staging_gate SKIP explicitly skipped (treat run as confirm_required)"
 else
   [ -f .env.staging ] || step_fail staging_gate ".env.staging missing"
+  grep -qE '^IMAGE_TAG=' .env.staging \
+    || step_fail staging_gate ".env.staging missing IMAGE_TAG line"
   STAGING_TAG_FILE=.env.staging
   # point staging at the candidate tag, raise it, run the goldline gate
   sed -i.bak "s/^IMAGE_TAG=.*/IMAGE_TAG=$TAG/" "$STAGING_TAG_FILE" || step_fail staging_gate "cannot set staging IMAGE_TAG"
   docker compose -p windborne-staging \
     -f deploy/docker-compose.yml -f deploy/compose.staging.yml \
     --env-file .env.staging up -d || step_fail staging_gate "staging up failed"
-  scripts/staging_goldline.sh && step_ok staging_gate "GL all green" \
+  # Compose's --env-file only supplies interpolation; it does not export the
+  # goldline inputs to this shell. Keep them scoped to the gate subprocess.
+  (set -a; . ./.env.staging; set +a; scripts/staging_goldline.sh) \
+    && step_ok staging_gate "GL all green" \
     || step_fail staging_gate "goldline red - candidate rejected"
+fi
+
+# A green gate no longer needs the transient stack. Free its resources before
+# returning or touching production; a red gate exits above and retains it for
+# diagnosis while production remains untouched.
+if [ "$SKIP_STAGING" != "1" ]; then
+  docker compose -p windborne-staging \
+    -f deploy/docker-compose.yml -f deploy/compose.staging.yml \
+    --env-file .env.staging down \
+    && step_ok staging_cleanup "transient stack stopped" \
+    || step_fail staging_cleanup "cannot stop transient staging stack"
 fi
 
 # 预发布按钮在此停:候选版本已在 staging 验过金线,正式分毫未动。
@@ -92,10 +118,10 @@ step_ok set_tag "prev=$OLD_TAG new=$TAG"
 $COMPOSE up -d && step_ok rollout || step_fail rollout "compose up failed (consider rollback.sh)"
 
 # --- 6 verify ----------------------------------------------------------------
-SERVICES="gateway account commerce payment entitlement nailforge-control admin forge-worker"
-DEADLINE=$((SECONDS + 120))
+SERVICES="web gateway account commerce payment entitlement nailforge-control admin forge-worker postgres nats minio prometheus grafana alertmanager"
 for svc in $SERVICES; do
   ok=0
+  DEADLINE=$((SECONDS + 120))
   while [ $SECONDS -lt $DEADLINE ]; do
     HEALTH=$($COMPOSE ps --format '{{.Service}} {{.Health}}' 2>/dev/null | awk -v s="$svc" '$1==s {print $2}')
     if [ "$HEALTH" = "healthy" ]; then ok=1; break; fi
@@ -103,7 +129,12 @@ for svc in $SERVICES; do
   done
   [ "$ok" = "1" ] || step_fail verify "$svc not healthy within window - run scripts/rollback.sh"
 done
-step_ok verify "all services healthy"
+
+# front-proxy intentionally has no container healthcheck; still require it to
+# be running so a green backend cannot mask a dead public edge.
+EDGE_STATE=$($COMPOSE ps --status running --services 2>/dev/null | awk '$0=="front-proxy" {print $0}')
+[ "$EDGE_STATE" = "front-proxy" ] || step_fail verify "front-proxy not running"
+step_ok verify "all gated services healthy; front-proxy running"
 
 # --- 7 mcp_release (best-effort) --------------------------------------------
 # Cross-compile + publish the windborne-mcp client binaries to MinIO so the

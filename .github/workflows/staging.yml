@@ -11,9 +11,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 版本（git tag/分支/sha）—— 要在预发布验证的版本
+        description: 版本（main 历史中的完整 40 位 commit SHA）
         required: true
-        default: main
       teardown:
         description: 勾选 = 只拆 staging（用完即 down），忽略 version
         type: boolean
@@ -32,13 +31,41 @@ jobs:
     environment: production
     timeout-minutes: 60
     steps:
+      - name: require workflow dispatched from main
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          [ "$WORKFLOW_REF" = "refs/heads/main" ] || {
+            echo "部署 workflow 必须从 main 触发" >&2
+            exit 1
+          }
+
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.version }}
+          ref: main
+          fetch-depth: 0
 
-      - name: resolve version sha
+      - name: validate reviewed version and checkout
         id: ver
-        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9a-fA-F]{40}$ ]] || {
+            echo "version 必须是完整 40 位 commit SHA" >&2
+            exit 1
+          }
+          git cat-file -e "$VERSION^{commit}" 2>/dev/null || {
+            echo "commit 不存在于 main checkout" >&2
+            exit 1
+          }
+          git merge-base --is-ancestor "$VERSION" origin/main || {
+            echo "拒绝部署：version 尚未通过 PR 合入 main" >&2
+            exit 1
+          }
+          SHA=$(git rev-parse "$VERSION^{commit}")
+          git checkout --detach "$SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHA:0:12}" >> "$GITHUB_OUTPUT"
 
       - name: setup ssh
         run: |
@@ -76,10 +103,10 @@ jobs:
       - name: pre-release on staging (goldline, prod untouched)
         if: ${{ !inputs.teardown }}
         run: |
-          echo "::notice::预发布版本 ${{ inputs.version }} (sha=${{ steps.ver.outputs.sha }}) → staging 金线"
+          echo "::notice::预发布已审查版本 ${{ steps.ver.outputs.sha }} → staging 金线"
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="$STRICT_OPT" \
               -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
               "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
               "set -euo pipefail
                cd '${{ secrets.PROD_APP_DIR }}'
-               scripts/release.sh '${{ steps.ver.outputs.sha }}' --skip-ci --staging-only --allow-dirty"
+               scripts/release.sh '${{ steps.ver.outputs.short_sha }}' --skip-ci --staging-only --allow-dirty"

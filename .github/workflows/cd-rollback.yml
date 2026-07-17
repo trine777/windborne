@@ -30,10 +30,21 @@ jobs:
     environment: production
     timeout-minutes: 20
     steps:
+      - name: require workflow dispatched from main
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          [ "$WORKFLOW_REF" = "refs/heads/main" ] || {
+            echo "回滚 workflow 必须从 main 触发" >&2
+            exit 1
+          }
+
       # Free 私库无 required reviewers——确认输入即替代闸，误触发零成本失败
       - name: confirm gate
+        env:
+          CONFIRM: ${{ inputs.confirm }}
         run: |
-          if [ "${{ github.event.inputs.confirm }}" != "ROLLBACK" ]; then
+          if [ "$CONFIRM" != "ROLLBACK" ]; then
             echo "confirm 输入不是 ROLLBACK，拒绝执行（误触发保护）" >&2
             exit 1
           fi
@@ -52,11 +63,17 @@ jobs:
           fi
 
       - name: rollback on production host
+        env:
+          ROLLBACK_TAG: ${{ inputs.tag }}
         run: |
+          if [ -n "$ROLLBACK_TAG" ] && ! [[ "$ROLLBACK_TAG" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "tag 必须是 7–40 位小写十六进制 commit SHA" >&2
+            exit 1
+          fi
           ssh -i ~/.ssh/deploy_key \
               -o StrictHostKeyChecking="$STRICT_OPT" \
               -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
               "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
               "set -euo pipefail
                cd '${{ secrets.PROD_APP_DIR }}'
-               scripts/rollback.sh ${{ inputs.tag }}"
+               scripts/rollback.sh '$ROLLBACK_TAG'"

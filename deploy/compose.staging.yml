@@ -43,6 +43,12 @@ services:
     volumes: !override
       - ./observability/alertmanager/alertmanager.staging.yml:/etc/alertmanager/alertmanager.tmpl.yml:ro
 
+  # Goldline exercises the FTS fallback and does not need the ~2.3 GB BGE-M3
+  # model. Opt in manually with `--profile staging-embedding` when testing the
+  # semantic path; keeping it off protects the colocated 4C8G production host.
+  embedding:
+    profiles: ["staging-embedding"]
+
   # Every Go service loads its secrets from .env.staging instead of prod .env.
   gateway:           { <<: *staging-env-file }
   account:           { <<: *staging-env-file }
