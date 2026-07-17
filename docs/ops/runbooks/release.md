@@ -15,21 +15,21 @@ risk: medium
 
 地址：**https://github.com/trine777/windborne/actions**（按钮在左栏，须工作流文件已在 main）。
 
-**版本模型**：版本 = git ref（**建议打 tag `vX.Y.Z`**）；镜像 tag = 该版本的**短 sha**（不可变、可追溯）。
+**版本模型**：Actions 的 `version` 只接受已经通过 PR 合入 `main` 的**完整 40 位 commit SHA**；镜像 tag = 该提交的 12 位短 SHA（不可变、可追溯）。工作流自身也必须从 `main` 触发，拒绝任意分支代码进入部署链。
 **核心保证**：预发布按钮验证的那一版 sha，**就是**发布按钮晋级正式的那一版 sha —— 两按钮共用同一条 `release.sh` 带闸流水线。
 
 | 动作 | 入口 | 填什么 | 效果 |
 |---|---|---|---|
-| **预发布** | Actions → **预发布 (pre-release)** | `version`（tag/分支/sha） | 构建该版本 → staging 跑 GL-1..5 金线，**正式不动**（`release.sh --staging-only`）。勾 `teardown`=只拆 staging |
+| **预发布** | Actions → **预发布 (pre-release)** | `version`（main 历史中的完整 40 位 SHA） | 构建该版本 → staging 跑 GL-1..5 金线，成功后自动拆 staging，**正式不动**（`release.sh --staging-only`）。勾 `teardown`=只拆 staging |
 | **发布** | Actions → **发布 (release)** | `version` + `confirm=DEPLOY` | 同版本经 staging 金线闸 → set_tag（存上一版）→ rollout 正式 → verify |
 | **回滚** | Actions → **cd-rollback** | `confirm=ROLLBACK`（留空 tag=退上一版） | 退回 `.env.image_tag.prev` 的版本 |
 | **看版本** | 生产机 `make versions` | — | 正式/上一版(回滚目标)/预发布 各自 IMAGE_TAG + 正式实跑镜像 + git HEAD |
 
 **典型流程**：
 ```bash
-git tag v0.2.1 && git push --tags          # 1. 打版本 tag
-# 2. Actions → 预发布 (pre-release) → version=v0.2.1 → 看金线全绿
-# 3. Actions → 发布 (release) → version=v0.2.1 + confirm=DEPLOY
+SHA=$(git rev-parse origin/main)            # 1. 取已合入 main 的完整 SHA
+# 2. Actions → 预发布 (pre-release) → version=$SHA → 看金线全绿
+# 3. Actions → 发布 (release) → version=$SHA + confirm=DEPLOY
 # 4.（如异常）Actions → cd-rollback → confirm=ROLLBACK
 ```
 GitHub 不可用时全部等价于生产机 SSH 手跑：预发布 `scripts/release.sh <sha> --staging-only`、发布 `scripts/release.sh <sha>`、回滚 `scripts/rollback.sh`。预发布环境用法详见 `staging.md`。
@@ -56,10 +56,10 @@ GitHub 不可用时全部等价于生产机 SSH 手跑：预发布 `scripts/rele
 2. `build` — `make release TAG=<tag>`；FAIL → 终止，无副作用。
 3. `staging_gate` — 滚 staging + `scripts/staging_goldline.sh`（GL-1..5）；FAIL → 终止（候选 tag 不准入生产）。
    仅当显式 `--skip-staging` 时跳过（输出 `OPS_STEP staging_gate SKIP`），此时整次发布按 confirm_required 处理。
-   **`--staging-only`（预发布按钮）在此停**：验完金线即 `OPS_RESULT OK staging-only` 退出，不执行 4-6 步，正式分毫未动。
+   所有退出路径（全绿、失败、取消）均自动 `staging_cleanup`，避免同机资源挤压。**`--staging-only`（预发布按钮）随后停止**：不执行 4-6 步，正式分毫未动。
 4. `set_tag` — `.env` 的 IMAGE_TAG 写为 `<tag>`，旧值存 `.env.image_tag.prev`（回滚读这里）。
 5. `rollout` — `docker compose up -d`（逐容器滚动替换，单服务停机窗秒级）。
-6. `verify` — 全部 windborne 服务 healthz 轮询（≤120s）+ gateway `/metrics` 抓取一轮非空。
+6. `verify` — 应用、web、Postgres、NATS、MinIO 逐服务最多轮询 120s；再通过 origin TLS 实请求 `/` 与固定种子商品读取（覆盖 gateway → commerce → PostgreSQL）。可观测组件异常记 WARN 并升级，不触发健康应用的回滚循环。
    FAIL → **立即按 `rollback.md` 执行**（回 `.env.image_tag.prev` 的 tag）。
 
 ## Verify
