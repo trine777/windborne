@@ -21,6 +21,8 @@ const (
 	OutboxPollInterval = 200 * time.Millisecond
 	OutboxBatchSize    = 100
 	OutboxRetention    = 7 * 24 * time.Hour
+	OutboxCleanupEvery = time.Hour
+	OutboxCleanupBatch = 1000
 	OutboxRetryInitial = time.Second
 	OutboxRetryMax     = 30 * time.Second
 )

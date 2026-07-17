@@ -81,7 +81,11 @@ func (p *Pipeline) Distill(ctx context.Context, req DistillRequest) (DistillResu
 	if err != nil {
 		return DistillResult{}, fmt.Errorf("distill llm call: %w", err)
 	}
-	p.Metrics.LLMUsage("distill", resp.Usage, costUSD(resp.Usage))
+	model := resp.Model
+	if model == "" {
+		model = p.Cfg.Model
+	}
+	p.Metrics.LLMUsage("distill", resp.Usage, costUSD(model, resp.Usage))
 
 	var out struct {
 		Title       string   `json:"title"`

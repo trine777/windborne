@@ -37,24 +37,18 @@ type FeedbackNotifier interface {
 // system alerts are different channels.
 type DiscordNotifier struct {
 	webhookURL string
-	opsURL     string // pointer back to the ops console, for triage
 	client     *http.Client
 	logger     *slog.Logger
 }
 
 // NewDiscordNotifier builds a notifier. An empty webhookURL yields a
 // notifier whose Notify is a logged no-op (dormant state).
-func NewDiscordNotifier(webhookURL, publicBaseURL string, logger *slog.Logger) *DiscordNotifier {
+func NewDiscordNotifier(webhookURL, _ string, logger *slog.Logger) *DiscordNotifier {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	opsURL := strings.TrimRight(strings.TrimSpace(publicBaseURL), "/")
-	if opsURL != "" {
-		opsURL += "/ops"
-	}
 	return &DiscordNotifier{
 		webhookURL: strings.TrimSpace(webhookURL),
-		opsURL:     opsURL,
 		client:     &http.Client{Timeout: discordTimeout},
 		logger:     logger,
 	}
@@ -132,8 +126,8 @@ func (d *DiscordNotifier) post(ctx context.Context, raw []byte) error {
 }
 
 // formatContent renders the operator-facing summary. Account id and
-// contact are masked (this channel is less trusted than the ops
-// console); the body is clipped; the whole string is capped at the
+// contact are masked (this channel is less trusted than the internal
+// admin API); the body is clipped; the whole string is capped at the
 // Discord 2000-rune ceiling as a final guard.
 func (d *DiscordNotifier) formatContent(fb Feedback) string {
 	var b strings.Builder
@@ -144,9 +138,7 @@ func (d *DiscordNotifier) formatContent(fb Feedback) string {
 	}
 	fmt.Fprintf(&b, "用户: %s · %s\n", maskAccount(fb.AccountID), fb.CreatedAt.UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "反馈ID: %s\n", fb.ID)
-	if d.opsURL != "" {
-		fmt.Fprintf(&b, "请在 ops 后台处理: %s", d.opsURL)
-	}
+	fmt.Fprint(&b, "请通过 SSH / internal admin API 处理")
 	return clipRunes(b.String(), discordMaxContent)
 }
 

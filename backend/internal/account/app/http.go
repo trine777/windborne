@@ -44,14 +44,15 @@ func (s *Server) Install(mux *http.ServeMux) {
 	// §7.2 linkIdentity downstream (gateway BFF POST /me/profile/identities)
 	mux.HandleFunc("POST /v1/profile/identities", s.bindIdentity)
 
-	// §1.2 wallet
-	mux.HandleFunc("POST /v1/wallet/reserve", s.reservePaid)
-	mux.HandleFunc("POST /v1/wallet/reserve-free", s.reserveFree)
-	mux.HandleFunc("POST /v1/wallet/commit", s.commitPaid)
-	mux.HandleFunc("POST /v1/wallet/commit-free", s.commitFree)
-	mux.HandleFunc("POST /v1/wallet/release", s.releasePaid)
-	mux.HandleFunc("POST /v1/wallet/release-free", s.releaseFree)
-	mux.HandleFunc("POST /v1/wallet/credit", s.credit)
+	// §1.2 wallet. Settlement mutations are internal-only: the shared
+	// service guard requires X-Internal-Token for every path below.
+	mux.HandleFunc("POST /internal/wallet/reserve", s.reservePaid)
+	mux.HandleFunc("POST /internal/wallet/reserve-free", s.reserveFree)
+	mux.HandleFunc("POST /internal/wallet/commit", s.commitPaid)
+	mux.HandleFunc("POST /internal/wallet/commit-free", s.commitFree)
+	mux.HandleFunc("POST /internal/wallet/release", s.releasePaid)
+	mux.HandleFunc("POST /internal/wallet/release-free", s.releaseFree)
+	mux.HandleFunc("POST /internal/wallet/credit", s.credit)
 	mux.HandleFunc("GET /v1/wallet/balance", s.balance)
 	mux.HandleFunc("GET /internal/ledger", s.ledger)
 

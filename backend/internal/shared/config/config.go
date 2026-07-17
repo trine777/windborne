@@ -118,26 +118,26 @@ type Config struct {
 	EmbeddingDim   int
 
 	// Nailforge control plane.
-	ForgeTokenBudget            int
-	FreeForgeTokenBudget        int
-	AtomMaxTokens               int
-	TokenGateBaseTokens         int
-	TokenGateInputFactor        int
-	IntentMaxChars              int
-	MaxReforge                  int
-	MaterialLimit               int
-	AutoAdjustMax               int
-	GranularityLintEnabled      bool
-	FireAtomicEnabled           bool // 火升级:多步原子 fire(不一次喷)
-	FirePlanRetry               int  // fire 原子计划自重规划上限
-	DagLintEnabled              bool // 火升级第3层:dag.yaml 可执行 composition 确定性 lint
+	ForgeTokenBudget       int
+	FreeForgeTokenBudget   int
+	AtomMaxTokens          int
+	TokenGateBaseTokens    int
+	TokenGateInputFactor   int
+	IntentMaxChars         int
+	MaxReforge             int
+	MaterialLimit          int
+	AutoAdjustMax          int
+	GranularityLintEnabled bool
+	FireAtomicEnabled      bool // 火升级:多步原子 fire(不一次喷)
+	FirePlanRetry          int  // fire 原子计划自重规划上限
+	DagLintEnabled         bool // 火升级第3层:dag.yaml 可执行 composition 确定性 lint
 	// Decomposition tier billing + selection gate (forge_order_loop_spec
 	// §13.4). DecompEnabled gates the whole feature (false = legacy single
 	// 500 forge, no gate). DecompPackagesPerUnit packages map to one 500
 	// reservation unit; DecompMaxUnits caps the tier (3 = 1500 ceiling).
-	DecompEnabled          bool
-	DecompPackagesPerUnit  int
-	DecompMaxUnits         int
+	DecompEnabled               bool
+	DecompPackagesPerUnit       int
+	DecompMaxUnits              int
 	EngraveGrace                time.Duration
 	AcceptDeadline              time.Duration
 	QueueDeadline               time.Duration
@@ -342,9 +342,12 @@ func missingRequired(cfg Config) []string {
 	case ServiceAccount:
 		need("DATABASE_URL", cfg.DatabaseURL)
 		need("ACCOUNT_JWT_PRIVATE_KEY", cfg.AccountJWTPrivateKey)
-		// SMTP is a launch P0 but no longer a process-start hard gate:
-		// registration verification returns EmailUnavailable when the
-		// mailer is disabled; password forgot keeps anti-enumeration 200.
+		if cfg.Env == "prod" {
+			need("SMTP_HOST", cfg.SMTPHost)
+			need("SMTP_USER", cfg.SMTPUser)
+			need("SMTP_PASS", cfg.SMTPPass)
+			need("SMTP_FROM", cfg.SMTPFrom)
+		}
 	case ServiceCommerce, ServiceEntitlement, ServiceNailforge:
 		need("DATABASE_URL", cfg.DatabaseURL)
 	case ServicePayment:

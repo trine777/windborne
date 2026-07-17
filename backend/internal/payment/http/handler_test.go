@@ -124,6 +124,39 @@ func TestCreateIntentIsIdempotentByOrderNo(t *testing.T) {
 	}
 }
 
+func TestInternalIntentReadRequiresTokenAndReturnsContract(t *testing.T) {
+	f := newFixture(t)
+	intent := f.createIntent(t, `{"order_no":"ORD-READ","expected_amount":"8.50","provider":"wechat_vmq"}`)
+	path := "/internal/intents/" + intent.IntentID
+
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("read without internal token status = %d, want 403", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("X-Internal-Token", "secret")
+	rec = httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode intent read: %v", err)
+	}
+	if got["intent_id"] != intent.IntentID || got["order_no"] != "ORD-READ" ||
+		got["state"] != domain.IntentStateProcessing || got["expected_amount"] != "8.50" {
+		t.Fatalf("intent read = %#v", got)
+	}
+	for _, forbidden := range []string{"raw_event_hash", "webhook_attempts", "reviewed_at", "amount_lock"} {
+		if _, ok := got[forbidden]; ok {
+			t.Fatalf("internal contract leaked ops field %q: %#v", forbidden, got)
+		}
+	}
+}
+
 func TestWechatWebhookLiteralSuccessSettlesIntent(t *testing.T) {
 	f := newFixture(t)
 	intent := f.createIntent(t, `{"order_no":"ORD-2","expected_amount":"8.50","provider":"wechat_vmq"}`)

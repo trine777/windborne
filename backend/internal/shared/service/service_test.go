@@ -32,7 +32,7 @@ func TestRunStartupUsesOpsOrderForStatefulServices(t *testing.T) {
 			return nil
 		}
 	}
-	err := RunStartup(context.Background(), config.Config{Service: config.ServiceAccount}, StartupHooks{
+	err := RunStartup(context.Background(), config.Config{Service: config.ServiceAccount, MigrateOnStart: true}, StartupHooks{
 		PingDB:          appendStep("ping database"),
 		MigrateUp:       appendStep("migrate up"),
 		ConnectNATS:     appendStep("connect nats"),
@@ -43,6 +43,30 @@ func TestRunStartupUsesOpsOrderForStatefulServices(t *testing.T) {
 		t.Fatalf("RunStartup: %v", err)
 	}
 	want := []string{"ping database", "migrate up", "connect nats", "ensure jetstream", "start background workers"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("startup order = %#v, want %#v", got, want)
+	}
+}
+
+func TestRunStartupSkipsMigrationWhenDisabled(t *testing.T) {
+	var got []string
+	appendStep := func(name string) func(context.Context, config.Config) error {
+		return func(context.Context, config.Config) error {
+			got = append(got, name)
+			return nil
+		}
+	}
+	err := RunStartup(context.Background(), config.Config{Service: config.ServiceAccount, MigrateOnStart: false}, StartupHooks{
+		PingDB:          appendStep("ping database"),
+		MigrateUp:       func(context.Context, config.Config) error { return errors.New("must not run") },
+		ConnectNATS:     appendStep("connect nats"),
+		EnsureJetStream: appendStep("ensure jetstream"),
+		StartBackground: appendStep("start background workers"),
+	})
+	if err != nil {
+		t.Fatalf("RunStartup: %v", err)
+	}
+	want := []string{"ping database", "connect nats", "ensure jetstream", "start background workers"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("startup order = %#v, want %#v", got, want)
 	}

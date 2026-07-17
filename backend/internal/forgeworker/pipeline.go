@@ -14,13 +14,23 @@ import (
 	"github.com/windborne/backend/internal/shared/objectstore"
 )
 
-// DeepSeek price card (USD per 1M tokens), used for cost_usd accounting.
-const (
-	priceInputPerM    = 0.27
-	priceInputHitPerM = 0.027 // prompt-cache hit input
-	priceOutputPerM   = 1.10
-	priceCardAsOf     = "2026-06-01"
-)
+// DeepSeek V4 price cards (USD per 1M tokens), used for cost_usd
+// accounting. Keep these model-aware: Flash and Pro differ materially.
+const priceCardAsOf = "2026-07-16"
+
+type modelPriceCard struct {
+	inputMissPerM float64
+	inputHitPerM  float64
+	outputPerM    float64
+}
+
+var deepSeekPriceCards = map[string]modelPriceCard{
+	"deepseek-v4-flash": {inputMissPerM: 0.14, inputHitPerM: 0.0028, outputPerM: 0.28},
+	"deepseek-v4-pro":   {inputMissPerM: 0.435, inputHitPerM: 0.003625, outputPerM: 0.87},
+	// Legacy aliases point to V4 Flash until their 2026-07-24 retirement.
+	"deepseek-chat":     {inputMissPerM: 0.14, inputHitPerM: 0.0028, outputPerM: 0.28},
+	"deepseek-reasoner": {inputMissPerM: 0.14, inputHitPerM: 0.0028, outputPerM: 0.28},
+}
 
 type PipelineConfig struct {
 	Model                string
@@ -802,7 +812,11 @@ func (p *Pipeline) llmCall(ctx context.Context, r *run, node, phase string, mess
 			Summary: map[string]any{"error": err.Error()}})
 		return "", nil, err
 	}
-	cost := costUSD(resp.Usage)
+	model := resp.Model
+	if model == "" {
+		model = p.Cfg.Model
+	}
+	cost := costUSD(model, resp.Usage)
 	r.tokensSpent += resp.Usage.Total()
 	r.budgetSpent += resp.Usage.Billable()
 	r.costUSD += cost
@@ -813,8 +827,9 @@ func (p *Pipeline) llmCall(ctx context.Context, r *run, node, phase string, mess
 		CompletionTokens:      resp.Usage.CompletionTokens,
 		PromptCacheHitTokens:  resp.Usage.PromptCacheHitTokens,
 		PromptCacheMissTokens: resp.Usage.PromptCacheMissTokens,
-		Model:                 resp.Model,
+		Model:                 model,
 		CostUSD:               cost,
+		PriceCardAsOf:         priceCardAsOf,
 	}, nil
 }
 
@@ -1019,15 +1034,21 @@ func (p *Pipeline) putObject(ctx context.Context, r *run, file string, body []by
 	return p.Store.Put(ctx, p.objectKey(r, file), body, packageContentType(file))
 }
 
-func costUSD(u Usage) float64 {
+func costUSD(model string, u Usage) float64 {
+	card, ok := deepSeekPriceCards[model]
+	if !ok {
+		// Unknown model cost must not silently look cheap. Pro is the
+		// conservative supported-card fallback until the card is updated.
+		card = deepSeekPriceCards["deepseek-v4-pro"]
+	}
 	hit := u.PromptCacheHitTokens
 	if hit > u.PromptTokens {
 		hit = u.PromptTokens
 	}
 	miss := u.PromptTokens - hit
-	return float64(miss)*priceInputPerM/1e6 +
-		float64(hit)*priceInputHitPerM/1e6 +
-		float64(u.CompletionTokens)*priceOutputPerM/1e6
+	return float64(miss)*card.inputMissPerM/1e6 +
+		float64(hit)*card.inputHitPerM/1e6 +
+		float64(u.CompletionTokens)*card.outputPerM/1e6
 }
 
 // unfence strips a wrapping markdown code fence (```json ... ```) that

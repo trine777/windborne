@@ -109,7 +109,7 @@ func (s *WalletService) ReservePaid(ctx context.Context, accountID string, amoun
 	})
 	switch {
 	case err == nil && replayed:
-		s.metrics.IdempotentReplay("/v1/wallet/reserve")
+		s.metrics.IdempotentReplay("/internal/wallet/reserve")
 	case err == nil:
 		s.metrics.Reservations.WithLabelValues("paid", "reserved").Inc()
 		s.logWalletTransition("reserve", res)
@@ -174,7 +174,7 @@ func (s *WalletService) ReserveFree(ctx context.Context, accountID, refNo string
 	})
 	switch {
 	case err == nil && replayed:
-		s.metrics.IdempotentReplay("/v1/wallet/reserve-free")
+		s.metrics.IdempotentReplay("/internal/wallet/reserve-free")
 	case err == nil:
 		s.metrics.Reservations.WithLabelValues("free", "reserved").Inc()
 		s.logWalletTransition("reserve", res)
@@ -249,7 +249,7 @@ func (s *WalletService) Commit(ctx context.Context, reservationID string, wantKi
 	kind := string(wantKind)
 	switch {
 	case err == nil && replayed:
-		s.metrics.IdempotentReplay("/v1/wallet/commit")
+		s.metrics.IdempotentReplay("/internal/wallet/commit")
 	case err == nil:
 		s.metrics.Commits.WithLabelValues(kind, "committed").Inc()
 		s.logWalletTransition("commit", res)
@@ -315,7 +315,7 @@ func (s *WalletService) Release(ctx context.Context, reservationID string, wantK
 	})
 	switch {
 	case err == nil && replayed:
-		s.metrics.IdempotentReplay("/v1/wallet/release")
+		s.metrics.IdempotentReplay("/internal/wallet/release")
 	case err == nil:
 		s.metrics.Releases.WithLabelValues(string(res.Kind), metricCause).Inc()
 		s.logWalletTransition("release", res)
@@ -376,7 +376,7 @@ func (s *WalletService) Credit(ctx context.Context, accountID string, amount int
 	})
 	switch {
 	case err == nil && replayed:
-		s.metrics.IdempotentReplay("/v1/wallet/credit")
+		s.metrics.IdempotentReplay("/internal/wallet/credit")
 	case err == nil:
 		s.metrics.CreditTotal.Inc()
 	}

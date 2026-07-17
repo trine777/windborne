@@ -19,8 +19,9 @@ type OutboxRow struct {
 }
 
 type OutboxStore interface {
-	FetchUnsent(ctx context.Context, limit int) ([]OutboxRow, error)
+	FetchUnsent(ctx context.Context, limit int, excludeAggregates []string) ([]OutboxRow, error)
 	MarkSent(ctx context.Context, id string) error
+	DeleteSentBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 }
 
 type DeadEvent struct {

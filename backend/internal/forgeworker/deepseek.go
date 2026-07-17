@@ -50,7 +50,7 @@ const cacheHitDiscount = 10
 
 // Billable weighs usage for the R4 L1 cumulative budget ("真实成本保护").
 // The resident Tier0 prefix (~54k tokens) is a prompt-cache hit on every
-// call after the first; counting hits at full weight turns the 400k
+// call after the first; counting hits at full weight turns the token
 // FORGE_TOKEN_BUDGET into a ~7-call counter (observed busting a single
 // 2-reforge real forge on 2026-06-12), so cache hits count at the price
 // ratio instead.

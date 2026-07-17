@@ -48,9 +48,11 @@ func main() {
 	}
 	defer pool.Close()
 
-	if err := migraterunner.Up(cfg.DatabaseURL, "admin"); err != nil {
-		logger.Error("migrate up failed", slog.String("error", err.Error()))
-		os.Exit(1)
+	if cfg.MigrateOnStart {
+		if err := migraterunner.Up(cfg.DatabaseURL, "admin"); err != nil {
+			logger.Error("migrate up failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
 	}
 
 	reg := metrics.NewRegistry(string(config.ServiceAdmin))

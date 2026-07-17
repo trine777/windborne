@@ -72,7 +72,7 @@ func TestDiscordNotifierSendsPayload(t *testing.T) {
 		"新用户反馈 [bug]",
 		"结算页点击支付后白屏",
 		"反馈ID: fb-abc-123",
-		"https://windborneos.com/ops",
+		"SSH / internal admin API",
 		"2026-06-14T06:19:00Z",
 	} {
 		if !strings.Contains(content, want) {

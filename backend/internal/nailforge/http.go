@@ -23,12 +23,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/forge", h.createForge)
 	mux.HandleFunc("GET /v1/forge/{id}", h.getForge)
 	mux.HandleFunc("POST /v1/forge/{id}/abandon", h.abandonForge)
-	// Intent clarification, now routed (forge-0008 §B). SSE stream stays P1.
+	// Intent clarification, now routed (forge-0008 §B). SSE remains
+	// deferred and is intentionally not registered until implemented.
 	mux.HandleFunc("POST /v1/forge/{id}/clarify", h.answerClarify)
 	// Decomposition selection gate (forge_order_loop_spec §13.4): the owner
 	// resolves the tier (continue) or trims a subset before charged forging.
 	mux.HandleFunc("POST /v1/forge/{id}/decomposition", h.decideDecomposition)
-	mux.HandleFunc("GET /v1/forge/{id}/stream", h.notRoutedP1)
 	// Forge intake attachments (forge-0008 §A): upload/list/delete are
 	// keyed by draft_id and owned by the JWT subject.
 	mux.HandleFunc("POST /v1/forge/attachments", h.uploadAttachment)
@@ -126,10 +126,6 @@ func (h *Handler) abandonForge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.JSON(w, http.StatusOK, map[string]string{"status": job.Status})
-}
-
-func (h *Handler) notRoutedP1(w http.ResponseWriter, _ *http.Request) {
-	httpapi.Error(w, http.StatusNotFound, httpapi.CodeErrNotFound, "endpoint is registered for P1 and not routed in v0.2")
 }
 
 // ---- intake: attachments (forge-0008 §A) ----

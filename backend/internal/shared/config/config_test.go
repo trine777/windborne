@@ -74,25 +74,20 @@ func TestLoadUsesSpecDefaults(t *testing.T) {
 	}
 }
 
-// S11.2/S11.3: SMTP is launch P0, but missing SMTP must not prevent the
-// account process from starting; registration verification fails closed at
-// request time with EmailUnavailable.
-func TestLoadAllowsMissingSMTPInProdAccount(t *testing.T) {
+// S11.2/S11.3: production account must not report healthy while the
+// registration and password-recovery mail channel is unavailable.
+func TestLoadRequiresSMTPInProdAccount(t *testing.T) {
 	t.Setenv("ENV", "prod")
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("INTERNAL_TOKEN", "dev-token")
 	t.Setenv("ACCOUNT_JWT_PRIVATE_KEY", "test-key")
-	cfg, err := Load(ServiceAccount)
-	if err != nil {
-		t.Fatalf("Load account without SMTP: %v", err)
-	}
-	if cfg.SMTPHost != "" || cfg.SMTPUser != "" || cfg.SMTPPass != "" {
-		t.Fatalf("SMTP fields = host:%q user:%q pass:%q, want empty", cfg.SMTPHost, cfg.SMTPUser, cfg.SMTPPass)
+	if _, err := Load(ServiceAccount); err == nil {
+		t.Fatal("Load account without SMTP returned nil error")
 	}
 	t.Setenv("SMTP_HOST", "smtp.example.com")
 	t.Setenv("SMTP_USER", "mailer@example.com")
 	t.Setenv("SMTP_PASS", "secret")
-	cfg, err = Load(ServiceAccount)
+	cfg, err := Load(ServiceAccount)
 	if err != nil {
 		t.Fatalf("Load account with SMTP: %v", err)
 	}
@@ -101,6 +96,21 @@ func TestLoadAllowsMissingSMTPInProdAccount(t *testing.T) {
 	}
 	if cfg.SMTPPort != 587 {
 		t.Fatalf("SMTPPort = %d, want 587", cfg.SMTPPort)
+	}
+}
+
+func TestLoadHonorsMigrateOnStartFalse(t *testing.T) {
+	t.Setenv("ENV", "dev")
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("INTERNAL_TOKEN", "dev-token")
+	t.Setenv("ACCOUNT_JWT_PRIVATE_KEY", "test-key")
+	t.Setenv("MIGRATE_ON_START", "false")
+	cfg, err := Load(ServiceAccount)
+	if err != nil {
+		t.Fatalf("Load account: %v", err)
+	}
+	if cfg.MigrateOnStart {
+		t.Fatal("MigrateOnStart = true, want false")
 	}
 }
 

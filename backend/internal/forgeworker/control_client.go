@@ -17,6 +17,7 @@ type Tokens struct {
 	PromptCacheMissTokens int     `json:"prompt_cache_miss_tokens,omitempty"`
 	Model                 string  `json:"model,omitempty"`
 	CostUSD               float64 `json:"cost_usd"`
+	PriceCardAsOf         string  `json:"price_card_as_of,omitempty"`
 }
 
 // SkillPayload is the engrave skill payload reported to the control plane.
