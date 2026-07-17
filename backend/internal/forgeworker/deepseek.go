@@ -50,7 +50,7 @@ const cacheHitDiscount = 10
 
 // Billable weighs usage for the R4 L1 cumulative budget ("真实成本保护").
 // The resident Tier0 prefix (~54k tokens) is a prompt-cache hit on every
-// call after the first; counting hits at full weight turns the 400k
+// call after the first; counting hits at full weight turns the token
 // FORGE_TOKEN_BUDGET into a ~7-call counter (observed busting a single
 // 2-reforge real forge on 2026-06-12), so cache hits count at the price
 // ratio instead.
@@ -132,7 +132,7 @@ func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 		// task contract + AGENTS.md operations context, sentinel-delimited.
 		skill := "# Mock Nail " + digest + "\n\n## Intent & Scope\nmock intent distilled from the brief.\n\n" +
 			"## Symbol & Term Legend\n(no theory symbols used)\n\n## Inputs & Outputs\nmock io.\n\n" +
-			"## Execution Steps\n1. mock step.\n\n## Acceptance Criteria\n- mock criterion.\n\n" +
+			"## Execution Steps\n1. mock step [構 · 無→構 · L·s·m].\n\n## Acceptance Criteria\n- mock criterion.\n\n" +
 			"## Failure Handling & Escalation\nmock handling.\n\n## Provenance\n[source: user intent]\n"
 		agents := "# Agent Operations Context " + digest + "\n\n## Context Probe\nmock probe: check inputs exist.\n\n" +
 			"## Situation Routing\n| situation | detection | action |\n|---|---|---|\n| first run | no prior output | run the steps |\n| re-run | output exists | verify then refresh |\n\n" +

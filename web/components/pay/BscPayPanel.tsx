@@ -21,11 +21,12 @@ import { bscUsdtPaymentUri, payBscUsdt, type BscPayStep } from "@/lib/wallet/bsc
 import { toast } from "@/lib/toast";
 import { SITE_CONTACT_MAILTO } from "@/lib/site";
 import { Button } from "@/components/ui/Button";
+import { useT } from "@/lib/i18n/provider";
 
-const STEP_LABEL: Record<BscPayStep, string> = {
-  connecting: "连接钱包中…",
-  switching: "切换到 BNB Smart Chain…",
-  sending: "请在钱包中确认转账…",
+const STEP_KEY: Record<BscPayStep, string> = {
+  connecting: "catalog.bscStepConnecting",
+  switching: "catalog.bscStepSwitching",
+  sending: "catalog.bscStepSending",
 };
 
 export function BscPayPanel({
@@ -35,6 +36,7 @@ export function BscPayPanel({
   payInfo: PayInfo;
   masked?: boolean;
 }) {
+  const t = useT();
   const address = payInfo.address ?? "";
   const [wallets, setWallets] = useState<DetectedWallet[]>([]);
   const [step, setStep] = useState<BscPayStep | null>(null);
@@ -54,10 +56,10 @@ export function BscPayPanel({
     try {
       const hash = await payBscUsdt(wallet.provider, address, payInfo.pay_amount, setStep);
       setTxHash(hash);
-      toast("info", "转账已提交,等待链上确认(约 45 秒)");
+      toast("info", t("catalog.bscTxSubmitted"));
     } catch (e) {
       if (!isUserRejected(e)) {
-        toast("error", "钱包支付未完成,可改用下方地址手动转账");
+        toast("error", t("catalog.bscPayFailed"));
       }
     } finally {
       setStep(null);
@@ -78,18 +80,18 @@ export function BscPayPanel({
               onClick={() => void pay(w)}
             >
               <Wallet size={14} aria-hidden />
-              {step ? STEP_LABEL[step] : `用 ${w.name} 直接支付`}
+              {step ? t(STEP_KEY[step]) : t("catalog.bscPayWith", { wallet: w.name })}
             </Button>
           ))}
           <p className="text-center text-xs text-[var(--ws-ink-soft)]">
-            将自动切换到 BNB Smart Chain 并按精确金额发起 USDT 转账
+            {t("catalog.bscAutoSwitchNote")}
           </p>
         </div>
       ) : null}
 
       {txHash ? (
         <p className="ws-mono break-all text-center text-xs text-[var(--ws-ink-soft)]">
-          已提交交易 {shortAddress(txHash)},入账后本页自动更新
+          {t("catalog.bscTxSubmittedHint", { tx: shortAddress(txHash) })}
         </p>
       ) : null}
 
@@ -100,33 +102,32 @@ export function BscPayPanel({
           size={180}
           bgColor="var(--ws-paper)"
           fgColor="var(--ws-navy)"
-          aria-label="BSC USDT 收款二维码"
+          aria-label={t("catalog.bscQrAria")}
         />
         <p className="ws-mono break-all text-center text-xs text-[var(--ws-ink)]">{address}</p>
         <button
           className="inline-flex items-center gap-1 text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
           onClick={() => {
             void navigator.clipboard.writeText(address);
-            toast("info", "已复制收款地址");
+            toast("info", t("catalog.bscCopiedAddress"));
           }}
         >
-          <Copy size={12} aria-hidden /> 复制地址
+          <Copy size={12} aria-hidden /> {t("catalog.bscCopyAddress")}
         </button>
         <p className="text-center text-xs text-[var(--ws-ink-soft)]">
-          仅支持 <span className="ws-mono">BNB Smart Chain(BEP-20)</span> 网络的
-          USDT——发错链无法自动入账;链上确认约 45 秒
+          {t("catalog.bscNetworkNote", { network: "BNB Smart Chain(BEP-20)" })}
         </p>
       </div>
 
       {masked ? (
         <div className="absolute inset-0 flex items-center justify-center rounded-[var(--ws-radius-md)] bg-[var(--ws-paper)]/90 p-4">
           <p className="text-center text-sm text-[var(--ws-ink-soft)]">
-            支付窗口已结束,请勿再付款;如已付款请
+            {t("catalog.payWindowEnded")}
             <a
               href={SITE_CONTACT_MAILTO}
               className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
             >
-              联系站主
+              {t("catalog.contactOwnerShort")}
             </a>
           </p>
         </div>

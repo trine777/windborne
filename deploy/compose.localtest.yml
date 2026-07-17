@@ -1,0 +1,291 @@
+# Long-lived local integration environment.
+#
+# Unlike compose.test.yml this stack keeps its Postgres, NATS and MinIO data.
+# It is standalone and reads only ../.env.localtest, never the production .env.
+
+x-logging: &localtest-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-go-service: &localtest-go-service
+  restart: unless-stopped
+  logging: *localtest-logging
+  networks: [internal]
+  env_file:
+    - ../.env.localtest
+  depends_on:
+    postgres:
+      condition: service_healthy
+    nats:
+      condition: service_healthy
+
+services:
+  front-proxy:
+    image: caddy:2
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [edge]
+    ports:
+      - "127.0.0.1:${LOCALTEST_EDGE_PORT:-18080}:80"
+    environment:
+      PUBLIC_HOST: ":80"
+      STORAGE_HOST: ":19080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      web:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  web:
+    image: windborne/web:localtest
+    build:
+      context: ../web
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [edge, internal]
+    environment:
+      ADMIN_API_BASE: http://admin:8087
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  gateway:
+    image: windborne/gateway:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: gateway
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [edge, internal]
+    env_file:
+      - ../.env.localtest
+    environment:
+      HTTP_ADDR: ":8080"
+    ports:
+      - "127.0.0.1:${LOCALTEST_GATEWAY_PORT:-18088}:8080"
+    depends_on:
+      account:
+        condition: service_healthy
+      commerce:
+        condition: service_healthy
+      payment:
+        condition: service_healthy
+      entitlement:
+        condition: service_healthy
+      nailforge-control:
+        condition: service_healthy
+
+  account:
+    <<: *localtest-go-service
+    image: windborne/account:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: account
+    environment:
+      HTTP_ADDR: ":8081"
+      DATABASE_URL: postgres://windborne:${POSTGRES_PASSWORD}@postgres:5432/account_db?sslmode=disable
+
+  commerce:
+    <<: *localtest-go-service
+    image: windborne/commerce:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: commerce
+    environment:
+      HTTP_ADDR: ":8082"
+      DATABASE_URL: postgres://windborne:${POSTGRES_PASSWORD}@postgres:5432/commerce_db?sslmode=disable
+
+  payment:
+    <<: *localtest-go-service
+    image: windborne/payment:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: payment
+    environment:
+      HTTP_ADDR: ":8083"
+      DATABASE_URL: postgres://windborne:${POSTGRES_PASSWORD}@postgres:5432/payment_db?sslmode=disable
+
+  entitlement:
+    <<: *localtest-go-service
+    image: windborne/entitlement:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: entitlement
+    environment:
+      HTTP_ADDR: ":8084"
+      DATABASE_URL: postgres://windborne:${POSTGRES_PASSWORD}@postgres:5432/entitlement_db?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  nailforge-control:
+    <<: *localtest-go-service
+    image: windborne/nailforge:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: nailforge
+    environment:
+      HTTP_ADDR: ":8085"
+      DATABASE_URL: postgres://windborne:${POSTGRES_PASSWORD}@postgres:5432/forge_db?sslmode=disable
+
+  forge-worker:
+    image: windborne/forge-worker:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: forge-worker
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [internal]
+    env_file:
+      - ../.env.localtest
+    environment:
+      HTTP_ADDR: ":8090"
+    depends_on:
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  admin:
+    <<: *localtest-go-service
+    image: windborne/admin:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: admin
+    environment:
+      HTTP_ADDR: ":8087"
+      DATABASE_URL: postgres://windborne:${POSTGRES_PASSWORD}@postgres:5432/admin_db?sslmode=disable
+    # edge supplies the Docker bridge gateway required by loopback publishing;
+    # the host bind remains 127.0.0.1-only.
+    networks: [internal, edge]
+    ports:
+      - "127.0.0.1:${LOCALTEST_ADMIN_PORT:-18091}:8087"
+
+  vmq-mock:
+    image: windborne/vmq-mock:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: vmq-mock
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [internal, edge]
+    environment:
+      HTTP_ADDR: ":18080"
+      VMQ_KEY: ${VMQ_KEY:-localtest-vmq-key}
+      PAYMENT_WEBHOOK_URL: http://payment:8083/webhooks/wechat
+    ports:
+      - "127.0.0.1:${LOCALTEST_VMQ_PORT:-18089}:18080"
+    # The shared Go image health command is implemented by production
+    # services, not these tiny mock binaries. Host health is checked by
+    # `make localtest-health` against their real /healthz endpoints.
+    healthcheck:
+      disable: true
+    depends_on:
+      payment:
+        condition: service_healthy
+
+  btcpay-mock:
+    image: windborne/btcpay-mock:localtest
+    build:
+      context: ../backend
+      args:
+        SERVICE: btcpay-mock
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [internal, edge]
+    environment:
+      HTTP_ADDR: ":18081"
+      BTCPAY_WEBHOOK_SECRET: ${BTCPAY_WEBHOOK_SECRET:-localtest-btcpay-webhook-secret}
+      PAYMENT_WEBHOOK_URL: http://payment:8083/webhooks/usdt
+    ports:
+      - "127.0.0.1:${LOCALTEST_BTCPAY_PORT:-18090}:18081"
+    healthcheck:
+      disable: true
+    depends_on:
+      payment:
+        condition: service_healthy
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [internal]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U windborne"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  nats:
+    image: nats:2-alpine
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [internal]
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  minio:
+    image: minio/minio
+    restart: unless-stopped
+    logging: *localtest-logging
+    networks: [internal, edge]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+      MINIO_SITE_REGION: us-east-1
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:${LOCALTEST_MINIO_PORT:-19000}:9000"
+      - "127.0.0.1:${LOCALTEST_MINIO_CONSOLE_PORT:-19001}:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+networks:
+  edge:
+  internal:
+    internal: true
+
+volumes:
+  caddy-data:
+  postgres-data:
+  nats-data:
+  minio-data:

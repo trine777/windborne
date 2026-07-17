@@ -20,11 +20,13 @@ import {
   stepDuration,
   stepNodeView,
 } from "@/lib/forge/timeline";
+import { useT } from "@/lib/i18n/provider";
 
 interface StepRow {
   key: string;
+  /** 节点名字典 key（forge 命名空间；渲染处经 t() 取词） */
   label: string;
-  /** 节点一句简述（细粒度节点表命中时有；粗粒度回落/合成行无） */
+  /** 节点一句简述字典 key（细粒度节点表命中时有；粗粒度回落/合成行无；渲染处 t()） */
   brief?: string;
   state: "ok" | "error" | "live";
   /** 本地时钟（ok/error 行） */
@@ -123,6 +125,7 @@ const STATE_GLYPH: Record<StepRow["state"], { glyph: string; color: string }> = 
 };
 
 export function StepLog({ job }: { job: ForgeJob }) {
+  const t = useT();
   const terminal = TERMINAL_STATUSES.has(job.status);
   const rows = buildRows(job);
   const now = useNowTick(!terminal);
@@ -146,14 +149,18 @@ export function StepLog({ job }: { job: ForgeJob }) {
 
   return (
     <section
-      aria-label="锻造步骤流水"
+      aria-label={t("forge.stepLogLabel")}
       className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)]"
     >
       <header className="flex items-center justify-between border-b border-[var(--ws-line)] px-4 py-2">
-        <span className="ws-kicker text-[var(--ws-ink-soft)]">过程</span>
+        <span className="ws-kicker text-[var(--ws-ink-soft)]">
+          {t("forge.stepLogProcess")}
+        </span>
         {total ? (
           <span className="ws-mono text-xs text-[var(--ws-ink-soft)]">
-            {terminal ? "共 " : "已进行 "}
+            {terminal
+              ? t("forge.stepLogTotalTerminal")
+              : t("forge.stepLogTotalRunning")}
             {total}
           </span>
         ) : null}
@@ -188,18 +195,18 @@ export function StepLog({ job }: { job: ForgeJob }) {
                           : "var(--ws-ink)",
                     }}
                   >
-                    {row.label}
+                    {t(row.label)}
                     <span className="sr-only">
                       {row.state === "live"
-                        ? "，进行中"
+                        ? t("forge.stepStateLive")
                         : row.state === "error"
-                          ? "，出错"
-                          : "，完成"}
+                          ? t("forge.stepStateError")
+                          : t("forge.stepStateOk")}
                     </span>
                   </span>
                   {row.brief ? (
                     <span className="truncate text-xs text-[var(--ws-ink-faint)]">
-                      {row.brief}
+                      {t(row.brief)}
                     </span>
                   ) : null}
                 </span>

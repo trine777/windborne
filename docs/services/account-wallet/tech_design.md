@@ -18,7 +18,7 @@ envelope:
   source_kind: design_synthesis
   confidence: 0.82
 source_truth:   # 逐字遵循；冲突以 L1 §0 v0.2 + 业务为准
-  L1:   [docs/ARCHITECTURE.md (§0 v0.2 最高优先), docs/TECH_DESIGN.md]
+  L1:   [docs/ARCHITECTURE.md (§0 v0.2 最高优先), docs/SECURITY_DESIGN.md, docs/PRICING_AND_BILLING.md]
   biz:  [docs/BUSINESS_LOGIC.md, docs/PRICING_AND_BILLING.md]
   L2:   [docs/ddd/design_doc.md (v1 §5/§7), docs/ddd/design_doc_delta_v3.md (§2/§5/§8/§11),
          docs/ddd/repositories/repository_account.yaml, docs/ddd/repositories/repository_wallet.yaml,
@@ -206,7 +206,7 @@ agent / 新人读本服务时,这些是「外部看得见」的稳定词与态:
 > 钱包签名:挑战→签名→verify;`NonceStore.consumeOnce` 在 verify 时烧毁,再 recover signer 校验 `signer==address`。
 > linkIdentity:挑战同登录;冲突守卫在 attach 前 lookup `(provider,providerUid)` owner。
 > ★ B3 收口(2026-06-10):`login/wechat` 标 **P1 deferred** ✅已裁决 见 SECURITY_DESIGN S8/G-67(个人主体拿不到微信开放平台网站应用资质,砍出 v0.2;`identities.provider` CHECK **保留 'wechat' 枚举值**,建表不收窄,P1 启用零迁移,§3.2 不动)。`logout` 为新增端点;`refresh`/`logout` 语义详见下方 issueTokens 块。
-> ★ O10/S11 收口(账号生命周期 ✅已裁决):v0.2 改密/找回如上两行——`password/change` 成功即**全端登出**(吊销全部 refresh family);找回 = 邮箱自助链 + operator 兜底:`one_time_token` 可由 `POST /v1/auth/password/forgot` 或 `POST /internal/ops/accounts/:id/reset-credential`(§2.4)签发,**30min TTL、单次消费**。注册 = 邮箱归属验证闭环:`POST /v1/auth/email/verification/start` 签发 6 位验证码（TTL 10min,5 次尝试）到 `email_verification_challenges`，`POST /v1/auth/register` 必带 `email_verification_code` 并同事务消费；SMTP 未配置时 start 返回 `EmailUnavailable`，不绕过验证码。注销不做(ADR-011,suspend 代替 delete)。
+> ★ O10/S11 收口(账号生命周期 ✅已裁决):v0.2 改密/找回如上两行——`password/change` 成功即**全端登出**(吊销全部 refresh family);找回 = 邮箱自助链 + operator 兜底:`one_time_token` 可由 `POST /v1/auth/password/forgot` 或 `POST /internal/ops/accounts/:id/reset-credential`(§2.4)签发,**30min TTL、单次消费**。注册 = 邮箱归属验证闭环:`POST /v1/auth/email/verification/start` 签发 6 位验证码（TTL 10min,5 次尝试）到 `email_verification_challenges`，`POST /v1/auth/register` 必带 `email_verification_code` 并同事务消费；dev/test SMTP 未配置时 start 返回 `EmailUnavailable`，prod 缺 SMTP 则 account 启动拒绝。注销不做(ADR-011,suspend 代替 delete)。
 
 **issueTokens — JWT 签发与 refresh 轮换(✅已裁决 见 SECURITY_DESIGN S1/S2)**:上表各登录/注册端点回包的 `{jwt, refresh}` 由本服务 `issueTokens(account_id)` 签发(gateway 只验签,见 §5.3):
 
@@ -221,22 +221,22 @@ agent / 新人读本服务时,这些是「外部看得见」的稳定词与态:
 
 | Method | Path | Auth | Idempotency-Key | tx | Error codes | Req → Resp |
 |---|---|---|---|---|---|---|
-| POST | `/v1/wallet/reserve` | internal(Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate(Wallet)` | `ErrInsufficient`, `ValidationError` | `{account_id, amount, ref_no}` → `200 {reservation_id, state:"held", expires_at}` |
-| POST | `/v1/wallet/commit` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed"}` |
-| POST | `/v1/wallet/release` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released"}` |
-| POST | `/v1/wallet/credit` | internal(仅事件 fulfilment) | `body:(account_id,ref_no)` → `credit_ledger UNIQUE` | `serializable / single_aggregate(Wallet)` | (无 — 重复是 **no-op 返回先前事实**) | `{account_id, amount, ref_no}` → `200 {balance, ledger_id}` |
+| POST | `/internal/wallet/reserve` | internal(Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate(Wallet)` | `ErrInsufficient`, `ValidationError` | `{account_id, amount, ref_no}` → `200 {reservation_id, state:"held", expires_at}` |
+| POST | `/internal/wallet/commit` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed"}` |
+| POST | `/internal/wallet/release` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released"}` |
+| POST | `/internal/wallet/credit` | internal(仅事件 fulfilment) | `body:(account_id,ref_no)` → `credit_ledger UNIQUE` | `serializable / single_aggregate(Wallet)` | (无 — 重复是 **no-op 返回先前事实**) | `{account_id, amount, ref_no}` → `200 {balance, ledger_id}` |
 | GET | `/v1/wallet/balance` | jwt+owner | n/a(read) | none | `ErrNotFound` | `?account_id` → `200 {balance, reserved, available, free_forge_quota}` |
 | GET | `/internal/ledger` ★ | internal(gateway BFF) | n/a(read) | none | `ValidationError`(缺 account_id / cursor 非法) | `?account_id=&cursor=&limit=` → `200 {items:[{delta, reason, ref_no, at}], cursor?}`(`at` = `credit_ledger.created_at` 投影,字段名以 api_spec §1.2 为准;★ 新增 ✅已裁决 O8/O3,G-01 收口) |
 
 > ★ `/internal/ledger`(✅已裁决 O8/O3):供 gateway BFF `/me/wallet/ledger` 的下游分页读面(G-01 收口);调用方 = gateway(internal 网 + `X-Internal-Token`,SECURITY_DESIGN S3/S4)。**O3 cursor 分页**:`?cursor=<base64(created_at,id)>&limit=20(默认,max 100)`,按 `(created_at DESC, id)` 排序走 §3.5 `ix_ledger_account_created`(id 作 tiebreak,实现期可补进索引);响应统一 `{items, cursor?}`(尾页省略 cursor)。
 
-### 2.3 ★ 首免端点 (`/v1/wallet/reserve-free` 等) — 业务源补,L2 未落(见 §9 GAP-FFQ)
+### 2.3 ★ 首免端点 (`/internal/wallet/reserve-free` 等)
 
 | Method | Path | Auth | Idempotency-Key | tx | Error codes | Req → Resp |
 |---|---|---|---|---|---|---|
-| POST | `/v1/wallet/reserve-free` | internal(Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate(Wallet)` | `ErrNoFreeQuota`(无剩余首免), `ValidationError` | `{account_id, ref_no}` → `200 {reservation_id, state:"held", kind:"free", expires_at}` |
-| POST | `/v1/wallet/commit-free` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed", free_forge_quota}` |
-| POST | `/v1/wallet/release-free` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released", free_forge_quota_unchanged:true}` |
+| POST | `/internal/wallet/reserve-free` | internal(Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate(Wallet)` | `ErrNoFreeQuota`(无剩余首免), `ValidationError` | `{account_id, ref_no}` → `200 {reservation_id, state:"held", kind:"free", expires_at}` |
+| POST | `/internal/wallet/commit-free` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed", free_forge_quota}` |
+| POST | `/internal/wallet/release-free` | internal | `body:reservation_id`(终态守卫) | `serializable / single_aggregate(Wallet)` | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released", free_forge_quota_unchanged:true}` |
 
 > **设计决策**:首免不复用付费 reserve(避免「免费额度也占 balance」语义混淆)——付费走 `reserve/commit/release`(动 balance/reserved),首免走 `reserve_free/commit_free/release_free`(动 `free_forge_quota`,不动余额)。Forge 侧先判 `free_forge_quota>0` 选路径(见 §6 mermaid 首免分支)。
 > **替代方案(可选,标 TBD)**:不开独立端点,在 `reserve` 加 `kind` 参数复用 `reservations.kind` 列。本 L3 取「独立端点」为主方案(语义清晰、计费审计干净);最终在 codegen 前与 nailforge 服务对齐(§9)。
@@ -485,7 +485,7 @@ DROP TABLE one_time_tokens;
 
 | 来源 | 入口 | 行为 | 幂等键 |
 |---|---|---|---|
-| commerce `OrderFulfilled{account_id, kind, ref: order_no, amount_rmb?, asset_ref?}`(kind∈{credits, file},**D7 锁定形态,不含 `credits` 字段**;本服务只处理 `kind=credits`,其它 kind Ack no-op) | → durable `account-order_fulfilled`(subject `commerce.evt.order_fulfilled`,WB_COMMERCE 流,event_wire_spec §1/§2.2)→ 内部消费方调 `POST /v1/wallet/credit` | account 按 `credits=floor(amount_rmb×100/d)` 计算后 `Credit(ref_no=order_no)` 入账(折扣档 `d` 见 PRICING §1) | `(account_id, ref_no)` ledger UNIQUE |
+| commerce `OrderFulfilled{account_id, kind, ref: order_no, amount_rmb?, asset_ref?}`(kind∈{credits, file},**D7 锁定形态,不含 `credits` 字段**;本服务只处理 `kind=credits`,其它 kind Ack no-op) | → durable `account-order_fulfilled`(subject `commerce.evt.order_fulfilled`,WB_COMMERCE 流,event_wire_spec §1/§2.2)→ 内部消费方调 `POST /internal/wallet/credit` | account 按 `credits=floor(amount_rmb×100/d)` 计算后 `Credit(ref_no=order_no)` 入账(折扣档 `d` 见 PRICING §1) | `(account_id, ref_no)` ledger UNIQUE |
 | nailforge(同步 REST,唯一同步钱包路径) | `POST /v1/wallet/{reserve,commit,release}` 及 `{reserve,commit,release}-free` | 两阶段预留/提交/释放 + 首免 | reservation `(account_id, ref_no)` / `reservation_id` + 终态守卫 |
 | cron/内部 sweeper | TTL sweep(扫 `reservations WHERE state='held' AND expires_at<now()`) | 逐条 `Release`,发 `CreditsReleased{cause=ttl_sweep}` | `reservation_id` 终态守卫(已终态则 no-op) |
 

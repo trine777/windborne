@@ -2,7 +2,7 @@
 
 > 产出: 2026-06-10 · 目的: 关闭 REVIEW_GAPS **B4 批次** G-19（迟到支付）、G-20/G-34（供应商侧对账）、G-21（热钱包记账）、G-41（provider 外呼失败）、G-46（webhook 失败恢复）、G-47（CNY 尾数收口）、G-49（BTCPay 字段级契约）、G-50（V免签出站契约）、G-51（DeepSeek relay 契约）、G-52（二维码生命周期×intent TTL）。G-67（微信 OAuth）已由 SECURITY_DESIGN S8 裁决砍出 v0.2，本文不含其集成（见 §0.1 P9）。
 > **上游事实唯一来源**: 2026-06-10 B4 前置调研（V免签 = szvone/vmqphp d5c8c3f V1.13 + szvone/Vmq f0b0f29 V1.6.1 + VmqApk 2867df1 源码级；BTCPay = v2.3.9 Greenfield v1 + Tether USDt 插件 0.6.0；DeepSeek = api-docs.deepseek.com 2026-06-10 当日）。调研标 uncertain 的项本文以 **⚠️待装机验证** 显式标注，不冒充已证事实。
-> **权威声明**: 三家外部系统的 adapter 出入站契约、payment_db schema 增量、provider_poll_reconciler、迟到支付处置，**一切以本文为准**；与 `services/payment/tech_design.md`、`TECH_DESIGN.md §4`、`PRICING_AND_BILLING.md §2/§4`、`ddd/glossary` 旧文冲突处以本文为准（回写清单见 §7，属 B4 后续批次，本文不改任何现有文件）。事件 wire 形态遵循 `eng_spec/event_wire_spec.md` §0/§5（E9-E12 payload 以彼为准；E12 kind 闭集扩展见 §7 回写行）。
+> **权威声明**: 三家外部系统的 adapter 出入站契约、payment_db schema 增量、provider_poll_reconciler、迟到支付处置，**一切以本文为准**；与 `services/payment/tech_design.md`、归档的 `archive/design/TECH_DESIGN.v0.1.md §4`、`PRICING_AND_BILLING.md §2/§4`、`ddd/glossary` 旧文冲突处以本文为准。事件 wire 形态遵循 `eng_spec/event_wire_spec.md` §0/§5。
 > 中文讨论 · 英文 code/spec · 金额一律 decimal 字符串（禁 float）。
 
 ---
@@ -33,11 +33,11 @@
 | BTCPay `speedPolicy` | `LowMediumSpeed`（TRON ≥12 块 ≈36s） | §2.2 | 可改 MediumSpeed（≥6 块） |
 | CNY intent TTL | 随 V免签 `timeOut`（后台 close 配置，默认 5min） | §1.1 | 改 V免签后台即生效，payment 侧不另设常量 |
 | createOrder 请求内重试次数 | 1（仅 retryable 错误，换 payId） | §1.7 | |
-| DeepSeek 默认 model | `deepseek-v4-flash` | §3.2 | |
+| DeepSeek 默认 model | `deepseek-v4-pro` | §3.2 | |
 | DeepSeek key 池 | 2 把**异源**（不同账号）key | §3.4 | 同账号多 key 不扩容（上游账号级并发限制） |
 | `RELAY_MAX_INFLIGHT_PER_KEY` | 4 | §3.4 | 本地保守闸，非上游硬限 |
 | DeepSeek 5xx 退避 | 1s/2s/4s，cap 30s，同 key 最多 3 次 | §3.5 | |
-| DeepSeek 价卡 | §3.2 表（2026-06-10 官方价） | §3.2 | **配置化**（versioned price card），上线前复查 pricing 页 |
+| DeepSeek 价卡 | §3.2 表（2026-07-16 官方价） | §3.2 | 代码内 model-aware versioned card；模型/价格变化必须同步成本单测 |
 
 ### 0.3 本文作废/修正的既有描述（调研事实推翻项 · 与 §7 回写矩阵对应）
 
@@ -370,14 +370,14 @@ ok := hmac.Equal([]byte(expect), []byte(r.Header.Get("BTCPay-Sig"))) // constant
 - 请求体关键参数：`model`（必）、`messages`（必）、`max_tokens`（**总是显式传**——⚠️缺省默认值官方未明示，仅知上限 384K）、`temperature`(0-2 默认1)、`stream` + `stream_options:{include_usage:true}`（流式要 usage 必传，usage 在末块）、`response_format:{type:"json_object"}`（JSON 模式；防御性约定：prompt 含 "json" 字样 + 足额 max_tokens，⚠️该历史要求 V4 文档未重申，保留）、`thinking:{type:"enabled"|"disabled", reasoning_effort:"high"|"max"}`（V4 双模开关，**默认 enabled**；要确定性快出显式 disabled）、`tools`（≤128）、`stop`（≤16）。`frequency_penalty/presence_penalty` 已 deprecated 传入不生效。
 - 响应：thinking 模式下 message 含 **`reasoning_content`**（与 content 同级）——**多轮回传历史必须剥离，否则 400**（worker 拼 messages 时过滤）。`finish_reason ∈ {stop, length, content_filter, tool_calls, insufficient_system_resource}`（最后者按 503 类重试）。流式 SSE 以 `data: [DONE]` 结尾。
 
-### 3.2 模型与价卡（查询日 2026-06-10 · 配置化，上线前复查 pricing 页）
+### 3.2 模型与价卡（查询日 2026-07-16 · 代码内按 model 选择）
 
 | model id | 规格 | 输入·cache 命中 /M | 输入·cache 未命中 /M | 输出 /M |
 |---|---|---|---|---|
-| **`deepseek-v4-flash`**（v0.2 默认） | 284B MoE/13B 激活 · 1M ctx · 输出≤384K · 双模式 | $0.0028 / ¥0.02 | $0.14 / ¥1 | $0.28 / ¥2 |
-| `deepseek-v4-pro` | 1.6T MoE/49B 激活 · 同上 | $0.003625 / ¥0.025 | ⚠️$0.435 / ¥3 | ⚠️$0.87 / ¥6 |
+| `deepseek-v4-flash` | 284B MoE/13B 激活 · 1M ctx · 输出≤384K · 双模式 | $0.0028 / ¥0.02 | $0.14 / ¥1 | $0.28 / ¥2 |
+| **`deepseek-v4-pro`**（v0.2 默认） | 1.6T MoE/49B 激活 · 同上 | $0.003625 / ¥0.025 | $0.435 / ¥3 | $0.87 / ¥6 |
 
-- ⚠️ pro 价格性质有分歧（第三方称为 75% off 促销价、或已转正）；2026-06-10 官方页实价如上且无促销脚注，OpenRouter 同步——**按当前官方价写入，价卡参数化**（`PRICE_CARD` 配置含 `as_of` 日期），上线前复查。
+- 2026-07-16 官方页实价如上。代码按响应 model 选择 Flash/Pro 价卡，未知模型按 Pro 价格保守计费；`price_card_as_of` 随 phase token 记录。
 - 旧别名 `deepseek-chat`→v4-flash 非思考、`deepseek-reasoner`→v4-flash 思考，**2026-07-24 15:59 UTC 彻底停用**——windborne 新代码一律用 v4 id（X11）。
 - 上下文硬盘缓存全自动默认开启（命中价 = 未命中 1/50，flash）；缓存 TTL「几小时到几天」⚠️粒度/TTL 模糊。优化纪律：固定 system prompt/few-shot 放消息前缀。
 
@@ -418,7 +418,7 @@ cost_usd = ( prompt_cache_hit_tokens  × P_hit
 
 - **上游事实**：无 RPM/TPM，按**账号级并发连接数**限流——flash 2500 并发 / pro 500 并发，**与用哪把 key 无关**（"Concurrency limits are calculated at the account level"）。⇒ 同账号多 key **不扩容**（X12）；扩容必须**异源 key**（不同账号），异源同时满足 SYSTEM_DESIGN T1 抗封诉求。429 = 并发超限。可免费申请扩容；请求体可传 `user_id` 做账号内隔离（v0.2 不用）。
 - **v0.2 锁定**：key 池 = **2 把异源 key**（不同账号注册）；`RELAY_MAX_INFLIGHT_PER_KEY = 4`（占位可调——这是**本地保守闸**防雪崩，远低于上游 2500，不是上游限制的镜像）；relay 内每 key 一个信号量，调度 least-loaded（在途数最少的 key）。
-- 配置：`DEEPSEEK_KEYS`（逗号分隔，序即 key#0,key#1）、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`（默认 `deepseek-v4-flash`）、`RELAY_MAX_INFLIGHT_PER_KEY`、`PRICE_CARD`。
+- 配置：`DEEPSEEK_KEYS`（逗号分隔，序即 key#0,key#1）、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`（默认 `deepseek-v4-pro`）、`RELAY_MAX_INFLIGHT_PER_KEY`；价卡是带日期的代码常量，不接受运行时任意覆写。
 
 ### 3.5 错误处理矩阵（维持 SYSTEM_DESIGN 行为设计）
 
@@ -686,7 +686,7 @@ applyProviderPaid(intent, paid Money, source):       // 单 tx：serializable，
 | W5 | `services/payment/tech_design.md` §5.1/§5.2 | adapter 契约整节替换为指向本文 §1/§2（或逐字内联）；§5.4 错误码表加 ProviderUnavailable | §1/§2 |
 | W6 | `services/payment/tech_design.md` §6.1/§6.2 | CNY 报价流改 reallyPrice；对账图加 poller 双路汇聚 + late_after_expire 分支 | §1.7/§5 |
 | W7 | `services/payment/tech_design.md` §7.1/§7.2 | 后台 worker 增 provider_poll_reconciler（第 4 个）；指标表加 §5.6 全套；`vmq_monitor_down` 告警表达式改 `vmq_monitor_state != 1` | §5/§1.4 |
-| W8 | `TECH_DESIGN.md` §4.1/§4.2 | 删「商户 +0.01..0.99 预分配」（X1）→ reallyPrice 机制；「非 200」措辞更正（X4）；「整数会签名错」归因更正（X5）；§4.2「默认 1 确认」改 speedPolicy TRON 重映射（X6）；currency=USD、USDT-TRON id 落定 | §0.3/§1/§2 |
+| W8 | `archive/design/TECH_DESIGN.v0.1.md` §4.1/§4.2 | 历史回写目标，现已整体归档；当前实现直接以本文为准 | §0.3/§1/§2 |
 | W9 | `PRICING_AND_BILLING.md` §2/§4 | §2 微信 settle 条件改 `reallyPrice==expected`（X10）；§4「poll TronGrid 监听入账」节点废弃 → BTCPay webhook+poller（X9）；§0 注 DeepSeek 真实成本以 forge_steps.detail 为准 | §0.3/§3.3 |
 | W10 | `eng_spec/migration_plan.md` §3 | 增 payment-0002 迁移（§4 up/down 全量）；§7.1 约束汇总表加复合 EXCLUDE/ck_hotwallet_kind_sign | §4 |
 | W11 | `ddd/glossary/glossary.md` AmountLock 词条 | 重写：CNY=登记 V免签 reallyPrice（服务端错位，商户不分配）；USDT=我方 δ 6dp；(currency, locked_amount) 复合唯一；released 24h 宽限 | §0.1 P1 |
@@ -694,7 +694,7 @@ applyProviderPaid(intent, paid Money, source):       // 单 tx：serializable，
 | W13 | `MICROSERVICE_BACKEND_SCOPE.md` §3.4 | Rules 区：VMQ 匹配键=payId+reallyPrice；poller worker 列入；hot_wallet preflight 一行 | §1/§4.3/§5 |
 | W14 | `eng_spec/backend_eng_spec.md` §4.4 | create_intent 行外部 IO 改 `per_external_call`，错误码加 ProviderUnavailable；§5.4 告警表加 §5.6 项 | §1.7/§5.6 |
 | W15 | `eng_spec/api_spec.md` §3 | `/webhooks/wechat` 方法 GET；`/internal/intents` 错误码补 503 ProviderUnavailable | §1.5/§1.7 |
-| W16 | `SYSTEM_DESIGN.md` ④ #15/#18 | #15 关闭：key 池=2 异源（账号级并发事实注记）；#18 RELAY_MAX_INFLIGHT_PER_KEY=4 占位落定 | §3.4 |
+| W16 | `archive/design/SYSTEM_DESIGN.five-domain-synthesis.md` ④ #15/#18 | 历史合成稿回写记录，当前配置以代码与 config_reference 为准 | §3.4 |
 | W17 | `services/nailforge/tech_design.md` §3.2 + `eng_spec/api_spec.md` §5(R7 tokens) + `FORGE_RUNTIME.md` §4/§7 | tokens 形状扩 cache hit/miss/reasoning/price_card_as_of；model id 常量改 `deepseek-v4-flash`（旧别名 7/24 停用注记）；`_call_deepseek` 伪代码指向本文 §3 | §3 |
 | W18 | `eng_spec/handoffs.md` | env 名 `VMQ_COMM_KEY` → `VMQ_KEY`（对齐骨架）；runbooks_to_author 增 §6 两份（vmq_orphan_payment / usdt_paid_late） | §1.0/§6 |
 

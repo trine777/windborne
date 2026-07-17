@@ -9,7 +9,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { requestOwnerSkillDownloadRaw } from "@/lib/api/endpoints/skills";
 import type { SignedUrl } from "@/lib/api/types";
-import { NETWORK_ERROR_MESSAGE } from "@/lib/errors";
+import { NETWORK_ERROR_MESSAGE_KEY } from "@/lib/errors";
+import { useT } from "@/lib/i18n/provider";
 import { toast } from "@/lib/toast";
 
 export type OwnerDownloadState =
@@ -34,6 +35,7 @@ export function useOwnerSkillDownload(skillId: string): {
   trigger: () => void;
   retry: () => void;
 } {
+  const t = useT();
   const [state, setState] = useState<OwnerDownloadState>({ phase: "idle" });
   const stateRef = useRef<OwnerDownloadState>(state);
   const abortRef = useRef<AbortController | null>(null);
@@ -108,10 +110,10 @@ export function useOwnerSkillDownload(skillId: string): {
         return;
       }
       // owner 永不 202；其余皆工程面
-      toast("error", NETWORK_ERROR_MESSAGE, { dedupeKey: "owner_dl" });
+      toast("error", t(NETWORK_ERROR_MESSAGE_KEY), { dedupeKey: "owner_dl" });
       set({ phase: "idle" });
     },
-    [skillId, set],
+    [skillId, set, t],
   );
 
   const trigger = useCallback(() => {

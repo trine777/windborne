@@ -29,7 +29,7 @@ envelope:
 authority_chain:   # 冲突裁决顺序（高→低）；以 L1 §0 v0.2 + 业务为准，不臆造
   - "L1 最高: ARCHITECTURE.md §0 v0.2 范畴收缩（固定 1:6 / 无 Refund / payout=P1 / 金额即键 / mismatch→quarantine）"
   - "B4 集成权威 ✅已裁决: eng_spec/payment_integration_spec.md（P1-P9 + X1-X14 修正）——三家外部系统 adapter 出入站契约 / payment-0002 schema 增量 / provider_poll_reconciler / 迟到支付处置，与 TECH_DESIGN §4 及本文旧述冲突处一切以彼为准（本文已按其 §7 W1-W7 回写）"
-  - "L1 验签: TECH_DESIGN.md §4（V免签 md5 / BTCPay HMAC raw-bytes / TRON 代付）+ §10 安全红线（X1/X4/X5/X6 修正处以 payment_integration_spec 为准）"
+  - "支付适配、验签与对账: docs/eng_spec/payment_integration_spec.md（现行唯一入口）"
   - "业务计算: BUSINESS_LOGIC.md + PRICING_AND_BILLING.md（¥→USDT 报价 /6+δ + 对账原子流程）"
   - "L2 切片: ddd/{design_doc.md(v1 §5/§7), design_doc_delta_v3.md §3/§4} + ddd/diagrams/state_payout.mmd + ddd/repositories/{repository_paymentintent.yaml,repository_payout.yaml}"
   - "L2 工程: eng_spec/{api_spec.md §3, migration_plan.md §3, backend_eng_spec.md §4.4/§4.5}"

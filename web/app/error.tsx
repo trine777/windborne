@@ -5,6 +5,7 @@
 
 import Link from "next/link";
 import { Button, buttonClasses } from "@/components/ui/Button";
+import { useT } from "@/lib/i18n/provider";
 
 export default function GlobalError({
   reset,
@@ -12,17 +13,18 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const t = useT();
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 px-6">
       <p className="text-base text-[var(--ws-ink-soft)]">
-        主控台遇到了一个意外错误
+        {t("misc.errorTitle")}
       </p>
       <div className="flex gap-3">
         <Button variant="secondary" onClick={() => reset()}>
-          重试
+          {t("common.retry")}
         </Button>
         <Link href="/" className={buttonClasses("ghost")}>
-          回首页
+          {t("misc.errorBackHome")}
         </Link>
       </div>
     </main>

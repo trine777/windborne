@@ -6,10 +6,23 @@ import { describe, expect, it } from "vitest";
 import { ApiError, toApiError } from "@/lib/api/client";
 import {
   errorView,
-  NETWORK_ERROR_MESSAGE,
-  RATE_LIMITED_MESSAGE,
+  NETWORK_ERROR_MESSAGE_KEY,
+  RATE_LIMITED_MESSAGE_KEY,
   validationSubCode,
 } from "@/lib/errors";
+
+/**
+ * 测试用恒等取词：返回 key 路径本身（带 vars 渲染），便于断言「映射到哪个 key」，
+ * 与具体文案（en/ar 命名空间）解耦——文案归 i18n 字典覆盖，这里只验分发逻辑。
+ */
+const t = (path: string, vars?: Record<string, string | number>): string => {
+  if (!vars) return path;
+  let s = path;
+  for (const [k, v] of Object.entries(vars)) {
+    s = s.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
+  }
+  return s;
+};
 
 /** O4 闭集（api_spec §0.1）code → 载体 HTTP */
 const O4_CODES: Array<[string, number]> = [
@@ -45,7 +58,7 @@ describe("C2 errorView O4 全码映射", () => {
     const table = Object.fromEntries(
       O4_CODES.map(([code, http]) => [
         code,
-        errorView(new ApiError(code, http, "wire message")),
+        errorView(new ApiError(code, http, "wire message"), t),
       ]),
     );
     expect(table).toMatchSnapshot();
@@ -54,18 +67,18 @@ describe("C2 errorView O4 全码映射", () => {
   it("ValidationError 三子码（detail 字符串/对象两种 wire 形）", () => {
     const subs = ["INTENT_REQUIRED", "INTENT_TOO_LONG", "UPLOAD_NOT_SUPPORTED"];
     const asString = Object.fromEntries(
-      subs.map((s) => [s, errorView(new ApiError("ValidationError", 400, "m", s))]),
+      subs.map((s) => [s, errorView(new ApiError("ValidationError", 400, "m", s), t)]),
     );
     const asObject = Object.fromEntries(
       subs.map((s) => [
         s,
-        errorView(new ApiError("ValidationError", 400, "m", { code: s })),
+        errorView(new ApiError("ValidationError", 400, "m", { code: s }), t),
       ]),
     );
     expect(asString).toEqual(asObject);
     expect(asString).toMatchSnapshot();
     // 无子码 → 通用文案 + none
-    expect(errorView(new ApiError("ValidationError", 400, "m"))).toMatchObject({
+    expect(errorView(new ApiError("ValidationError", 400, "m"), t)).toMatchObject({
       action: { kind: "none" },
     });
   });
@@ -83,29 +96,30 @@ describe("C2 errorView O4 全码映射", () => {
   });
 
   it("429 gateway 限流：无业务 code；有 Retry-After 时带秒数", () => {
-    const plain = errorView(new ApiError("RateLimited", 429, "m"));
-    expect(plain.message).toBe(RATE_LIMITED_MESSAGE);
+    const plain = errorView(new ApiError("RateLimited", 429, "m"), t);
+    expect(plain.message).toBe(RATE_LIMITED_MESSAGE_KEY);
     expect(plain.action).toEqual({ kind: "none" });
-    const withRa = errorView(new ApiError("RateLimited", 429, "m", undefined, 30));
-    expect(withRa.message).toBe(`${RATE_LIMITED_MESSAGE}（30s）`);
+    const withRa = errorView(new ApiError("RateLimited", 429, "m", undefined, 30), t);
+    // 带 Retry-After → 走 rateLimitedSec key + {sec} 插值
+    expect(withRa.message).toBe(t("errors.rateLimitedSec", { sec: 30 }));
     // 429 载体 + 表外 code → 同限流处理
-    const unknown429 = errorView(new ApiError("SomethingElse", 429, "m"));
-    expect(unknown429.message).toBe(RATE_LIMITED_MESSAGE);
+    const unknown429 = errorView(new ApiError("SomethingElse", 429, "m"), t);
+    expect(unknown429.message).toBe(RATE_LIMITED_MESSAGE_KEY);
   });
 
   it("网络层错 / 500 / 未知码 → #15 兜底 retry", () => {
-    expect(errorView(new TypeError("fetch failed"))).toEqual({
-      message: NETWORK_ERROR_MESSAGE,
+    expect(errorView(new TypeError("fetch failed"), t)).toEqual({
+      message: NETWORK_ERROR_MESSAGE_KEY,
       action: { kind: "retry", label: "重试" },
     });
-    expect(errorView(new ApiError("NetworkError", 0, "network error")).message).toBe(
-      NETWORK_ERROR_MESSAGE,
+    expect(errorView(new ApiError("NetworkError", 0, "network error"), t).message).toBe(
+      NETWORK_ERROR_MESSAGE_KEY,
     );
-    expect(errorView(new ApiError("InternalError", 500, "boom")).message).toBe(
-      NETWORK_ERROR_MESSAGE,
+    expect(errorView(new ApiError("InternalError", 500, "boom"), t).message).toBe(
+      NETWORK_ERROR_MESSAGE_KEY,
     );
-    expect(errorView(new ApiError("TotallyUnknownCode", 418, "m")).message).toBe(
-      NETWORK_ERROR_MESSAGE,
+    expect(errorView(new ApiError("TotallyUnknownCode", 418, "m"), t).message).toBe(
+      NETWORK_ERROR_MESSAGE_KEY,
     );
   });
 

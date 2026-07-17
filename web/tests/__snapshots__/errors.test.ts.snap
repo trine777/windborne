@@ -8,7 +8,7 @@ exports[`C2 errorView O4 全码映射 > O4 闭集全码 → {message, action} �
       "kind": "contact",
       "label": "联系站主",
     },
-    "message": "账号已停用，请联系站主",
+    "message": "errors.AccountSuspended",
   },
   "AssetGone": {
     "action": {
@@ -16,46 +16,46 @@ exports[`C2 errorView O4 全码映射 > O4 闭集全码 → {message, action} �
       "kind": "contact",
       "label": "联系站主",
     },
-    "message": "下载已停止——该文件已不可用，你的权益仍在，请联系站主恢复",
+    "message": "errors.AssetGone",
   },
   "AssetNotEntitled": {
     "action": {
       "kind": "none",
     },
-    "message": "当前账号没有这个文件的下载权益",
+    "message": "errors.AssetNotEntitled",
   },
   "AuthFailed": {
     "action": {
       "kind": "none",
     },
-    "message": "账号或凭证不正确",
+    "message": "errors.AuthFailed",
   },
   "ClarifyTurnStale": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+    "message": "errors.network",
   },
   "DownloadPending": {
     "action": {
       "kind": "none",
     },
-    "message": "准备中…",
+    "message": "errors.DownloadPending",
   },
   "ErrAmountMismatch": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+    "message": "errors.network",
   },
   "ErrAmountSlotExhausted": {
     "action": {
       "kind": "reorder",
       "label": "重新下单",
     },
-    "message": "这个金额档位现在有点拥挤，请稍等片刻再下单",
+    "message": "errors.ErrAmountSlotExhausted",
   },
   "ErrInsufficient": {
     "action": {
@@ -63,41 +63,41 @@ exports[`C2 errorView O4 全码映射 > O4 闭集全码 → {message, action} �
       "kind": "recharge",
       "label": "去充值",
     },
-    "message": "余额不足——本次锻造需 500c（¥5）",
+    "message": "errors.ErrInsufficient",
   },
   "ErrNotFound": {
     "action": {
       "kind": "none",
     },
-    "message": "这里没有东西——风把它吹走了",
+    "message": "errors.ErrNotFound",
   },
   "ErrTokenBudgetExceeded": {
     "action": {
       "field": "intent_brief",
       "kind": "field",
     },
-    "message": "这个意图太大了，超出单炉预算。请精简描述，或拆成几炉分开锻",
+    "message": "errors.ErrTokenBudgetExceeded",
   },
   "ForgeQueueSaturated": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "锻造队列已满，稍后再试。你没有被扣费",
+    "message": "errors.ForgeQueueSaturated",
   },
   "ForgeSessionClosed": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+    "message": "errors.network",
   },
   "Gone": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+    "message": "errors.network",
   },
   "IdentityConflict": {
     "action": {
@@ -105,72 +105,72 @@ exports[`C2 errorView O4 全码映射 > O4 闭集全码 → {message, action} �
       "kind": "login",
       "label": "去登录",
     },
-    "message": "该身份已绑定其他账号",
+    "message": "errors.IdentityConflict",
   },
   "NonceExpired": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "签名已过期，重新发起",
+    "message": "errors.NonceExpired",
   },
   "NonceReplay": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "签名请求已失效，请重试",
+    "message": "errors.NonceReplay",
   },
   "ObjectStoreUnavailable": {
     "action": {
       "kind": "none",
     },
-    "message": "暂不可用，自动重试中",
+    "message": "errors.ObjectStoreUnavailable",
   },
   "ProductDelisted": {
     "action": {
       "kind": "none",
     },
-    "message": "该商品当前不可购买",
+    "message": "errors.ProductDelisted",
   },
   "ProviderUnavailable": {
     "action": {
       "kind": "reorder",
       "label": "重新下单",
     },
-    "message": "支付通道暂时不可用，本次下单未生效——请稍后重新下单",
+    "message": "errors.ProviderUnavailable",
   },
   "RecommendationUnavailable": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "网络不稳，没能联系上主控台——检查连接后重试",
+    "message": "errors.network",
   },
   "SkillNotForged": {
     "action": {
       "kind": "none",
     },
-    "message": "这枚技能还没锻成，暂时无法资产化",
+    "message": "errors.SkillNotForged",
   },
   "SkillNotOwned": {
     "action": {
       "kind": "retry",
       "label": "重试",
     },
-    "message": "主控台遇到了一个意外错误",
+    "message": "errors.SkillNotOwned",
   },
   "TooManyActiveSessions": {
     "action": {
       "kind": "none",
     },
-    "message": "同时进行的炉次已达上限——等当前的锻完再开新炉",
+    "message": "errors.TooManyActiveSessions",
   },
   "ValidationError": {
     "action": {
       "kind": "none",
     },
-    "message": "请求内容不合法",
+    "message": "errors.ValidationError",
   },
 }
 `;
@@ -182,20 +182,20 @@ exports[`C2 errorView O4 全码映射 > ValidationError 三子码（detail 字�
       "field": "intent_brief",
       "kind": "field",
     },
-    "message": "先写下你的意图",
+    "message": "errors.INTENT_REQUIRED",
   },
   "INTENT_TOO_LONG": {
     "action": {
       "field": "intent_brief",
       "kind": "field",
     },
-    "message": "意图描述超过 4000 字上限",
+    "message": "errors.INTENT_TOO_LONG",
   },
   "UPLOAD_NOT_SUPPORTED": {
     "action": {
       "kind": "none",
     },
-    "message": "暂不支持上传附件",
+    "message": "errors.UPLOAD_NOT_SUPPORTED",
   },
 }
 `;

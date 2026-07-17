@@ -10,9 +10,14 @@
 ### 0.1 权威分工
 
 - **本文档是 windborne 事件 wire 层的唯一权威**：NATS subject 映射、JetStream stream/consumer 拓扑、outbox relay 机制、消费失败终点（dead_events）、事件 envelope 与逐事件 payload schema，一切以本文为准。
-- 与 `docs/context_map.md §2` 的分工：context_map = **语义目录**（谁产谁消、saga 位置、业务不变量）；本文 = **接线规格**（wire 上长什么样、怎么建流建消费者、失败怎么落地）。语义冲突以 context_map（及其上游 L1 v0.2 + BUSINESS + PRICING）为准；**wire 层冲突以本文为准**。
+- 事件语义目录以 `docs/MICROSERVICE_BACKEND_SCOPE.md §4` 和本文 §5 为现行入口；
+  `docs/archive/design/context_map.2026-06-09.md` 仅保留早期跨服务设计快照。
+  **wire 层冲突以本文为准**。
 - 各 L3 `services/*/tech_design.md §4` 的事件表保留 IN/OUT 语义视角；其载荷字段与本文 §5 不一致处，**以本文 §5 为准**（已知漂移在 §5 行尾注记来源）。
-- 回写指针（doc-sync，不影响本文权威性）：`context_map.md §2.1`（E8/E20 载荷、补 E26/E27）✅已回写(6/10)、`services/account-wallet/tech_design.md §4.2`（OrderFulfilled 旧形态撤销）✅已回写(6/10)、`ddd/diagrams/event_flow.mmd` ✅已回写(6/10)、`ddd/diagrams/trade_flow.mmd` ✅已处置(6/10, SUPERSEDED 历史 banner)、`diagrams/db_interaction_recharge.mmd` ✅已回写(6/10, v0.2 CORRECTED·D7 形态)、`platform/internal/shared/events/events.go` ✅已处置(随 platform v0.1 骨架整体废弃, `platform/DEPRECATED.md`)、`MICROSERVICE_BACKEND_SCOPE.md §4.1` ✅已回写(6/10, 已补 E26/E27)。**doc-sync 清单已全部收口，无未完项。**
+- 历史回写记录：`archive/design/context_map.2026-06-09.md §2.1`、DDD 图束与
+  `diagrams/db_interaction_recharge.mmd` 已在 2026-06-10 批次处理；
+  `platform/internal/shared/events/events.go` 随 platform v0.1 骨架整体废弃。
+  当前实现核对以 `audits/architecture_consistency/event_wire_spec.audit.md` 为入口。
 
 ### 0.2 D1 · 命名规约（event type ↔ NATS subject）
 
@@ -154,6 +159,7 @@ v0.2 实际创建的 durable（全部 **pull** + `AckExplicit`）：
 
 - **部署形态**：每服务**内嵌 relay goroutine**（与 HTTP server 同进程；终结 SCOPE「one per service or embedded」两可）。v0.2 单实例部署，**无多实例竞争**，不需要 `FOR UPDATE SKIP LOCKED`；若未来多副本，须先给 relay 加 leader 选举或行级 claim，本 spec 不预设。
 - **轮询**：every **200ms** 执行 `SELECT id, aggregate_id, event_type, payload, occurred_at FROM outbox WHERE sent_at IS NULL ORDER BY occurred_at LIMIT 100`（命中既有部分索引 `ix_outbox_unsent (occurred_at) WHERE sent_at IS NULL`，migration_plan §1.8）。
+- **in-flight 排除与背压**：生产 dispatcher 查询时排除本进程已 claim 的 aggregate，避免一个失败 aggregate 的多行占满 `LIMIT 100` 并遮住后续组；活动 aggregate publisher 上限 100，NATS 整体故障时不无界创建 goroutine。
 - **有序**：批内按 `aggregate_id` 分组；**组内按 occurred_at 串行发布**（per-aggregate 有序，落实 ADR-004 / ddd_contract_delta_v3 的 `stream_per_aggregate_ordered` 声明），**组间并行**（goroutine per group）。无跨聚合全序承诺（与 L3 各文档一致）。
 - **subject**：由 D1 确定性映射（`owner_svc` = 本服务 svc 段 + `snake_case(outbox.event_type)`）。
 - **去重**：发布头 `Nats-Msg-Id = outbox.id`；JetStream 流去重窗口 2m 吸收「发布成功但标记 sent_at 前崩溃」的重发窗口。崩溃后停机 >2m 的重发由消费端幂等键兜底（at-least-once 本就要求）。

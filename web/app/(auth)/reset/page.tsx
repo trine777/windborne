@@ -20,13 +20,14 @@ import {
 import { errorView } from "@/lib/errors";
 import { SITE_CONTACT_MAILTO } from "@/lib/site";
 import { toast } from "@/lib/toast";
+import { useT } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/Button";
 
 const RESEND_COOLDOWN_S = 60;
 
-/** H1：错误文案中的「联系站主」渲染为 mailto 真链接（文案保持不变，accent 色） */
-function withContactLink(text: string): React.ReactNode {
-  const parts = text.split("联系站主");
+/** H1：错误文案中的「联系站主」渲染为 mailto 真链接（文案保持不变,accent 色） */
+function withContactLink(text: string, contactLabel: string): React.ReactNode {
+  const parts = text.split(contactLabel);
   if (parts.length === 1) return text;
   return parts.map((p, i) => (
     <Fragment key={i}>
@@ -35,7 +36,7 @@ function withContactLink(text: string): React.ReactNode {
           href={SITE_CONTACT_MAILTO}
           className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
         >
-          联系站主
+          {contactLabel}
         </a>
       ) : null}
       {p}
@@ -44,19 +45,20 @@ function withContactLink(text: string): React.ReactNode {
 }
 
 export default function ResetPage() {
+  const t = useT();
   return (
     <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
-      <h1 className="mb-4 text-lg">找回密码</h1>
+      <h1 className="mb-4 text-lg">{t("auth.resetTitle")}</h1>
       <RequestStep />
       <hr className="my-5 border-[var(--ws-line)]" />
       <RedeemStep />
       <p className="mt-5 text-center text-xs text-[var(--ws-ink-soft)]">
-        收不到邮件或遇到其他问题？请{" "}
+        {t("auth.resetContactPrompt")}{" "}
         <a
           href={SITE_CONTACT_MAILTO}
           className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
         >
-          联系站主
+          {t("auth.contactOwner")}
         </a>
       </p>
     </div>
@@ -68,6 +70,7 @@ export default function ResetPage() {
 // ---------------------------------------------------------------------------
 
 function RequestStep() {
+  const t = useT();
   const [requesting, setRequesting] = useState(false);
   const [sent, setSent] = useState(false);
   const [cooldown, setCooldown] = useState(0);
@@ -93,7 +96,7 @@ function RequestStep() {
       // 自动聚焦第二步重置码输入（§1.6）
       document.getElementById("one_time_token")?.focus();
     } catch (e) {
-      setNetError(errorView(e).message); // L1：兜底文案走 errors.ts 单源
+      setNetError(errorView(e, t).message); // L1：兜底文案走 errors.ts 单源
     } finally {
       setRequesting(false);
     }
@@ -106,11 +109,11 @@ function RequestStep() {
           className="rounded-[var(--ws-radius-sm)] border px-3 py-2 text-xs"
           style={{ borderColor: "var(--ws-error)", color: "var(--ws-error)" }}
         >
-          {withContactLink(netError)}
+          {withContactLink(netError, t("auth.contactOwner"))}
         </p>
       ) : null}
       <label htmlFor="forgot_uid" className="text-xs text-[var(--ws-ink-soft)]">
-        ① 注册邮箱
+        {t("auth.requestEmailLabel")}
       </label>
       <input
         id="forgot_uid"
@@ -131,15 +134,19 @@ function RequestStep() {
         disabled={cooldown > 0}
         className="max-md:min-h-11"
       >
-        {cooldown > 0 ? `重新发送（${cooldown}s）` : sent ? "重新发送重置码" : "发送重置码"}
+        {cooldown > 0
+          ? t("auth.resendCodeCountdown", { cooldown })
+          : sent
+            ? t("auth.resendResetCode")
+            : t("auth.sendResetCode")}
       </Button>
       {sent ? (
         <p className="text-xs" style={{ color: "var(--ws-info)" }}>
-          ⬡ 如果该邮箱已注册，重置码已发送（30 分钟内有效），请查收邮件
+          {t("auth.resetCodeSentHint")}
         </p>
       ) : (
         <p className="text-xs text-[var(--ws-ink-soft)]">
-          已有重置码？直接填写下方表单
+          {t("auth.haveResetCodeHint")}
         </p>
       )}
     </form>
@@ -151,6 +158,7 @@ function RequestStep() {
 // ---------------------------------------------------------------------------
 
 function RedeemStep() {
+  const t = useT();
   const router = useRouter();
   const [topError, setTopError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -163,16 +171,16 @@ function RedeemStep() {
     setSubmitting(true);
     try {
       await resetPassword(values);
-      toast("success", "密码已重置，请用新密码登录");
+      toast("success", t("auth.resetSuccess"));
       router.replace("/login");
     } catch (e) {
       if (e instanceof ApiError && e.code === "AuthFailed") {
         // token 无效/过期/已用（S11.2 邮箱链或站主签发，TTL 30min 单次有效）
-        setTopError("重置码无效或已过期，请重新发送或联系站主");
+        setTopError(t("auth.resetCodeInvalid"));
       } else if (e instanceof ApiError && e.code === "ValidationError") {
-        setTopError("请求内容不合法");
+        setTopError(t("auth.requestInvalid"));
       } else {
-        setTopError(errorView(e).message); // L1：兜底文案走 errors.ts 单源
+        setTopError(errorView(e, t).message); // L1：兜底文案走 errors.ts 单源
       }
       setSubmitting(false);
     }
@@ -185,11 +193,11 @@ function RedeemStep() {
           className="rounded-[var(--ws-radius-sm)] border px-3 py-2 text-xs"
           style={{ borderColor: "var(--ws-error)", color: "var(--ws-error)" }}
         >
-          {withContactLink(topError)}
+          {withContactLink(topError, t("auth.contactOwner"))}
         </p>
       ) : null}
       <label htmlFor="one_time_token" className="text-xs text-[var(--ws-ink-soft)]">
-        ② 重置码
+        {t("auth.resetCodeLabel")}
       </label>
       <input
         id="one_time_token"
@@ -202,7 +210,7 @@ function RedeemStep() {
         </p>
       ) : null}
       <label htmlFor="reset_new_password" className="text-xs text-[var(--ws-ink-soft)]">
-        新密码
+        {t("auth.newPasswordLabel")}
       </label>
       <input
         id="reset_new_password"
@@ -222,7 +230,7 @@ function RedeemStep() {
         loading={submitting}
         className="mt-2 max-md:min-h-11"
       >
-        重置密码
+        {t("auth.resetButton")}
       </Button>
     </form>
   );

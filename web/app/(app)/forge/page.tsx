@@ -36,12 +36,14 @@ import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
+import { useT } from "@/lib/i18n/provider";
 
 const DRAFT_KEY = "wb_forge_draft";
 
 export default function ForgeWorkbenchPage() {
   const router = useRouter();
   const qc = useQueryClient();
+  const t = useT();
   const [intent, setIntent] = useState("");
   const [attachmentDraftId, setAttachmentDraftId] = useState<string | undefined>();
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -90,15 +92,18 @@ export default function ForgeWorkbenchPage() {
   // UPLOAD_NOT_SUPPORTED 防御分支 → toast
   useEffect(() => {
     if (sub === "UPLOAD_NOT_SUPPORTED") {
-      toast("error", "当前版本暂不支持附件", { dedupeKey: "upload_ns" });
+      toast("error", t("forge.uploadNotSupported"), { dedupeKey: "upload_ns" });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sub]);
 
   function submit(sameKey = false) {
     const value = sameKey ? (lastSubmittedRef.current ?? intent) : intent;
     const parsed = intentBriefSchema.safeParse(value);
     if (!parsed.success) {
-      setFieldError(parsed.error.issues[0]?.message ?? "请求内容不合法");
+      // zod message 存的是字典 key（IntentInput schema）,这里解析为本地化文案
+      const msgKey = parsed.error.issues[0]?.message ?? "forge.invalidRequest";
+      setFieldError(t(msgKey));
       return;
     }
     setFieldError(null);
@@ -114,7 +119,11 @@ export default function ForgeWorkbenchPage() {
   }
 
   // 提交按钮报价（§2.1）：quota>0 → 免费；否则 500c；余额不足预警
-  const priceLabel = wallet.isLoading ? null : quota > 0 ? "免费" : "500c";
+  const priceLabel = wallet.isLoading
+    ? null
+    : quota > 0
+      ? t("forge.priceFree")
+      : t("forge.priceCredits");
 
   const jobs = useInfiniteQuery({
     queryKey: qk.forgeJobs,
@@ -138,21 +147,21 @@ export default function ForgeWorkbenchPage() {
     "TooManyActiveSessions",
     "ForgeQueueSaturated",
   ]);
-  const inlineError = err && inlineCodes.has(err.code) ? errorView(err) : null;
+  const inlineError = err && inlineCodes.has(err.code) ? errorView(err, t) : null;
 
   return (
     <div className="ws-fade-up flex flex-col gap-8">
       <section>
         <div className="mb-4 flex items-center justify-between">
-          <h1 className="text-2xl">锻造工作台</h1>
+          <h1 className="text-2xl">{t("forge.workbenchTitle")}</h1>
           {wallet.isLoading ? (
             <Skeleton className="h-6 w-20" />
           ) : quota > 0 ? (
-            <Chip tone="info" title="首次锻造免费，失败不消耗">
-              首锻免费
+            <Chip tone="info" title={t("forge.freeFirstChipTitle")}>
+              {t("forge.freeFirstChip")}
             </Chip>
           ) : available < 500 ? (
-            <Chip tone="warning">余额不足</Chip>
+            <Chip tone="warning">{t("forge.lowBalanceChip")}</Chip>
           ) : null}
         </div>
 
@@ -163,15 +172,17 @@ export default function ForgeWorkbenchPage() {
           >
             <span>
               {inlineError.message}
-              {err?.code === "ErrTokenBudgetExceeded" ? "（本次未扣费）" : null}
+              {err?.code === "ErrTokenBudgetExceeded"
+                ? t("forge.budgetExceededNote")
+                : null}
             </span>
             {err?.code === "ForgeQueueSaturated" ? (
               <button className="shrink-0 underline" onClick={() => submit(true)}>
-                重试
+                {t("common.retry")}
               </button>
             ) : err?.code === "TooManyActiveSessions" ? (
               <Link href="/me" className="shrink-0 underline">
-                查看进行中的炉次
+                {t("forge.tooManyActiveLink")}
               </Link>
             ) : null}
           </div>
@@ -184,7 +195,7 @@ export default function ForgeWorkbenchPage() {
             setFieldError(null);
           }}
           disabled={mutation.isPending}
-          error={fieldError ?? (sub && sub !== "UPLOAD_NOT_SUPPORTED" ? errorView(err).message : null)}
+          error={fieldError ?? (sub && sub !== "UPLOAD_NOT_SUPPORTED" ? errorView(err, t).message : null)}
         />
 
         <AttachmentUploader
@@ -193,7 +204,7 @@ export default function ForgeWorkbenchPage() {
         />
 
         <p className="mt-4 text-xs text-[var(--ws-ink-soft)]">
-          深度锻造通常需要数分钟，提交后可随时回来查看进度
+          {t("forge.hintTakesMinutes")}
         </p>
 
         <div className="mt-4 flex justify-end">
@@ -204,28 +215,30 @@ export default function ForgeWorkbenchPage() {
             disabled={intentLength(intent) > INTENT_MAX_CHARS}
             onClick={() => submit()}
           >
-            {priceLabel ? `开始锻造 · ${priceLabel}` : "开始锻造"}
+            {priceLabel
+              ? t("forge.startWithPrice", { price: priceLabel })
+              : t("common.startForge")}
           </Button>
         </div>
       </section>
 
       {/* 历史炉次（cursor 无限滚动；卡片 = 短码 + 相对时间 + 状态 chip ✅裁决 M3） */}
       <section>
-        <h2 className="mb-3 text-lg">历史炉次</h2>
+        <h2 className="mb-3 text-lg">{t("forge.historyTitle")}</h2>
         {jobs.isLoading ? (
           <ListSkeleton />
         ) : jobs.isError ? (
           <div className="flex items-center justify-between rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4 text-sm">
             <span style={{ color: "var(--ws-error)" }}>
-              {errorView(jobs.error).message}
+              {errorView(jobs.error, t).message}
             </span>
             <button className="underline" onClick={() => void jobs.refetch()}>
-              重试
+              {t("common.retry")}
             </button>
           </div>
         ) : jobItems.length === 0 ? (
           <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-8 text-center text-sm text-[var(--ws-ink-soft)]">
-            炉子还是冷的。第一炉免费——把你的意图写上去
+            {t("forge.historyEmpty")}
           </div>
         ) : (
           <div className="flex flex-col rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)]">
@@ -242,7 +255,7 @@ export default function ForgeWorkbenchPage() {
                   <span className="flex items-center gap-3">
                     <span className="ws-mono text-sm">{shortId(job.id)}</span>
                     <Chip color={chip.color} pulse={chip.pulse}>
-                      {chip.label}
+                      {t(chip.labelKey)}
                     </Chip>
                     {skillName ? (
                       <span className="text-sm text-[var(--ws-ink-soft)]">
@@ -251,7 +264,7 @@ export default function ForgeWorkbenchPage() {
                     ) : null}
                   </span>
                   <span className="text-xs text-[var(--ws-ink-faint)]">
-                    {relativeTime(job.created_at)} →
+                    {relativeTime(job.created_at, t)} →
                   </span>
                 </Link>
               );
@@ -276,19 +289,23 @@ export default function ForgeWorkbenchPage() {
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40 bg-[var(--ws-navy)]/30" />
           <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-6 shadow-[var(--ws-shadow-lg)]">
-            <Dialog.Title className="text-base">余额不足</Dialog.Title>
+            <Dialog.Title className="text-base">
+              {t("forge.insufficientTitle")}
+            </Dialog.Title>
             {/* L2：弹层文案 = errors.ts #1 正稿（单源） */}
             <Dialog.Description className="mt-2 text-sm text-[var(--ws-ink-soft)]">
-              {err ? errorView(err).message : ""}（当前可用 ¥
-              {(available / 100).toFixed(2)}）
+              {err ? errorView(err, t).message : ""}
+              {t("forge.insufficientAvailable", {
+                amount: `¥${(available / 100).toFixed(2)}`,
+              })}
             </Dialog.Description>
             {/* 草稿保全提示（§2.2：工作台草稿存 sessionStorage，充值返回后恢复） */}
             <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
-              草稿会保留在本页——充值完成回到工作台时自动恢复
+              {t("forge.draftKept")}
             </p>
             <div className="mt-5 flex justify-end gap-3">
               <Dialog.Close asChild>
-                <Button variant="ghost">再想想</Button>
+                <Button variant="ghost">{t("forge.thinkAgain")}</Button>
               </Dialog.Close>
               <Button
                 variant="primary"
@@ -297,7 +314,7 @@ export default function ForgeWorkbenchPage() {
                   router.push("/me/wallet"); // L5：?intent=keep 死参数已删
                 }}
               >
-                去充值
+                {t("forge.goTopUp")}
               </Button>
             </div>
           </Dialog.Content>

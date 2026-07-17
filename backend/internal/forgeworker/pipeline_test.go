@@ -299,6 +299,9 @@ func testJob() events.ForgeJobMessage {
 func TestPipelineSuccessPath(t *testing.T) {
 	control := newFakeControl("paid")
 	pipe, store := newTestPipeline(control, &MockDeepSeek{})
+	// Match the production default so the deterministic mock must remain
+	// compatible with the theory-conformance lint.
+	pipe.Cfg.GranularityLintEnabled = true
 
 	if err := pipe.Run(context.Background(), testJob()); err != nil {
 		t.Fatalf("Run: %v", err)

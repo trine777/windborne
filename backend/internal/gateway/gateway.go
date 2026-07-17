@@ -121,7 +121,10 @@ func (h *Handler) routeFor(path string) (route, bool) {
 		// Streaming raw reverse proxy, no JWT (S4): raw body/query are
 		// the signature payloads, never rewritten.
 		return h.mustRoute(h.cfg.PaymentURL, true)
-	case path == "/v1/wallet" || strings.HasPrefix(path, "/v1/wallet/"):
+	case path == "/v1/wallet/balance":
+		// The only public wallet face is the subject-bound balance read.
+		// Reserve/commit/release/credit are internal settlement primitives
+		// and deliberately have no gateway route.
 		return h.mustRoute(h.cfg.AccountURL, false)
 	case path == "/v1/products" || strings.HasPrefix(path, "/v1/products/"):
 		// Product reads are public (api_spec §6: anonymous direct-link

@@ -346,11 +346,18 @@ func TestUsageBillableDiscountsCacheHits(t *testing.T) {
 
 func TestCostUSDUsesCacheHitPrice(t *testing.T) {
 	u := Usage{PromptTokens: 1_000_000, CompletionTokens: 0, PromptCacheHitTokens: 1_000_000}
-	if got := costUSD(u); got != 0.027 {
-		t.Fatalf("all-hit cost = %v, want 0.027", got)
+	if got := costUSD("deepseek-v4-flash", u); got != 0.0028 {
+		t.Fatalf("flash all-hit cost = %v, want 0.0028", got)
 	}
 	miss := Usage{PromptTokens: 1_000_000}
-	if got := costUSD(miss); got != 0.27 {
-		t.Fatalf("all-miss cost = %v, want 0.27", got)
+	if got := costUSD("deepseek-v4-flash", miss); got != 0.14 {
+		t.Fatalf("flash all-miss cost = %v, want 0.14", got)
+	}
+	out := Usage{CompletionTokens: 1_000_000}
+	if got := costUSD("deepseek-v4-pro", out); got != 0.87 {
+		t.Fatalf("pro output cost = %v, want 0.87", got)
+	}
+	if got := costUSD("unknown-model", miss); got != 0.435 {
+		t.Fatalf("unknown-model fallback cost = %v, want conservative 0.435", got)
 	}
 }

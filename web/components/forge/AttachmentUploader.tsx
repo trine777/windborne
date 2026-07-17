@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/endpoints/forge";
 import type { AttachmentView } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
+import { useT } from "@/lib/i18n/provider";
 
 export const ATTACHMENT_MAX_COUNT = 5;
 export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
@@ -37,6 +38,7 @@ export function AttachmentUploader({
   /** 首个附件上传成功后回传 draft_id；全部删除后回传 undefined */
   onDraftIdChange: (draftId: string | undefined) => void;
 }) {
+  const t = useT();
   const [items, setItems] = useState<AttachmentView[]>([]);
   const [draftId, setDraftId] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -50,11 +52,16 @@ export function AttachmentUploader({
     const accepted = [...files];
     for (const file of accepted) {
       if (items.length >= ATTACHMENT_MAX_COUNT) {
-        setError(`最多上传 ${ATTACHMENT_MAX_COUNT} 个附件`);
+        setError(t("forge.attachmentsMaxCount", { max: ATTACHMENT_MAX_COUNT }));
         break;
       }
       if (file.size > ATTACHMENT_MAX_BYTES) {
-        setError(`「${file.name}」超过 ${formatBytes(ATTACHMENT_MAX_BYTES)} 上限`);
+        setError(
+          t("forge.attachmentsOverSize", {
+            name: file.name,
+            max: formatBytes(ATTACHMENT_MAX_BYTES),
+          }),
+        );
         continue;
       }
       setBusy(true);
@@ -65,7 +72,7 @@ export function AttachmentUploader({
         onDraftIdChange(res.draft_id);
         setItems((prev) => [...prev, res.attachment]);
       } catch (e) {
-        setError(errorView(e).message);
+        setError(errorView(e, t).message);
       } finally {
         setBusy(false);
       }
@@ -78,7 +85,7 @@ export function AttachmentUploader({
     try {
       await deleteForgeAttachment(id);
     } catch (e) {
-      setError(errorView(e).message);
+      setError(errorView(e, t).message);
       return;
     }
     setItems((prev) => {
@@ -97,9 +104,9 @@ export function AttachmentUploader({
     <div className="mt-4">
       <div className="flex items-center justify-between">
         <label className="text-sm text-[var(--ws-ink-soft)]">
-          参考附件
-          <span className="ml-2 text-xs text-[var(--ws-ink-faint)]">
-            可选 · 作为额外原料喂给锻造
+          {t("forge.attachmentsLabel")}
+          <span className="ms-2 text-xs text-[var(--ws-ink-faint)]">
+            {t("forge.attachmentsLabelHint")}
           </span>
         </label>
         <button
@@ -108,7 +115,7 @@ export function AttachmentUploader({
           disabled={disabled || busy || full}
           onClick={() => inputRef.current?.click()}
         >
-          {busy ? "上传中…" : "添加附件"}
+          {busy ? t("forge.attachmentsUploading") : t("forge.attachmentsAdd")}
         </button>
         <input
           ref={inputRef}
@@ -132,23 +139,25 @@ export function AttachmentUploader({
                 <span className="truncate">{a.filename}</span>
                 <span className="shrink-0 text-[var(--ws-ink-faint)]">
                   {formatBytes(a.size_bytes)}
-                  {a.kind === "binary" ? " · 仅作来源标注" : ""}
+                  {a.kind === "binary"
+                    ? t("forge.attachmentSourceOnlyInline")
+                    : ""}
                 </span>
               </span>
               <button
                 type="button"
-                className="ml-3 shrink-0 underline text-[var(--ws-ink-soft)] hover:text-[var(--ws-error)] disabled:opacity-50"
+                className="ms-3 shrink-0 underline text-[var(--ws-ink-soft)] hover:text-[var(--ws-error)] disabled:opacity-50"
                 disabled={disabled}
                 onClick={() => void remove(a.id)}
               >
-                移除
+                {t("forge.attachmentRemove")}
               </button>
             </li>
           ))}
         </ul>
       ) : (
         <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
-          支持 md / txt / csv / json（正文入料）与 pdf / 图片（仅记来源）；单个 ≤5MB，至多 5 个
+          {t("forge.attachmentsHelp")}
         </p>
       )}
 

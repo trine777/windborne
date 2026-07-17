@@ -8,6 +8,9 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	sharedconfig "github.com/windborne/backend/internal/shared/config"
+	sharedservice "github.com/windborne/backend/internal/shared/service"
 )
 
 var testPasswordParams = PasswordParams{Memory: 64, Time: 1, Threads: 1, KeyLen: 32}
@@ -50,8 +53,8 @@ func verifiedRegister(t *testing.T, mux http.Handler, store Store, email, passwo
 func TestWalletHandlersReserveCreditCommitAndIdempotency(t *testing.T) {
 	mux, _ := newTestServer(t)
 
-	postJSON(t, mux, "/v1/wallet/credit", `{"account_id":"acct_1","amount":1000,"ref_no":"order_1"}`, http.StatusOK)
-	postJSON(t, mux, "/v1/wallet/credit", `{"account_id":"acct_1","amount":1000,"ref_no":"order_1"}`, http.StatusOK)
+	postJSON(t, mux, "/internal/wallet/credit", `{"account_id":"acct_1","amount":1000,"ref_no":"order_1"}`, http.StatusOK)
+	postJSON(t, mux, "/internal/wallet/credit", `{"account_id":"acct_1","amount":1000,"ref_no":"order_1"}`, http.StatusOK)
 
 	var bal map[string]any
 	getJSON(t, mux, "/v1/wallet/balance?account_id=acct_1", http.StatusOK, &bal)
@@ -60,8 +63,8 @@ func TestWalletHandlersReserveCreditCommitAndIdempotency(t *testing.T) {
 	}
 
 	var reserve map[string]any
-	postJSONDecode(t, mux, "/v1/wallet/reserve", `{"account_id":"acct_1","amount":500,"ref_no":"forge_1"}`, http.StatusOK, &reserve)
-	postJSON(t, mux, "/v1/wallet/reserve", `{"account_id":"acct_1","amount":500,"ref_no":"forge_1"}`, http.StatusOK)
+	postJSONDecode(t, mux, "/internal/wallet/reserve", `{"account_id":"acct_1","amount":500,"ref_no":"forge_1"}`, http.StatusOK, &reserve)
+	postJSON(t, mux, "/internal/wallet/reserve", `{"account_id":"acct_1","amount":500,"ref_no":"forge_1"}`, http.StatusOK)
 
 	getJSON(t, mux, "/v1/wallet/balance?account_id=acct_1", http.StatusOK, &bal)
 	if bal["reserved"].(float64) != 500 {
@@ -69,24 +72,65 @@ func TestWalletHandlersReserveCreditCommitAndIdempotency(t *testing.T) {
 	}
 
 	resID := reserve["reservation_id"].(string)
-	postJSON(t, mux, "/v1/wallet/commit", `{"reservation_id":"`+resID+`"}`, http.StatusOK)
+	postJSON(t, mux, "/internal/wallet/commit", `{"reservation_id":"`+resID+`"}`, http.StatusOK)
 	getJSON(t, mux, "/v1/wallet/balance?account_id=acct_1", http.StatusOK, &bal)
 	if bal["balance"].(float64) != 500 || bal["reserved"].(float64) != 0 {
 		t.Fatalf("wallet after commit = balance:%v reserved:%v", bal["balance"], bal["reserved"])
 	}
-	postJSON(t, mux, "/v1/wallet/release", `{"reservation_id":"`+resID+`"}`, http.StatusConflict)
-	postJSON(t, mux, "/v1/wallet/commit", `{"reservation_id":"unknown-res"}`, http.StatusConflict)
-	postJSON(t, mux, "/v1/wallet/reserve", `{"account_id":"acct_1","amount":9999,"ref_no":"forge_2"}`, http.StatusPaymentRequired)
+	postJSON(t, mux, "/internal/wallet/release", `{"reservation_id":"`+resID+`"}`, http.StatusConflict)
+	postJSON(t, mux, "/internal/wallet/commit", `{"reservation_id":"unknown-res"}`, http.StatusConflict)
+	postJSON(t, mux, "/internal/wallet/reserve", `{"account_id":"acct_1","amount":9999,"ref_no":"forge_2"}`, http.StatusPaymentRequired)
+}
+
+func TestWalletMutationsAreInternalTokenOnly(t *testing.T) {
+	accountMux, _ := newTestServer(t)
+	guarded := sharedservice.NewMux(sharedconfig.Config{
+		Service:       sharedconfig.ServiceAccount,
+		InternalToken: "secret",
+	}, func(mux *http.ServeMux, _ sharedconfig.Config) {
+		mux.Handle("/", accountMux)
+	})
+
+	body := `{"account_id":"acct_1","amount":1000,"ref_no":"order_1"}`
+	for _, token := range []string{"", "wrong"} {
+		req := httptest.NewRequest(http.MethodPost, "/internal/wallet/credit", bytes.NewBufferString(body))
+		if token != "" {
+			req.Header.Set("X-Internal-Token", token)
+		}
+		rec := httptest.NewRecorder()
+		guarded.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("token %q status = %d, want 403", token, rec.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/internal/wallet/credit", bytes.NewBufferString(body))
+	req.Header.Set("X-Internal-Token", "secret")
+	rec := httptest.NewRecorder()
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("internal credit status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// The former public path must stay absent even when a caller knows the
+	// internal token; network and route boundaries are independent layers.
+	req = httptest.NewRequest(http.MethodPost, "/v1/wallet/credit", bytes.NewBufferString(body))
+	req.Header.Set("X-Internal-Token", "secret")
+	rec = httptest.NewRecorder()
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("legacy public credit status = %d, want 404", rec.Code)
+	}
 }
 
 func TestFreeReservationReleaseDoesNotConsumeQuotaOverHTTP(t *testing.T) {
 	mux, _ := newTestServer(t)
 
 	var reserve map[string]any
-	postJSONDecode(t, mux, "/v1/wallet/reserve-free", `{"account_id":"acct_1","ref_no":"forge_free"}`, http.StatusOK, &reserve)
-	postJSON(t, mux, "/v1/wallet/reserve-free", `{"account_id":"acct_1","ref_no":"forge_free_2"}`, http.StatusConflict)
-	postJSON(t, mux, "/v1/wallet/release-free", `{"reservation_id":"`+reserve["reservation_id"].(string)+`"}`, http.StatusOK)
-	postJSON(t, mux, "/v1/wallet/reserve-free", `{"account_id":"acct_1","ref_no":"forge_free_3"}`, http.StatusOK)
+	postJSONDecode(t, mux, "/internal/wallet/reserve-free", `{"account_id":"acct_1","ref_no":"forge_free"}`, http.StatusOK, &reserve)
+	postJSON(t, mux, "/internal/wallet/reserve-free", `{"account_id":"acct_1","ref_no":"forge_free_2"}`, http.StatusConflict)
+	postJSON(t, mux, "/internal/wallet/release-free", `{"reservation_id":"`+reserve["reservation_id"].(string)+`"}`, http.StatusOK)
+	postJSON(t, mux, "/internal/wallet/reserve-free", `{"account_id":"acct_1","ref_no":"forge_free_3"}`, http.StatusOK)
 
 	var bal map[string]any
 	getJSON(t, mux, "/v1/wallet/balance?account_id=acct_1", http.StatusOK, &bal)
@@ -215,8 +259,8 @@ func TestOpsEndpointsRequireNoteAndWork(t *testing.T) {
 
 	// wallet ops view + force-release
 	var reserve map[string]any
-	postJSON(t, mux, "/v1/wallet/credit", `{"account_id":"`+accountID+`","amount":1000,"ref_no":"order_x"}`, http.StatusOK)
-	postJSONDecode(t, mux, "/v1/wallet/reserve", `{"account_id":"`+accountID+`","amount":400,"ref_no":"forge_x"}`, http.StatusOK, &reserve)
+	postJSON(t, mux, "/internal/wallet/credit", `{"account_id":"`+accountID+`","amount":1000,"ref_no":"order_x"}`, http.StatusOK)
+	postJSONDecode(t, mux, "/internal/wallet/reserve", `{"account_id":"`+accountID+`","amount":400,"ref_no":"forge_x"}`, http.StatusOK, &reserve)
 
 	var walletView map[string]any
 	getJSON(t, mux, "/internal/ops/wallet/"+accountID, http.StatusOK, &walletView)
@@ -247,9 +291,9 @@ func TestOpsEndpointsRequireNoteAndWork(t *testing.T) {
 func TestLedgerCursorPagination(t *testing.T) {
 	mux, _ := newTestServer(t)
 
-	postJSON(t, mux, "/v1/wallet/credit", `{"account_id":"acct_led","amount":100,"ref_no":"o1"}`, http.StatusOK)
-	postJSON(t, mux, "/v1/wallet/credit", `{"account_id":"acct_led","amount":200,"ref_no":"o2"}`, http.StatusOK)
-	postJSON(t, mux, "/v1/wallet/credit", `{"account_id":"acct_led","amount":300,"ref_no":"o3"}`, http.StatusOK)
+	postJSON(t, mux, "/internal/wallet/credit", `{"account_id":"acct_led","amount":100,"ref_no":"o1"}`, http.StatusOK)
+	postJSON(t, mux, "/internal/wallet/credit", `{"account_id":"acct_led","amount":200,"ref_no":"o2"}`, http.StatusOK)
+	postJSON(t, mux, "/internal/wallet/credit", `{"account_id":"acct_led","amount":300,"ref_no":"o3"}`, http.StatusOK)
 
 	var page1 struct {
 		Items  []map[string]any `json:"items"`

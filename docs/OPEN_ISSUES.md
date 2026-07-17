@@ -1,25 +1,34 @@
 # Windborne · OPEN_ISSUES（当前未决清单 · 唯一活台账）
 
 > 建立: 2026-06-10 · 来源: REVIEW_GAPS B5 / **G-57 收口产物**。
-> 缺口编号 G-xx 的「缺什么/取证/对抗核查」详情见 `docs/REVIEW_GAPS.md` §2；F-xx 详情见 `services/_CONSISTENCY_AUDIT.md` §1。本文只维护**状态**。
+> 旧 G-xx/F-xx 的取证详情已归档到
+> `docs/archive/audits/REVIEW_GAPS.2026-06-10.md` 与
+> `docs/archive/audits/cross-spec-consistency.2026-06-09.md`。本文只维护**当前状态**；
+> 文档与实现的新漂移统一登记在 `docs/audits/architecture_consistency/`。
+> 本文的“唯一活台账”只覆盖产品、工程决策和历史 G-xx 收口状态；代码与规范漂移的统一问题表是
+> `docs/audits/architecture_consistency/ISSUES_BY_MODULE.md`。
 
 ---
 
 ## §0 本文地位与维护规则
 
-**本文是全项目唯一活的「当前未决清单」。** 以下三处历史登记**不再更新、状态一律以本文为准**：
+**本文是产品与工程决策唯一活的「当前未决清单」。** 实现漂移由模块问题台账维护。以下三处历史登记**不再更新、状态一律以本文为准**：
 
 | 历史登记 | 性质 | 失真点（为何不再可信） |
 |---|---|---|
-| `services/_CONSISTENCY_AUDIT.md`（F-01~F-13） | 2026-06-09 快照 | F-01 声称 api_spec/migration_plan 无 free 端点/列——6/10 已补，未销项；F-05 引证 ARCHITECTURE:91 已被改写（见 §5） |
-| `context_map.md` 内嵌审计索引（行 315 等「见审计 F-xx」注记） | 跨服务事实源的旁注 | 与 audit 同步于 6/9，同样未随 6/10 回写销项 |
-| `SYSTEM_DESIGN.md` ④ 开放决策清单（A/B/C/D） | 五域合成稿的待拍板登记 | ④A.3 仍把已回写的 F-01 标为「待确认」；部分 ✅ 注记与 REVIEW_GAPS 批次状态错位 |
+| `archive/audits/cross-spec-consistency.2026-06-09.md`（F-01~F-13） | 2026-06-09 快照 | F-01 声称 api_spec/migration_plan 无 free 端点/列——6/10 已补，未销项；F-05 引证 ARCHITECTURE:91 已被改写（见 §5） |
+| `archive/design/context_map.2026-06-09.md` 内嵌审计索引 | 跨服务历史快照的旁注 | 与 audit 同步于 6/9，同样未随 6/10 回写销项 |
+| `archive/design/SYSTEM_DESIGN.five-domain-synthesis.md` ④ 开放决策清单 | 五域合成中间稿的待拍板登记 | ④A.3 仍把已回写的 F-01 标为「待确认」；部分 ✅ 注记与旧 REVIEW_GAPS 批次状态错位 |
 
 **维护规则**：
 1. **收口一项勾一项**——任一缺口收口后，在本文对应行打 `[x]` 并注记落点文档；不改历史登记。
-2. 新发现缺口：先在 `REVIEW_GAPS.md` §2 登记详情（编号续排），再在本文挂状态行。
+2. 新发现的“文档与实现漂移”登记到 `audits/architecture_consistency/<source>.audit.md`；
+   新产品/工程未决项直接在本文续号，不再复活旧 REVIEW_GAPS。
 3. 状态冲突时（本文 vs REVIEW_GAPS 复选框 vs 任何历史登记），**以本文为准**；REVIEW_GAPS 复选框尽量同步勾选，但不作为权威。
 4. 权威链不变：L1 v0.2（ARCHITECTURE §0 + BUSINESS_LOGIC + PRICING）> 实现入口（MICROSERVICE_BACKEND_SCOPE + eng_spec/{api_spec, migration_plan, event_wire_spec}）> services/*/tech_design.md > ddd/ 历史层。
+5. 代码当前实态统一从 `docs/spec/` 阅读；反向抽取发现的漂移从
+   `audits/architecture_consistency/implementation_spec.audit.md` 进入，最终状态以对应专项 audit 为准；
+   按模块和 P0/P1/P2 查看时使用 `audits/architecture_consistency/ISSUES_BY_MODULE.md`。
 
 ---
 
@@ -127,7 +136,8 @@
 
 ## §7 后端实现状态（2026-06-11 · backend/ 全量落地）
 
-> 落点: `backend/`（Go 微服务）+ `deploy/` + `scripts/` + `Makefile`。过程记录见 `docs/backend_implementation_sop.md` §3「2026-06-11 completion pass」。
+> 落点: `backend/`（Go 微服务）+ `deploy/` + `scripts/` + `Makefile`。历史过程记录见
+> `docs/archive/worklogs/backend_implementation_sop.2026-06.md` §3「2026-06-11 completion pass」。
 
 **已完成并通过验收**：
 - 六服务（account/commerce/payment/entitlement/nailforge-control/gateway）+ forge-worker（无状态 Go 实现，JetStream redelivery 即检查点，**不用 forge_worker_db**——与 ops_and_deploy §1.2 的 Python checkpointer 话术有意偏离，库仍预建保留 expand 位）。

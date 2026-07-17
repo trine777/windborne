@@ -90,7 +90,8 @@ body {
 body {
   background: var(--ws-paper);
   color: var(--ws-ink);
-  font-family: var(--ws-font-body);
+  /* 阿语字形回退到 Cairo（拉丁/中文仍走主体字体,Cairo 只接主体字体没有的阿语字形） */
+  font-family: var(--ws-font-body), var(--font-arabic), system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -102,7 +103,7 @@ body {
 h1,
 h2,
 h3 {
-  font-family: var(--ws-font-display);
+  font-family: var(--ws-font-display), var(--font-arabic), system-ui, sans-serif;
   font-weight: 600;
   color: var(--ws-navy);
   letter-spacing: 0.005em;

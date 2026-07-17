@@ -10,6 +10,11 @@
 # in-browser refresh/direct-load of /me/wallet hit the gateway with no Bearer
 # token and rendered the raw {"error":{"code":"AuthFailed"}} JSON to the user.
 {$PUBLIC_HOST:localhost} {
+	# Operator/admin surfaces are SSH/internal only. Deny them before the
+	# generic Web fallback so a future Next route cannot reopen the edge.
+	@operator path /admin /admin/* /ops /ops/*
+	respond @operator 404
+
 	# /v1 and /webhooks never collide with page routes -> always gateway.
 	@api path /v1/* /webhooks/*
 	handle @api {

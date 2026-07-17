@@ -7,6 +7,15 @@ import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LibraryInlineContents } from "@/components/library/LibraryInlineContents";
 import { libraryItemView, NAIL_PACK_CONTENTS } from "@/lib/catalog";
+import { LocaleProvider } from "@/lib/i18n/provider";
+import { en } from "@/lib/i18n/dictionaries";
+
+// NAIL_PACK_CONTENTS[0] 现在是字典 key（"catalog.nailPackContents1"）；
+// 组件经 t() 渲染英文文案，断言用字典源 en.catalog.* 取对应英文值。
+const packLine0 =
+  en.catalog[
+    NAIL_PACK_CONTENTS[0].split(".")[1] as keyof typeof en.catalog
+  ];
 
 const ASSET_REF = "skills/f8879e2c-377c-4ac0-badc-a2232f5be44d/nail_pack.zip";
 
@@ -22,7 +31,11 @@ function wrap(ui: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
+  return (
+    <LocaleProvider initialLocale="en">
+      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+    </LocaleProvider>
+  );
 }
 
 describe("LibraryInlineContents 列表行内清单", () => {
@@ -57,15 +70,15 @@ describe("LibraryInlineContents 列表行内清单", () => {
       ),
     );
 
-    fireEvent.click(screen.getByText("内容物清单"));
+    fireEvent.click(screen.getByText(en.catalog.contentsListTitle));
 
     await waitFor(() => {
       expect(screen.getByText("SKILL.md")).toBeTruthy();
     });
     expect(screen.getByText("AGENTS.md")).toBeTruthy();
     expect(screen.getByText("README.md")).toBeTruthy();
-    expect(screen.getByText("3 个文件")).toBeTruthy();
-    expect(screen.queryByText(NAIL_PACK_CONTENTS[0])).toBeNull();
+    expect(screen.getByText(en.catalog.fileCount.replace("{n}", "3"))).toBeTruthy();
+    expect(screen.queryByText(packLine0)).toBeNull();
     expect(mockedGetAssetDetail).toHaveBeenCalledWith(ASSET_REF);
   });
 
@@ -85,11 +98,12 @@ describe("LibraryInlineContents 列表行内清单", () => {
       ),
     );
 
-    fireEvent.click(screen.getByText("内容物清单"));
+    fireEvent.click(screen.getByText(en.catalog.contentsListTitle));
 
     await waitFor(() => {
-      expect(screen.getByText(/SKILL\.md — 任务契约/)).toBeTruthy();
+      expect(screen.getByText(/SKILL\.md — the task contract/)).toBeTruthy();
     });
-    expect(screen.queryByText(/认知原子论/)).toBeNull();
+    // 不应出现成套包（认知原子论 = Cognitive-atom theory）文案
+    expect(screen.queryByText(/Cognitive-atom theory/)).toBeNull();
   });
 });

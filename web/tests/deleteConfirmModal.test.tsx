@@ -7,11 +7,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
 } from "@testing-library/react";
 import { setupServer } from "msw/node";
 import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
+import { en } from "@/lib/i18n/dictionaries";
+import { renderL } from "./i18nRender";
 import { handlers } from "@/mocks/handlers";
 import { resetScenario } from "@/mocks/scenarios";
 import { useAuthStore } from "@/lib/auth/store";
@@ -23,7 +24,7 @@ describe("DeleteConfirmModal 输入删除确认", () => {
 
   it("input 非「删除」时确认按钮禁用，等于「删除」后可确认", () => {
     const onConfirm = vi.fn();
-    render(
+    renderL(
       <DeleteConfirmModal
         title="删除技能"
         itemLabel="解析器"
@@ -32,11 +33,17 @@ describe("DeleteConfirmModal 输入删除确认", () => {
       />,
     );
 
-    const confirm = screen.getByRole("button", { name: "确认删除" }) as HTMLButtonElement;
+    // 确认按钮文案来自字典（deleteConfirmButton = "Confirm delete"）
+    const confirm = screen.getByRole("button", {
+      name: en.misc.deleteConfirmButton,
+    }) as HTMLButtonElement;
     // 初始空输入 → 禁用
     expect(confirm.disabled).toBe(true);
 
-    const input = screen.getByLabelText("输入删除以确认");
+    // 输入框 aria-label 来自字典；confirmWord 默认仍是中文「删除」
+    const input = screen.getByLabelText(
+      en.misc.deleteConfirmTypeAria.replace("{word}", "删除"),
+    );
     // 错字 → 仍禁用
     fireEvent.change(input, { target: { value: "删" } });
     expect(confirm.disabled).toBe(true);
@@ -53,7 +60,7 @@ describe("DeleteConfirmModal 输入删除确认", () => {
 
   it("input 非「删除」时点击确认不触发 onConfirm（提交也被门禁拦住）", () => {
     const onConfirm = vi.fn();
-    render(
+    renderL(
       <DeleteConfirmModal
         title="删除技能"
         itemLabel="解析器"
@@ -61,7 +68,9 @@ describe("DeleteConfirmModal 输入删除确认", () => {
         onClose={() => {}}
       />,
     );
-    const input = screen.getByLabelText("输入删除以确认");
+    const input = screen.getByLabelText(
+      en.misc.deleteConfirmTypeAria.replace("{word}", "删除"),
+    );
     fireEvent.change(input, { target: { value: "xxx" } });
     // 直接提交表单（回车）也不应触发
     fireEvent.submit(input.closest("form")!);
@@ -69,7 +78,8 @@ describe("DeleteConfirmModal 输入删除确认", () => {
   });
 
   it("付费资产 warning 文案展示", () => {
-    render(
+    // warning 是调用方传入的 prop（非被翻译 UI 文案），原样渲染，保持中文断言。
+    renderL(
       <DeleteConfirmModal
         title="从资产库移除"
         itemLabel="成套钉装文件包"

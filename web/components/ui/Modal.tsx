@@ -12,6 +12,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { useT } from "@/lib/i18n/provider";
 
 export interface ModalProps {
   open: boolean;
@@ -23,6 +24,7 @@ export interface ModalProps {
 }
 
 export function Modal({ open, title, onClose, children, busy = false }: ModalProps) {
+  const t = useT();
   // SSR/首帧无 document：挂载后再 portal，避免 hydration 落差。
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
@@ -64,7 +66,7 @@ export function Modal({ open, title, onClose, children, busy = false }: ModalPro
             className="text-[var(--ws-ink-faint)] hover:text-[var(--ws-ink)] disabled:opacity-40"
             onClick={onClose}
             disabled={busy}
-            aria-label="关闭"
+            aria-label={t("common.close")}
           >
             ✕
           </button>

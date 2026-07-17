@@ -57,6 +57,7 @@ func New(service *usecase.Service, idemStore IdemStore, outboxStats OutboxStats,
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/intents", h.createIntent)
+	mux.HandleFunc("GET /internal/intents/{intent_id}", h.getIntent)
 	mux.HandleFunc("GET /webhooks/wechat", h.wechatWebhook)
 	mux.HandleFunc("POST /webhooks/wechatpay", h.wechatpayWebhook)
 	mux.HandleFunc("POST /webhooks/usdt", h.usdtWebhook)
@@ -113,6 +114,25 @@ func (h *Handler) createIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.JSON(w, http.StatusCreated, toIntentResponse(intent))
+}
+
+func (h *Handler) getIntent(w http.ResponseWriter, r *http.Request) {
+	intent, err := h.service.Intent(r.Context(), r.PathValue("intent_id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"intent_id":       intent.IntentID,
+		"order_no":        intent.OrderNo,
+		"provider":        intent.Provider,
+		"provider_ref":    intent.ProviderRef,
+		"state":           intent.State,
+		"expected_amount": intent.ExpectedAmount,
+		"paid_amount":     intent.PaidAmount,
+		"mismatch_kind":   intent.MismatchKind,
+		"expires_at":      intent.ExpiresAt,
+	})
 }
 
 // --- webhooks ---

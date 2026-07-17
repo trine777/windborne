@@ -530,7 +530,7 @@ wind → materials → [澄清路由 LLM 判定]
 
 ### 12.7 演进 TBD（诚实登记）
 
-- SSE 推流（`GET /v1/forge/:id/stream`）仍 P1——本次 clarify 走 poll，详情页轮询 `GET /v1/forge/:id` 取 `pending_clarify`。
+- SSE 推流仍 P1 deferred，且当前 route 未注册；clarify 走 poll，详情页轮询 `GET /v1/forge/:id` 取 `pending_clarify`。
 - 二进制附件机读（pdf 文本层抽取 / 图片多模态）待 LLM 工具面支持，现仅元信息标注 `machine_read=false`。
 - 附件正文抽取仅纯文本/轻结构（md/json/csv）；富文档（docx/xlsx）解析未做，归类型闭集外 `UPLOAD_NOT_SUPPORTED`。
 
@@ -602,4 +602,3 @@ wind → materials → [澄清路由 LLM 判定]
 - config 三键（`FORGE_DECOMP_ENABLED`/`_PACKAGES_PER_UNIT`/`_MAX_UNITS`）+ `.env.example`。
 - 前端：`api/types`（`PendingDecomposition`/`DecompositionView`/`DecompTier`）+ `endpoints/forge.ts::decideForgeDecomposition` + 详情页 `DecompositionGatePanel`（N 包清单 + 勾选降档 + 两操作 + 实时档位）+ timeline（`decompose` 节点文案 + `decompose_timeout` 失败文案）。
 - 新错误码：`DECOMP_OVER_LIMIT`(400)。
-

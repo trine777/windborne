@@ -1,7 +1,9 @@
 # Windborne 架构框架 (大框架 · v0.1 · 已锁定)
 
-> 这是**锁定的宏观框架**。模块级/契约级细节见 [TECH_DESIGN.md](TECH_DESIGN.md)。
-> 后端微服务实现入口与验收矩阵见 [MICROSERVICE_BACKEND_SCOPE.md](MICROSERVICE_BACKEND_SCOPE.md)。
+> 这是**锁定的宏观框架**。后端微服务实现入口与验收矩阵见
+> [MICROSERVICE_BACKEND_SCOPE.md](MICROSERVICE_BACKEND_SCOPE.md)，字段级契约见
+> [`eng_spec/`](eng_spec/)，当前文档与实现漂移见
+> [`audits/architecture_consistency/`](audits/architecture_consistency/)。
 >
 > 架构主张：**把「两类首发商品 × 两种支付」压缩成「asset/credits 权益模型 × 一个支付插件框架」，用事件把支付与履约解耦。**
 
@@ -89,7 +91,7 @@
 | 数据 | PostgreSQL（database-per-service）+ GORM（起步）→ golang-migrate（生产） |
 | 事件总线 | NATS JetStream（持久化、ack/重试） |
 | 通信 | 对外 REST(Gateway)；内部 REST→按需 gRPC；异步默认事件 |
-| 鉴权 | **account 颁发** JWT、**Gateway 校验**（下游信任，gateway 不签发）；统一裁决见 [_CONSISTENCY_AUDIT F-05](services/_CONSISTENCY_AUDIT.md) |
+| 鉴权 | **account 颁发** JWT、**Gateway 校验**（下游信任，gateway 不签发）；当前契约见 [SECURITY_DESIGN.md](SECURITY_DESIGN.md) S1 |
 | 前端 | Next.js (React) |
 | 可观测 | slog(JSON) + OpenTelemetry |
 | 编排 | docker-compose（现在）→ k8s-ready（结构上预留） |

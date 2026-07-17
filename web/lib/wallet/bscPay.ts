@@ -1,7 +1,7 @@
 /**
  * BSC(BNB Smart Chain)BEP-20 USDT 直付流(收银台 usdt_bsc 轨)。
  *
- * 走 EIP-1193 注入钱包(MetaMask / 币安钱包):切链到 BSC(0x38,缺链
+ * 走 EIP-1193 注入钱包(MetaMask / 欧易 OKX 等):切链到 BSC(0x38,缺链
  * 自动 wallet_addEthereumChain)→ eth_sendTransaction 调 USDT 合约
  * transfer(收款地址, 金额)。ERC-20 calldata 手工编码,零运行时依赖
  * (与 eip1193.ts 同选型纪律)。

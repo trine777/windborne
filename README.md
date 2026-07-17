@@ -76,6 +76,7 @@ cd web && cp .env.example .env.local && npm install && npm run dev
 
 > **权威链（冲突裁决顺序，已锁定）**: L1 v0.2（ARCHITECTURE §0 + BUSINESS_LOGIC + PRICING_AND_BILLING）> 实现入口（MICROSERVICE_BACKEND_SCOPE + eng_spec/）> 各 services/*/tech_design.md（L3）> ddd/ 历史层。
 
+- 文档导航与治理规则: [`docs/README.md`](docs/README.md)
 - 微服务首发范围与验收矩阵: [`docs/MICROSERVICE_BACKEND_SCOPE.md`](docs/MICROSERVICE_BACKEND_SCOPE.md)
 - 架构范围锁定: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - API 契约: [`docs/eng_spec/api_spec.md`](docs/eng_spec/api_spec.md)

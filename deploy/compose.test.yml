@@ -1,7 +1,7 @@
 # E2E orchestration (ops_and_deploy §6.2): production subset + provider
 # mocks. Pulled up/down by testcontainers-go ComposeStack from the Go
 # test process. No host ports except none -- tests join the network.
-name: windborne-test
+name: ${TEST_COMPOSE_PROJECT:-windborne-test}
 
 x-test-env: &test-env
   ENV: dev
@@ -13,7 +13,7 @@ x-test-env: &test-env
   MINIO_ENDPOINT: http://minio:9000
   # Distinct public host so the smoke can assert the §7.5 dual-endpoint
   # split (signed URL host != internal endpoint); nothing fetches it.
-  # Browser-reachable presign host (pairs with the minio 127.0.0.1:19000 host
+  # Browser-reachable presign host (pairs with the configurable MinIO host
   # mapping). Override with a real public host when testing through a proxy.
   MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://127.0.0.1:19000}
   MINIO_ACCESS_KEY: testminio
@@ -44,7 +44,7 @@ services:
       <<: *test-env
       HTTP_ADDR: ":8080"
     ports:
-      - "127.0.0.1:18088:8080"
+      - "127.0.0.1:${TEST_GATEWAY_PORT:-18088}:8080"
 
   account:
     <<: *go-test-service
@@ -108,7 +108,7 @@ services:
       DATABASE_URL: postgres://windborne:test@postgres:5432/admin_db?sslmode=disable
       ADMIN_TOKEN: test-admin-token
     ports:
-      - "127.0.0.1:18091:8087"
+      - "127.0.0.1:${TEST_ADMIN_PORT:-18091}:8087"
 
   forge-worker:
     image: windborne/forge-worker:${IMAGE_TAG:-dev}
@@ -129,7 +129,7 @@ services:
       VMQ_KEY: test-vmq-key
       PAYMENT_WEBHOOK_URL: http://payment:8083/webhooks/wechat
     ports:
-      - "127.0.0.1:18089:18080"
+      - "127.0.0.1:${TEST_VMQ_PORT:-18089}:18080"
 
   btcpay-mock:
     image: windborne/btcpay-mock:${IMAGE_TAG:-dev}
@@ -138,7 +138,7 @@ services:
       BTCPAY_WEBHOOK_SECRET: test-btcpay-webhook-secret
       PAYMENT_WEBHOOK_URL: http://payment:8083/webhooks/usdt
     ports:
-      - "127.0.0.1:18090:18081"
+      - "127.0.0.1:${TEST_BTCPAY_PORT:-18090}:18081"
 
   postgres:
     image: pgvector/pgvector:pg17
@@ -169,7 +169,7 @@ services:
     # browser during local integration runs (R3 finding: fake domain
     # storage.windborne.test is unresolvable on the host -> download dead).
     ports:
-      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:${TEST_MINIO_PORT:-19000}:9000"
     environment:
       MINIO_ROOT_USER: testminio
       MINIO_ROOT_PASSWORD: testminio123

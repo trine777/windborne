@@ -4,7 +4,8 @@
 > **Contract source is DERIVED** — there is no `feature_contract_forge` artifact for windborne; the DTOs, error
 > codes, and idempotency keys consumed here are **derived from the L2 DDD bundle** (`docs/ddd/design_doc.md` v1 +
 > `design_doc_delta_v2.md` + `design_doc_delta_v3.md` + `ddd_contract*.yaml` + `repositories/*.yaml` +
-> `handoffs/*.md`) and the locked L1 (`ARCHITECTURE.md §0`, `TECH_DESIGN.md`). `sign_off = "derived"`. See
+> `handoffs/*.md`) and the locked L1 (`ARCHITECTURE.md §0`; early technical testimony now archived at
+> `archive/design/TECH_DESIGN.v0.1.md`). `sign_off = "derived"`. See
 > `be_spec_contract.yaml` and `backend_eng_spec.md §1` for the honest derived-contract declaration.
 >
 > Caller: **windborne**, Go + Gin, PostgreSQL **database-per-service**, NATS JetStream, hexagonal ports/adapters.
@@ -110,13 +111,13 @@
 
 | Method | Path | Auth | Idempotency-Key | tx | Error codes | Req → Resp |
 |---|---|---|---|---|---|---|
-| POST | `/v1/wallet/reserve` | internal (Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate` (Wallet) | `ErrInsufficient`, `ValidationError` | `{account_id, amount, ref_no}` → `200 {reservation_id, state:"held", expires_at}` |
-| POST | `/v1/wallet/reserve-free` | internal (Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate` (Wallet) | `ErrNoFreeQuota`, `ValidationError` | `{account_id, ref_no}` → `200 {reservation_id, state:"held", kind:"free", expires_at}` |
-| POST | `/v1/wallet/commit` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed"}` |
-| POST | `/v1/wallet/commit-free` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed", kind:"free"}` |
-| POST | `/v1/wallet/release` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released"}` |
-| POST | `/v1/wallet/release-free` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released", kind:"free"}` |
-| POST | `/v1/wallet/credit` | internal (event-fulfilment only) | `body:(account_id,ref_no)` → `credit_ledger UNIQUE` | `serializable / single_aggregate` (Wallet) | (none — duplicate is a **no-op returning prior fact**) | `{account_id, amount, ref_no}` → `200 {balance, ledger_id}` |
+| POST | `/internal/wallet/reserve` | internal (Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate` (Wallet) | `ErrInsufficient`, `ValidationError` | `{account_id, amount, ref_no}` → `200 {reservation_id, state:"held", expires_at}` |
+| POST | `/internal/wallet/reserve-free` | internal (Forge→Wallet) | `body:(account_id,ref_no)` → `reservations` | `serializable / single_aggregate` (Wallet) | `ErrNoFreeQuota`, `ValidationError` | `{account_id, ref_no}` → `200 {reservation_id, state:"held", kind:"free", expires_at}` |
+| POST | `/internal/wallet/commit` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed"}` |
+| POST | `/internal/wallet/commit-free` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"committed", kind:"free"}` |
+| POST | `/internal/wallet/release` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released"}` |
+| POST | `/internal/wallet/release-free` | internal | `body:reservation_id` (terminal-state guard) | `serializable / single_aggregate` (Wallet) | `ErrUnknownRes`, `ErrResNotHeld` | `{reservation_id}` → `200 {state:"released", kind:"free"}` |
+| POST | `/internal/wallet/credit` | internal (event-fulfilment only) | `body:(account_id,ref_no)` → `credit_ledger UNIQUE` | `serializable / single_aggregate` (Wallet) | (none — duplicate is a **no-op returning prior fact**) | `{account_id, amount, ref_no}` → `200 {balance, ledger_id}` |
 | GET | `/v1/wallet/balance` | jwt+owner | n/a (read) | none | `ErrNotFound` | `?account_id` → `200 {balance, reserved, available, free_forge_quota}`（补 `free_forge_quota`，对齐 L3 `services/account-wallet/tech_design.md` §2.2） |
 | GET | `/internal/ledger` | internal (gateway BFF `/me/wallet/ledger` 下游读) | n/a (read) | none | — | `?account_id&cursor&limit` → `200 {items:[{delta, reason, ref_no, at}], cursor?}`（§0.2 分页 ✅已裁决 O8） |
 
@@ -171,7 +172,7 @@
 | GET | `/webhooks/wechat` | webhook-sig (md5) | `provider:payId` | `serializable / single_aggregate` (PaymentIntent) | `SignatureInvalid`, `ErrAmountMismatch`→quarantine | V免签 GET query params → **literal `success`** body (UTF-8)（方法 POST→**GET** ✅已裁决 O12，X3 实锤：V免签 notify 以 GET query string 传参，payment_integration_spec §1.5；front-proxy/gateway 直通 raw query 不重写）；**仅 V免签兜底轨使用** |
 | POST | `/webhooks/wechatpay` | webhook-sig (微信支付公钥 RSA-SHA256 头签 + APIv3 AES-256-GCM resource 解密) | `provider:out_trade_no`（= CNY 轨 payId） | `serializable / single_aggregate` (PaymentIntent) | 401 验签失败（微信将重试）、404 官方轨未配置 | 官方微信支付 APIv3 notify（`TRANSACTION.SUCCESS` 加密 envelope）→ `200 {"code":"SUCCESS"}`；验签头 `Wechatpay-Serial/Timestamp/Nonce/Signature`（±5min 时间窗）；解密后 `out_trade_no` 反查 intent，`amount.total`（分→2dp 元）入 settle-once；重放 = noop ack（2026-06-13 官方接入，gateway raw 反代不重写 body） |
 | POST | `/webhooks/usdt` | webhook-sig (HMAC-SHA256 raw bytes) | `provider:invoiceId` | `serializable / single_aggregate` (PaymentIntent) | `SignatureInvalid`, `ErrAmountMismatch`→quarantine | BTCPay `InvoiceSettled` raw body → `200` |
-| GET | `/internal/intents/:intent_id` | internal | n/a (read) | none | `ErrNotFound` | → `200 PaymentIntent{state, paid_amount?, mismatch_kind?}` |
+| GET | `/internal/intents/:intent_id` | internal | n/a (read) | none | `ErrNotFound` | → `200 {intent_id, order_no, provider, provider_ref, state, expected_amount, paid_amount?, mismatch_kind?, expires_at}`（不返回 ops-only raw hash / webhook attempts / review fields） |
 
 > Webhook settle invariants: **settle-once** + **exact amount-match** + **signature-verified**. A sig-valid but
 > non-exact payment goes to `mismatched (quarantine)` + `PaymentAmountMismatched{kind}` + operator escalation —
@@ -239,19 +240,16 @@
 | GET | `/internal/skills` | internal (gateway BFF `/me/skills` 下游读) | n/a (read) | none | — | `?account_id&cursor&limit` → `200 {items:[{id, name, version, publish_state, list_price, created_at}], cursor?}`（§0.2 分页 ✅已裁决 O8） |
 | GET | `/internal/skills/:id` | internal (gateway BFF `/me/skills/:id` detail 下游读) | n/a (read) | none | `ErrNotFound` | → `200 Skill{id, account_id, name, version, manifest, artifact_ref?, publish_state, doc_status, bundle_state, forge_job_id, created_at}`（owner 校验由 gateway 持 `X-Account-Id` 前置比对 `skills.account_id`——返回体含 `account_id` 供比对；★ ✅已裁决 关 G-01 收口） |
 
-**「P1 注册，v0.2 禁用（MVP wind one-shot，poll 替代）」** — contract registered for P1, **not routed in v0.2**
-(FORGE_DOMAIN_RESOLUTION R7):
+**P1 deferred：SSE 未注册，v0.2 只提供 poll。**
 
-| Method | Path | Auth | Idempotency-Key | tx | Error codes | Req → Resp |
-|---|---|---|---|---|---|---|
-| GET | `/v1/forge/:id/stream` | jwt+owner | n/a (read) | none | — (P1) | SSE, `event ∈ {clarify, progress, escalation, done, failed}`, monotonic `id` + `Last-Event-ID` replay |
+`GET /v1/forge/:id/stream` 当前不在 HTTP registrar 中，请求返回 404。未来实现 SSE 时必须连同 owner 鉴权、单调 event id、`Last-Event-ID` replay 和连接容量测试一起交付，不能先注册占位 handler。
 
 > **`/v1/forge/:id/clarify` 已落地（forge-0008 §B）** — 原 P1 deferred 的澄清交互本次实现（poll 取代 SSE）。状态机扩
 > `clarifying`（pre-charge 等待态）：worker 在 wind+materials 后由澄清路由 LLM 判定意图是否过模糊；需澄清则回调
 > `/internal/forge/:id/clarify-request` 落 pending turn 并把 job 翻 `clarifying`（预留不释放、零扣费），ack 当前消息。
 > 用户经 `/v1/forge/:id/clarify` 回答/跳过 → job 回 `queued` 并以 `clarify_round` 去重重投 JetStream；超时
 > （`CLARIFY_DEADLINE`，默认 24h）未答由 clarify sweeper 释放预留并 `rejected(clarify_timeout)`。意图清晰时路由判定不澄清，
-> 「一把过」体验不变；`CLARIFY_ENABLED=false` 或 `CLARIFY_MAX_ROUNDS` 用尽则直通。SSE 流仍 P1。
+> 「一把过」体验不变；`CLARIFY_ENABLED=false` 或 `CLARIFY_MAX_ROUNDS` 用尽则直通。SSE 仍为未注册的 P1 deferred 能力。
 
 > **Forge job → Wallet linkage** (v0.2 已裁决，见 FORGE_DOMAIN_RESOLUTION R2/R4): on `POST /v1/forge` the service
 > runs the D2 shape gate (`INTENT_MAX_CHARS`=4000 → `400 INTENT_TOO_LONG`) and the L0 acceptance token gate

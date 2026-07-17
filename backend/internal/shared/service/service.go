@@ -64,16 +64,21 @@ func RunStartup(ctx context.Context, cfg config.Config, hooks StartupHooks) erro
 	if cfg.Service == config.ServiceGateway {
 		return nil
 	}
-	steps := []struct {
+	type startupStep struct {
 		name string
 		fn   func(context.Context, config.Config) error
-	}{
-		{"ping database", hooks.PingDB},
-		{"migrate up", hooks.MigrateUp},
-		{"connect nats", hooks.ConnectNATS},
-		{"ensure jetstream", hooks.EnsureJetStream},
-		{"start background workers", hooks.StartBackground},
 	}
+	steps := []startupStep{
+		{"ping database", hooks.PingDB},
+	}
+	if cfg.MigrateOnStart {
+		steps = append(steps, startupStep{"migrate up", hooks.MigrateUp})
+	}
+	steps = append(steps,
+		startupStep{"connect nats", hooks.ConnectNATS},
+		startupStep{"ensure jetstream", hooks.EnsureJetStream},
+		startupStep{"start background workers", hooks.StartBackground},
+	)
 	for _, step := range steps {
 		if step.fn == nil {
 			return fmt.Errorf("%s: startup hook is not wired", step.name)

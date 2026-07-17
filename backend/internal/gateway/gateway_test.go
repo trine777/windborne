@@ -26,6 +26,32 @@ func TestGatewayRejectsMissingJWTForPrivateRoute(t *testing.T) {
 	}
 }
 
+func TestGatewayNeverRoutesWalletMutations(t *testing.T) {
+	gw, privateKey := testGateway(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("wallet mutation reached downstream: %s %s", r.Method, r.URL.Path)
+	}))
+	token := "Bearer " + signToken(t, privateKey, "acct_real")
+	for _, path := range []string{
+		"/v1/wallet/reserve",
+		"/v1/wallet/reserve-free",
+		"/v1/wallet/commit",
+		"/v1/wallet/commit-free",
+		"/v1/wallet/release",
+		"/v1/wallet/release-free",
+		"/v1/wallet/credit",
+	} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+			req.Header.Set("Authorization", token)
+			rec := httptest.NewRecorder()
+			gw.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d body=%s, want 404", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestGatewayStripsSpoofedAccountAndInjectsClaimsSubject(t *testing.T) {
 	downstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("X-Account-Id"); got != "acct_real" {

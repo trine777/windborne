@@ -50,11 +50,13 @@ import { useOwnerSkillDownload } from "@/components/download/useOwnerSkillDownlo
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useT } from "@/lib/i18n/provider";
 
 export default function ForgeProgressPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const qc = useQueryClient();
+  const t = useT();
   const pollStartRef = useRef(Date.now());
   const settledRef = useRef<ForgeStatus | null>(null);
 
@@ -82,10 +84,15 @@ export default function ForgeProgressPage() {
   useEffect(() => {
     if (!job?.status) return;
     const original = document.title;
-    document.title = `${statusChip(job.status).label} · 炉次 ${shortId(id)} · windborne`;
+    // statusChip().labelKey 取自 timeline.ts 数据（共用,范围外不改）——经 t() 取词
+    document.title = t("forge.pageTitle", {
+      status: t(statusChip(job.status).labelKey),
+      short: shortId(id),
+    });
     return () => {
       document.title = original;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.status, id]);
 
   // abandon（§2.5）：乐观更新 + 响应实际终态覆写 + 失败回滚
@@ -113,11 +120,11 @@ export default function ForgeProgressPage() {
     onError: (e, _v, ctx) => {
       if (ctx?.prev) qc.setQueryData(qk.forgeJob(id), ctx.prev);
       if (e instanceof ApiError && e.code === "ErrNotFound") {
-        toast("error", "锻造不存在");
+        toast("error", t("forge.abandonNotFound"));
       } else {
         // abandon 天然幂等，可放心重发
-        toast("error", errorView(e).message, {
-          action: { label: "重试", onClick: () => abandon.mutate() },
+        toast("error", errorView(e, t).message, {
+          action: { label: t("common.retry"), onClick: () => abandon.mutate() },
           dedupeKey: "abandon_retry",
         });
       }
@@ -128,9 +135,11 @@ export default function ForgeProgressPage() {
   if (q.isError && q.error instanceof ApiError && q.error.code === "ErrNotFound") {
     return (
       <div className="flex flex-col items-center gap-4 py-24">
-        <p className="text-base text-[var(--ws-ink-soft)]">没有这个炉次</p>
+        <p className="text-base text-[var(--ws-ink-soft)]">
+          {t("forge.noSuchForge")}
+        </p>
         <Link href="/forge" className={buttonClasses("secondary")}>
-          返回工作台
+          {t("forge.backToWorkbench")}
         </Link>
       </div>
     );
@@ -141,17 +150,17 @@ export default function ForgeProgressPage() {
     return (
       <div className="flex flex-col items-center gap-4 py-24">
         <p className="text-sm" style={{ color: "var(--ws-error)" }}>
-          {errorView(q.error).message}
+          {errorView(q.error, t).message}
         </p>
         <div className="flex items-center gap-3">
           <Button variant="secondary" onClick={() => void q.refetch()}>
-            重试
+            {t("common.retry")}
           </Button>
           <Link
             href="/forge"
             className="text-sm text-[var(--ws-ink-soft)] hover:text-[var(--ws-ink)]"
           >
-            返回工作台
+            {t("forge.backToWorkbench")}
           </Link>
         </div>
       </div>
@@ -183,7 +192,7 @@ export default function ForgeProgressPage() {
           href="/forge"
           className="text-sm text-[var(--ws-ink-soft)] hover:text-[var(--ws-ink)]"
         >
-          ← 返回工作台
+          {t("forge.backToWorkbenchArrow")}
         </Link>
         <CopyForgeId id={job.id} />
       </div>
@@ -191,7 +200,9 @@ export default function ForgeProgressPage() {
       {/* 原始意图回显（B-intent）：让站主在进度页随时看到本炉要锻什么 */}
       {job.intent_brief ? (
         <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4">
-          <p className="mb-1 text-xs text-[var(--ws-ink-faint)]">原始意图</p>
+          <p className="mb-1 text-xs text-[var(--ws-ink-faint)]">
+            {t("forge.originalIntent")}
+          </p>
           <p className="whitespace-pre-wrap text-sm text-[var(--ws-ink-soft)]">
             {job.intent_brief}
           </p>
@@ -248,18 +259,19 @@ export default function ForgeProgressPage() {
         >
           {activeNode ? (
             // 当前态色 = accent（K5）；排队节点中性 ink-soft
+            // activeText 取自 timeline.ts 数据（共用,范围外不改）——经 t() 取词
             <h2 className="text-lg" style={{ color: activeNode.index === 1 ? "var(--ws-ink-soft)" : "var(--ws-accent)" }}>
-              当前：{activeNode.activeText}
+              {t("forge.currentNodePrefix", { node: t(activeNode.activeText) })}
             </h2>
           ) : null}
           {job.estimated_wait != null ? (
             <p className="ws-mono text-sm text-[var(--ws-ink-soft)]">
-              预计还需约 {job.estimated_wait} 分钟
+              {t("forge.estimatedWait", { min: job.estimated_wait })}
             </p>
           ) : null}
           {/* L10：恢复 UX §3.4 锚例句语气 */}
           <p className="text-sm text-[var(--ws-ink-soft)]">
-            锻造是分钟级的深活，可以离开此页，结果会留在这里
+            {t("forge.leaveHint")}
           </p>
           {abandonable ? (
             <div className="mt-4 self-end">
@@ -284,12 +296,13 @@ export default function ForgeProgressPage() {
  * 复制成功 → ✓ 反馈 2s 自动还原；剪贴板不可用（非 https 等）静默忽略。
  */
 function CopyForgeId({ id }: { id: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
-      title="点击复制完整炉次编号"
-      aria-label={`炉次 ${shortId(id)}，点击复制完整编号`}
+      title={t("forge.copyIdTitle")}
+      aria-label={t("forge.copyIdAria", { short: shortId(id) })}
       className="ws-mono text-sm text-[var(--ws-ink-soft)] hover:text-[var(--ws-ink)]"
       onClick={() => {
         navigator.clipboard
@@ -301,15 +314,15 @@ function CopyForgeId({ id }: { id: string }) {
           .catch(() => {});
       }}
     >
-      炉次 {shortId(id)}{" "}
+      {t("forge.copyIdLabel", { short: shortId(id) })}{" "}
       <span
         aria-hidden
         style={{ color: copied ? "var(--ws-success)" : "var(--ws-ink-faint)" }}
       >
-        {copied ? "✓ 已复制" : "⧉"}
+        {copied ? t("forge.copied") : "⧉"}
       </span>
       <span aria-live="polite" className="sr-only">
-        {copied ? "已复制完整炉次编号" : ""}
+        {copied ? t("forge.copiedSr") : ""}
       </span>
     </button>
   );
@@ -321,22 +334,24 @@ function CopyForgeId({ id }: { id: string }) {
  * 无值维持原文案。
  */
 function RejectedPanel({ job }: { job: ForgeJob }) {
+  const t = useT();
   const reason = job.fail_reason;
+  // failReasonText() 取自 timeline.ts 数据（共用,范围外不改）
   const cta = !reason
-    ? { href: "/forge", label: "返回工作台" }
+    ? { href: "/forge", label: t("forge.backToWorkbench") }
     : reason.includes("insufficient")
-      ? { href: "/me/wallet", label: "去充值" }
+      ? { href: "/me/wallet", label: t("forge.goTopUp") }
       : reason === "token_budget_exceeded"
-        ? { href: "/forge", label: "回工作台精简意图" }
-        : { href: "/forge", label: "返回工作台" };
+        ? { href: "/forge", label: t("forge.ctaTrimIntent") }
+        : { href: "/forge", label: t("forge.backToWorkbench") };
 
   return (
     <div className="flex flex-col items-center gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-8">
-      <Chip tone="error">已取消</Chip>
+      <Chip tone="error">{t("forge.rejectedChip")}</Chip>
       <p className="text-sm text-[var(--ws-ink-soft)]">
         {reason
-          ? `该锻造已取消：${failReasonText(reason)}。未扣费`
-          : "该锻造已取消，未扣费"}
+          ? t("forge.rejectedWithReason", { reason: failReasonText(t, reason) })
+          : t("forge.rejectedNoReason")}
       </p>
       <Link href={cta.href} className={buttonClasses("secondary")}>
         {cta.label}
@@ -353,6 +368,7 @@ function AbandonDialog({
   onConfirm: () => void;
   pending: boolean;
 }) {
+  const t = useT();
   return (
     <AlertDialog.Root>
       <AlertDialog.Trigger asChild>
@@ -361,25 +377,27 @@ function AbandonDialog({
           style={{ color: "var(--ws-error)" }}
           disabled={pending}
         >
-          放弃本次锻造
+          {t("forge.abandonTrigger")}
         </button>
       </AlertDialog.Trigger>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-40 bg-[var(--ws-navy)]/30" />
         <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-6 shadow-[var(--ws-shadow-lg)]">
-          <AlertDialog.Title className="text-base">放弃这一炉？</AlertDialog.Title>
+          <AlertDialog.Title className="text-base">
+            {t("forge.abandonTitle")}
+          </AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-sm text-[var(--ws-ink-soft)]">
-            锻造将立即终止。进行中的炉次放弃后不会扣费。
+            {t("forge.abandonBody")}
           </AlertDialog.Description>
           <div className="mt-5 flex justify-end gap-3">
             <AlertDialog.Cancel asChild>
               <Button variant="secondary" autoFocus>
-                继续锻造
+                {t("forge.abandonContinue")}
               </Button>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
               <Button variant="danger" onClick={onConfirm}>
-                放弃
+                {t("forge.abandonConfirm")}
               </Button>
             </AlertDialog.Action>
           </div>
@@ -402,6 +420,7 @@ function ClarifyPanel({
   turnId: string;
   questions: string[];
 }) {
+  const t = useT();
   const qc = useQueryClient();
   const [answer, setAnswer] = useState("");
 
@@ -418,16 +437,16 @@ function ClarifyPanel({
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === "ClarifyTurnStale") {
-        toast("error", "澄清已更新，正在刷新", { dedupeKey: "clarify_stale" });
+        toast("error", t("forge.clarifyStale"), { dedupeKey: "clarify_stale" });
         void qc.invalidateQueries({ queryKey: qk.forgeJob(id) });
         return;
       }
       if (e instanceof ApiError && e.code === "ForgeSessionClosed") {
-        toast("error", "该锻造已不在澄清阶段", { dedupeKey: "clarify_closed" });
+        toast("error", t("forge.clarifyClosed"), { dedupeKey: "clarify_closed" });
         void qc.invalidateQueries({ queryKey: qk.forgeJob(id) });
         return;
       }
-      toast("error", errorView(e).message, { dedupeKey: "clarify_err" });
+      toast("error", errorView(e, t).message, { dedupeKey: "clarify_err" });
     },
   });
 
@@ -435,23 +454,23 @@ function ClarifyPanel({
   return (
     <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
       <div className="flex items-center gap-3">
-        <Chip tone="warning">需要澄清</Chip>
+        <Chip tone="warning">{t("forge.clarifyChip")}</Chip>
         <span className="text-sm text-[var(--ws-ink-soft)]">
-          再补充一点信息，锻造会更贴合你的意图（回答前不扣费）
+          {t("forge.clarifyHint")}
         </span>
       </div>
-      <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+      <ul className="flex list-disc flex-col gap-1 ps-5 text-sm">
         {questions.map((qn, i) => (
           <li key={i}>{qn}</li>
         ))}
       </ul>
       <textarea
         className="ws-input min-h-[120px] resize-y"
-        placeholder="在这里回答上面的问题……"
+        placeholder={t("forge.clarifyPlaceholder")}
         value={answer}
         onChange={(e) => setAnswer(e.target.value)}
         disabled={pending}
-        aria-label="澄清回答"
+        aria-label={t("forge.clarifyAria")}
       />
       <div className="flex items-center justify-end gap-3">
         <Button
@@ -459,7 +478,7 @@ function ClarifyPanel({
           disabled={pending}
           onClick={() => submit.mutate({ skip: true })}
         >
-          跳过，按默认继续
+          {t("forge.clarifySkip")}
         </Button>
         <Button
           variant="primary"
@@ -467,7 +486,7 @@ function ClarifyPanel({
           disabled={answer.trim().length === 0}
           onClick={() => submit.mutate({ skip: false })}
         >
-          提交并继续锻造
+          {t("forge.clarifySubmit")}
         </Button>
       </div>
     </div>
@@ -488,6 +507,7 @@ function DecompositionGatePanel({
   id: string;
   gate: PendingDecomposition;
 }) {
+  const t = useT();
   const qc = useQueryClient();
   const router = useRouter();
   const perUnit = gate.packages_per_unit;
@@ -524,7 +544,7 @@ function DecompositionGatePanel({
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === "DECOMP_OVER_LIMIT") {
-        toast("error", `最多保留 ${maxPackages} 个包，请再裁剪一些`, {
+        toast("error", t("forge.decompOverLimitToast", { max: maxPackages }), {
           dedupeKey: "decomp_over",
         });
         return;
@@ -532,10 +552,10 @@ function DecompositionGatePanel({
       if (e instanceof ApiError && e.code === "ErrInsufficient") {
         toast(
           "error",
-          `余额不足以按当前档计费。免费额度只抵 1 次（${unitCredits} credits）——可裁到 ≤${perUnit} 个包用满免费额度，或先去充值`,
+          t("forge.decompInsufficientToast", { unitCredits, perUnit }),
           {
             action: {
-              label: "去充值",
+              label: t("forge.goTopUp"),
               onClick: () => router.push("/me/wallet"),
             },
             dedupeKey: "decomp_insufficient",
@@ -547,11 +567,11 @@ function DecompositionGatePanel({
         e instanceof ApiError &&
         (e.code === "ClarifyTurnStale" || e.code === "ForgeSessionClosed")
       ) {
-        toast("error", "选择闸已更新，正在刷新", { dedupeKey: "decomp_stale" });
+        toast("error", t("forge.decompStaleToast"), { dedupeKey: "decomp_stale" });
         void qc.invalidateQueries({ queryKey: qk.forgeJob(id) });
         return;
       }
-      toast("error", errorView(e).message, { dedupeKey: "decomp_err" });
+      toast("error", errorView(e, t).message, { dedupeKey: "decomp_err" });
     },
   });
 
@@ -559,16 +579,20 @@ function DecompositionGatePanel({
   return (
     <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
       <div className="flex items-center gap-3">
-        <Chip tone="warning">确认锻造范围</Chip>
+        <Chip tone="warning">{t("forge.decompChip")}</Chip>
         <span className="text-sm text-[var(--ws-ink-soft)]">
-          这次意图会拆成 {gate.proposed_count} 个可独立交付的技能包，计费前由你确认（确认前不扣费）
+          {t("forge.decompHint", { count: gate.proposed_count })}
         </span>
       </div>
 
       <p className="text-xs text-[var(--ws-ink-faint)]">
-        计费按独立包数量阶梯：每 {perUnit} 个包 = 1 次锻造 / {unitCredits} credits；
-        上限 {maxPackages} 个包 / {maxUnits} 次 / {maxUnits * unitCredits} credits。
-        勾选你要保留的包，包越少档位越低。
+        {t("forge.decompPricing", {
+          perUnit,
+          unitCredits,
+          maxPackages,
+          maxUnits,
+          maxCredits: maxUnits * unitCredits,
+        })}
       </p>
 
       <ul className="flex flex-col gap-2">
@@ -582,7 +606,7 @@ function DecompositionGatePanel({
               className="mt-1"
               checked={kept[i]}
               disabled={pending}
-              aria-label={`保留：${p.title}`}
+              aria-label={t("forge.decompKeepAria", { title: p.title })}
               onChange={(e) =>
                 setKept((prev) => {
                   const next = [...prev];
@@ -594,7 +618,7 @@ function DecompositionGatePanel({
             <div className="flex flex-col gap-1">
               <span className="text-sm">{p.title}</span>
               {p.responsibilities && p.responsibilities.length > 0 ? (
-                <ul className="list-disc pl-5 text-xs text-[var(--ws-ink-soft)]">
+                <ul className="list-disc ps-5 text-xs text-[var(--ws-ink-soft)]">
                   {p.responsibilities.map((r, ri) => (
                     <li key={ri}>{r}</li>
                   ))}
@@ -610,12 +634,18 @@ function DecompositionGatePanel({
         role="status"
         aria-live="polite"
       >
-        当前保留 {keepCount} / {gate.proposed_count} 个包 ·{" "}
+        {t("forge.decompKeptCount", {
+          kept: keepCount,
+          count: gate.proposed_count,
+        })}
         {subsetBlocked && subsetTier.over_limit
-          ? `超过上限（最多 ${maxPackages}）`
+          ? t("forge.decompOverCap", { max: maxPackages })
           : keepCount === 0
-            ? "至少保留 1 个包"
-            : `${subsetTier.units} 次锻造 / ${subsetTier.credits} credits`}
+            ? t("forge.decompKeepAtLeastOne")
+            : t("forge.decompTierSummary", {
+                units: subsetTier.units,
+                credits: subsetTier.credits,
+              })}
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
@@ -625,7 +655,11 @@ function DecompositionGatePanel({
           disabled={pending || subsetBlocked || allKept}
           onClick={() => decide.mutate({ action: "subset" })}
         >
-          按所选 {keepCount} 个包降档（{subsetTier.units} 次 / {subsetTier.credits} credits）
+          {t("forge.decompSubsetButton", {
+            kept: keepCount,
+            units: subsetTier.units,
+            credits: subsetTier.credits,
+          })}
         </Button>
         <Button
           variant="primary"
@@ -634,8 +668,11 @@ function DecompositionGatePanel({
           onClick={() => decide.mutate({ action: "continue" })}
         >
           {continueBlocked
-            ? `包太多，请裁到 ≤${maxPackages} 个`
-            : `按当前档继续（${gate.current_tier.units} 次 / ${gate.current_tier.credits} credits）`}
+            ? t("forge.decompContinueBlocked", { max: maxPackages })
+            : t("forge.decompContinueButton", {
+                units: gate.current_tier.units,
+                credits: gate.current_tier.credits,
+              })}
         </Button>
       </div>
     </div>
@@ -648,17 +685,20 @@ function AttachmentDigest({
 }: {
   attachments: NonNullable<ForgeJob["attachments"]>;
 }) {
+  const t = useT();
   return (
     <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4">
       <p className="mb-2 text-sm text-[var(--ws-ink-soft)]">
-        本次锻造的参考附件（{attachments.length}）
+        {t("forge.attachmentsDigest", { count: attachments.length })}
       </p>
       <ul className="flex flex-col gap-1 text-xs">
         {attachments.map((a) => (
           <li key={a.id} className="flex items-center gap-2">
             <span className="truncate">{a.filename}</span>
             <span className="shrink-0 text-[var(--ws-ink-faint)]">
-              {a.kind === "text" ? "已作为原料喂入" : "仅作来源标注"}
+              {a.kind === "text"
+                ? t("forge.attachmentFedAsMaterial")
+                : t("forge.attachmentSourceOnly")}
             </span>
           </li>
         ))}
@@ -669,6 +709,7 @@ function AttachmentDigest({
 
 /** done 终态（§2.4）：manifest 取名/版本（✅裁决 M4）+ owner 下载 CTA + doc_status chip */
 function DonePanel({ job }: { job: ForgeJob }) {
+  const t = useT();
   const skillId = job.skill_id ?? "";
   const skillQ = useQuery({
     queryKey: qk.skill(skillId),
@@ -687,20 +728,22 @@ function DonePanel({ job }: { job: ForgeJob }) {
     const quota = wallet.data?.free_forge_quota;
     if (quota === undefined) return;
     if (prevQuotaRef.current !== null && prevQuotaRef.current > 0 && quota === 0) {
-      toast("info", "已使用首锻免费额度", { dedupeKey: "free_quota_used" });
+      toast("info", t("forge.freeQuotaUsed"), { dedupeKey: "free_quota_used" });
     }
     prevQuotaRef.current = quota;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallet.data?.free_forge_quota]);
 
   const dl = download.state.phase;
   return (
     <div className="flex flex-col items-center gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-8">
-      <Chip tone="success">锻造完成</Chip>
+      <Chip tone="success">{t("forge.doneChip")}</Chip>
       {skillQ.isLoading ? (
         <Skeleton className="h-5 w-48" />
       ) : name ? (
         <p className="text-base">
-          锻成：{name} {version ? <span className="ws-mono">v{version}</span> : null}
+          {t("forge.forgedName", { name })}
+          {version ? <span className="ws-mono">v{version}</span> : null}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center justify-center gap-3">
@@ -711,21 +754,21 @@ function DonePanel({ job }: { job: ForgeJob }) {
           onClick={download.trigger}
         >
           {dl === "done"
-            ? "已开始下载"
+            ? t("forge.downloadStarted")
             : dl === "timeout"
-              ? "准备超时，点击重试"
+              ? t("forge.downloadTimeout")
               : dl === "notfound"
-                ? "文件缺失，请联系站主"
+                ? t("forge.downloadNotFound")
                 : dl === "unavailable"
-                  ? "暂不可用，自动重试中"
-                  : "下载技能包"}
+                  ? t("forge.downloadUnavailable")
+                  : t("forge.downloadButton")}
         </Button>
       </div>
       <Link
         href="/me/skills"
         className="text-sm text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
       >
-        在我的技能中查看 →
+        {t("forge.viewInMySkills")}
       </Link>
     </div>
   );
@@ -733,18 +776,19 @@ function DonePanel({ job }: { job: ForgeJob }) {
 
 /** failed 终态（§2.4）：fail_reason 文案表 + 不扣费安抚 + 重新锻造（新幂等键 = 新计费，DEC-4） */
 function FailedPanel({ job }: { job: ForgeJob }) {
+  const t = useT();
   const router = useRouter();
   return (
     <div className="flex flex-col items-center gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-8">
-      <Chip tone="error">锻造失败</Chip>
+      <Chip tone="error">{t("forge.failedChip")}</Chip>
       <p className="text-sm text-[var(--ws-ink-soft)]">
-        {forgeFailedNotice(failReasonText(job.fail_reason), job.reservation_kind)}
+        {forgeFailedNotice(t, failReasonText(t, job.fail_reason), job.reservation_kind)}
       </p>
       {/* A-2：透出最后一次审查意见，告诉站主"为什么没通过" */}
       {job.fail_detail ? (
         <div className="w-full max-w-prose rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-3">
           <p className="mb-1 text-xs text-[var(--ws-ink-faint)]">
-            本次未通过的审查意见（供参考）
+            {t("forge.failedReviewLabel")}
           </p>
           <p className="whitespace-pre-wrap text-xs text-[var(--ws-ink-soft)]">
             {job.fail_detail}
@@ -764,7 +808,7 @@ function FailedPanel({ job }: { job: ForgeJob }) {
           router.push("/forge");
         }}
       >
-        重新锻造
+        {t("forge.reforge")}
       </Button>
     </div>
   );

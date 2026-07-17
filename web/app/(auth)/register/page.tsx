@@ -14,6 +14,7 @@ import { ApiError } from "@/lib/api/client";
 import { useAuthStore } from "@/lib/auth/store";
 import { registerSchema, type RegisterForm } from "@/lib/auth/schemas";
 import { errorView } from "@/lib/errors";
+import { useT } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/Button";
 
 const FALLBACK_RESEND_COOLDOWN_S = 60;
@@ -27,6 +28,7 @@ export default function RegisterPage() {
 }
 
 function RegisterInner() {
+  const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = searchParams.get("next") ?? "/forge";
@@ -52,7 +54,7 @@ function RegisterInner() {
   const sendCode = async () => {
     const email = getValues("provider_uid")?.trim();
     if (!email || formState.errors.provider_uid) {
-      setFormError("请先填写有效邮箱，再发送验证码");
+      setFormError(t("auth.enterValidEmailFirst"));
       return;
     }
     setConflict(null);
@@ -60,19 +62,24 @@ function RegisterInner() {
     setSendingCode(true);
     try {
       const res = await startEmailVerification({ email });
-      setSentHint(`验证码已发送至 ${res.masked_email}，${Math.round(res.expires_in / 60)} 分钟内有效`);
+      setSentHint(
+        t("auth.codeSentHint", {
+          email: res.masked_email,
+          minutes: Math.round(res.expires_in / 60),
+        }),
+      );
       setCooldown(res.resend_after || FALLBACK_RESEND_COOLDOWN_S);
       document.getElementById("reg_email_code")?.focus();
     } catch (e) {
       if (e instanceof ApiError && e.code === "EmailUnavailable") {
-        setFormError("邮件服务暂未开通，暂时无法发送验证码。请稍后再试或联系站主");
+        setFormError(t("auth.emailUnavailableSend"));
       } else if (e instanceof ApiError && e.code === "RateLimited") {
-        setFormError("发送太频繁了，请稍候再试");
+        setFormError(t("auth.rateLimited"));
         setCooldown(e.retryAfterSec ?? FALLBACK_RESEND_COOLDOWN_S);
       } else if (e instanceof ApiError && e.code === "ValidationError") {
-        setFormError("邮箱格式不正确");
+        setFormError(t("auth.emailFormatInvalid"));
       } else {
-        setFormError(errorView(e).message);
+        setFormError(errorView(e, t).message);
       }
     } finally {
       setSendingCode(false);
@@ -97,17 +104,17 @@ function RegisterInner() {
         setConflict(values.provider_uid);
       } else if (e instanceof ApiError && e.code === "ValidationError") {
         // 注册场景的 400 几乎只有标识/密码不合规两类，给人话而非通用文案
-        setFormError("邮箱格式不正确，或密码不符合要求（至少 10 个字符）");
+        setFormError(t("auth.registerValidation"));
       } else if (e instanceof ApiError && e.code === "EmailVerificationRequired") {
-        setFormError("请先获取邮箱验证码");
+        setFormError(t("auth.emailVerificationRequired"));
       } else if (e instanceof ApiError && e.code === "EmailVerificationInvalid") {
-        setFormError("验证码不正确，请核对后再试");
+        setFormError(t("auth.emailCodeInvalid"));
       } else if (e instanceof ApiError && e.code === "EmailVerificationExpired") {
-        setFormError("验证码已过期，请重新发送");
+        setFormError(t("auth.emailCodeExpired"));
       } else if (e instanceof ApiError && e.code === "EmailUnavailable") {
-        setFormError("邮件服务暂未开通，暂时无法完成注册验证");
+        setFormError(t("auth.emailUnavailableRegister"));
       } else {
-        setFormError(errorView(e).message); // L1：兜底文案走 errors.ts 单源
+        setFormError(errorView(e, t).message); // L1：兜底文案走 errors.ts 单源
       }
       setSubmitting(false);
     }
@@ -118,16 +125,16 @@ function RegisterInner() {
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
-        <h1 className="mb-4 text-lg">注册</h1>
+        <h1 className="mb-4 text-lg">{t("auth.registerTitle")}</h1>
         {conflict ? (
           <p
             className="mb-3 rounded-[var(--ws-radius-sm)] border px-3 py-2 text-xs"
             style={{ borderColor: "var(--ws-error)", color: "var(--ws-error)" }}
           >
             {/* L3：IdentityConflict 用 UX §5.2 #7 正稿 */}
-            该身份已绑定其他账号{" "}
+            {t("auth.identityConflict")}{" "}
             <Link href={loginHref} className="underline">
-              去登录
+              {t("auth.goLogin")}
             </Link>
           </p>
         ) : null}
@@ -143,7 +150,7 @@ function RegisterInner() {
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
           {/* ✅R3：标识即找回通道，仅邮箱（S11.1，裁决 2026-06-13） */}
           <label htmlFor="reg_uid" className="text-xs text-[var(--ws-ink-soft)]">
-            邮箱
+            {t("auth.emailLabel")}
           </label>
           <input
             id="reg_uid"
@@ -158,7 +165,7 @@ function RegisterInner() {
             </p>
           ) : null}
           <label htmlFor="reg_credential" className="text-xs text-[var(--ws-ink-soft)]">
-            密码
+            {t("auth.passwordLabel")}
           </label>
           <input
             id="reg_credential"
@@ -173,7 +180,7 @@ function RegisterInner() {
             </p>
           ) : null}
           <label htmlFor="reg_confirm" className="text-xs text-[var(--ws-ink-soft)]">
-            确认密码
+            {t("auth.confirmPasswordLabel")}
           </label>
           <input
             id="reg_confirm"
@@ -190,14 +197,14 @@ function RegisterInner() {
           <div className="mt-1 grid gap-2 sm:grid-cols-[1fr_auto]">
             <div className="flex flex-col gap-2">
               <label htmlFor="reg_email_code" className="text-xs text-[var(--ws-ink-soft)]">
-                邮箱验证码
+                {t("auth.emailCodeLabel")}
               </label>
               <input
                 id="reg_email_code"
                 className="ws-input ws-mono max-md:min-h-11"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                placeholder="6 位数字"
+                placeholder={t("auth.emailCodePlaceholder")}
                 {...register("email_verification_code")}
               />
             </div>
@@ -209,7 +216,11 @@ function RegisterInner() {
               className="self-end max-md:min-h-11"
               onClick={sendCode}
             >
-              {cooldown > 0 ? `重新发送（${cooldown}s）` : sentHint ? "重新发送验证码" : "发送验证码"}
+              {cooldown > 0
+                ? t("auth.resendCodeCountdown", { cooldown })
+                : sentHint
+                  ? t("auth.resendCode")
+                  : t("auth.sendCode")}
             </Button>
           </div>
           {formState.errors.email_verification_code ? (
@@ -223,7 +234,7 @@ function RegisterInner() {
             </p>
           ) : (
             <p className="text-xs text-[var(--ws-ink-soft)]">
-              注册前需要验证邮箱归属；验证码 10 分钟内单次有效
+              {t("auth.emailVerifyHint")}
             </p>
           )}
           <Button
@@ -232,22 +243,22 @@ function RegisterInner() {
             loading={submitting}
             className="mt-2 max-md:min-h-11"
           >
-            注 册
+            {t("auth.registerButton")}
           </Button>
         </form>
         <p className="mt-4 text-center text-xs text-[var(--ws-ink-soft)]">
-          已有账号？{" "}
+          {t("auth.hasAccountPrompt")}{" "}
           <Link
             href={loginHref}
             className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
           >
-            登录 →
+            {t("auth.loginLink")}
           </Link>
         </p>
       </div>
       {/* 唯一卖点位，一行结束（UX §3.2） */}
       <p className="text-center text-xs" style={{ color: "var(--ws-info)" }}>
-        ⬡ 注册即得 1 次免费锻造——先看看炉火
+        {t("auth.registerBonus")}
       </p>
     </div>
   );

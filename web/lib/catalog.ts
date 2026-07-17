@@ -24,12 +24,12 @@ export interface RechargeTier {
  * 理论（认知原子论 md 文档集），一次性买断的内容商品，不是软件服务）。
  * 商品页与资产库共用；实物由 scripts/build_nail_pack.sh 制备（PRICING §5 IP 边界）。
  */
-export const NAIL_PACK_POSITIONING =
-  "独立工坊理论 · 一次买断，载入自己的 agent 无限用";
+// 以下面向用户的展示文案改为字典 key（catalog 命名空间），渲染处经 t() 取词。
+export const NAIL_PACK_POSITIONING = "catalog.nailPackPositioning";
 
 export const NAIL_PACK_CONTENTS: readonly string[] = [
-  "认知原子论文档集（36 份 md：公理基座 / 统一公理 / 演绎基线 / 扎根理论 / 过程报告 / 压力测试）",
-  "manifest.json（文件清单与授权说明）",
+  "catalog.nailPackContents1",
+  "catalog.nailPackContents2",
 ] as const;
 
 /**
@@ -44,10 +44,10 @@ export const NAIL_PACK_CONTENTS: readonly string[] = [
  * 旧包（无 manifest 对象）时，详情页 AssetContents 回落到这套标准化结构描述。
  */
 export const NAIL_STANDARD_CONTENTS: readonly string[] = [
-  "SKILL.md — 任务契约（这颗钉的能力说明书 / agent-skills 入口，必备）",
-  "AGENTS.md — 执行 agent 的运维上下文（环境探测 / 情境路由 / 验收自检，必备）",
-  "README.md — 人读使用说明",
-  "manifest.json — 文件清单与授权说明（name / version / forge_id / files[] / spec）",
+  "catalog.nailStandardContents1",
+  "catalog.nailStandardContents2",
+  "catalog.nailStandardContents3",
+  "catalog.nailStandardContents4",
 ] as const;
 
 export interface LibraryItemView {
@@ -70,19 +70,23 @@ export function assetContents(view: LibraryItemView): readonly string[] {
  * 市场化状态标注（站主新要求）：资产上架售卖是后续能力，本期不开发；
  * 资产库列表/详情仅作占位标注，文案沿用仓储词系。
  */
-export const MARKET_STATUS_LABEL = "市场化 · 敬请期待";
-export const MARKET_STATUS_NOTE =
-  "上架售卖是后续能力。当前资产化仅入库为个人资产库私有条目，暂不对外流通。";
+// 面向用户的展示文案 → 字典 key（catalog 命名空间），渲染处 t()。
+export const MARKET_STATUS_LABEL = "catalog.marketStatusLabel";
+export const MARKET_STATUS_NOTE = "catalog.marketStatusNote";
 
-/** 资产分类中文标签（说明性展示用，闭集与后端一致） */
+/**
+ * 资产分类 → 字典 key（说明性展示用，闭集与后端一致）。
+ * 键（skill/dataset/...）为 wire 分类逻辑值不动；值改为 catalog 命名空间 key。
+ */
 export const ASSET_CATEGORY_LABELS: Record<string, string> = {
-  skill: "技能",
-  dataset: "数据集",
-  prompt: "提示词",
-  doc: "文档",
-  other: "其他",
+  skill: "catalog.categorySkill",
+  dataset: "catalog.categoryDataset",
+  prompt: "catalog.categoryPrompt",
+  doc: "catalog.categoryDoc",
+  other: "catalog.categoryOther",
 };
 
+/** category → 展示 key（未知分类回落分类原值，由渲染处 t() 兜底回显） */
 export function assetCategoryLabel(category?: string): string {
   if (!category) return ASSET_CATEGORY_LABELS.skill;
   return ASSET_CATEGORY_LABELS[category] ?? category;
@@ -110,8 +114,9 @@ export function isPurchasedNailPack(assetRef: string): boolean {
  */
 export function libraryItemView(assetRef: string): LibraryItemView {
   if (isPurchasedNailPack(assetRef)) {
+    // title/subtitle 为 catalog 命名空间字典 key，渲染处经 t() 取词。
     return {
-      title: "成套钉装文件包",
+      title: "catalog.libraryNailPackTitle",
       subtitle: NAIL_PACK_POSITIONING,
       isNailPack: true,
     };
@@ -133,14 +138,17 @@ export const RECHARGE_MAX_YUAN = 50_000;
 /** 1 次锻造 = 500c = ¥5（PRICING §0；仅前端展示用，权威在后端） */
 export const FORGE_COST_CREDITS = 500;
 
-/** 折扣阶梯展示表（说明性；权威折扣计算在后端 shared/pricing） */
+/**
+ * 折扣阶梯展示表（说明性；权威折扣计算在后端 shared/pricing）。
+ * range = 数值金额标签（保留，非译文）；label = 折扣说明字典 key（catalog 命名空间，渲染处 t()）。
+ */
 export const RECHARGE_DISCOUNT_LADDER: ReadonlyArray<{
   range: string;
   label: string;
 }> = [
-  { range: "¥5 – ¥599", label: "原价" },
-  { range: "¥600 – ¥999", label: "8 折" },
-  { range: "¥1000 及以上", label: "6.5 折" },
+  { range: "¥5 – ¥599", label: "catalog.discountLabelFull" },
+  { range: "¥600 – ¥999", label: "catalog.discountLabel80" },
+  { range: "¥1000 及以上", label: "catalog.discountLabel65" },
 ] as const;
 
 export const RECHARGE_TIERS: readonly RechargeTier[] = [

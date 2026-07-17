@@ -5,8 +5,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-GW=http://127.0.0.1:18088
-VMQ=http://127.0.0.1:18089
+TEST_COMPOSE_PROJECT=${TEST_COMPOSE_PROJECT:-windborne-smoke-$$}
+TEST_GATEWAY_PORT=${TEST_GATEWAY_PORT:-18088}
+TEST_VMQ_PORT=${TEST_VMQ_PORT:-18089}
+TEST_BTCPAY_PORT=${TEST_BTCPAY_PORT:-18090}
+TEST_ADMIN_PORT=${TEST_ADMIN_PORT:-18091}
+TEST_MINIO_PORT=${TEST_MINIO_PORT:-19000}
+MINIO_PUBLIC_ENDPOINT=${MINIO_PUBLIC_ENDPOINT:-http://127.0.0.1:$TEST_MINIO_PORT}
+export TEST_COMPOSE_PROJECT TEST_GATEWAY_PORT TEST_VMQ_PORT TEST_BTCPAY_PORT
+export TEST_ADMIN_PORT TEST_MINIO_PORT MINIO_PUBLIC_ENDPOINT
+
+GW=http://127.0.0.1:$TEST_GATEWAY_PORT
+VMQ=http://127.0.0.1:$TEST_VMQ_PORT
+ADMIN=http://127.0.0.1:$TEST_ADMIN_PORT
+TEST_NETWORK=${TEST_COMPOSE_PROJECT}_default
 COMPOSE="docker compose -f deploy/compose.test.yml"
 CREDITS_PACK=5d4f1a9c-2b87-4f3e-9a61-0c2d8f5e7a01
 # Seed IDs from backend/internal/commerce/usecase/seed.go
@@ -134,7 +146,7 @@ echo "$STATUS" | grep -q '"acceptance_state":"accepted"' || fail "final acceptan
 echo "order loop ok (flags complete, acceptance accepted)"
 
 step "9.4c materials yard retrieval surface (seeded ore reachable)"
-MAT=$(docker run --rm --network windborne-test_default curlimages/curl -fsS \
+MAT=$(docker run --rm --network "$TEST_NETWORK" curlimages/curl -fsS \
   -H "X-Internal-Token: test-internal-token" \
   "http://nailforge-control:8085/internal/materials/search?q=acceptance+criteria&limit=3") \
   || fail "materials search endpoint"
@@ -143,7 +155,7 @@ echo "$MAT" | grep -q '"id":' || fail "seeded materials not retrievable: $MAT"
 # Transformer paradigm (forge_order_loop_spec §8.4): the smoke forge intent
 # must retrieve real ore (OR-token recall over the quality-source seed) and
 # internal_only ore must never reach the forge retrieval surface.
-MAT2=$(docker run --rm --network windborne-test_default curlimages/curl -fsS \
+MAT2=$(docker run --rm --network "$TEST_NETWORK" curlimages/curl -fsS \
   -H "X-Internal-Token: test-internal-token" \
   "http://nailforge-control:8085/internal/materials/search?q=Forge+a+nail+that+summarises+my+daily+notes+into+actionable+items&limit=5") \
   || fail "smoke-intent materials search"
@@ -152,7 +164,7 @@ echo "$MAT2" | grep -qi 'calibration' && fail "internal_only ore leaked into for
 echo "materials governance ok (smoke-intent ore retrievable, internal_only filtered)"
 
 step "9.4d quality-source supply loop (forge_order_loop_spec §10)"
-ICURL="docker run --rm --network windborne-test_default curlimages/curl -fsS -H X-Internal-Token:test-internal-token"
+ICURL="docker run --rm --network $TEST_NETWORK curlimages/curl -fsS -H X-Internal-Token:test-internal-token"
 NF=http://nailforge-control:8085
 FW=http://forge-worker:8090
 # seed one domain_reference ore so the distill retrieval has input
@@ -171,7 +183,7 @@ echo "$TICKETS" | grep -q '"seen_count":2' || fail "gap aggregation missing: $TI
 REQ_ID=$(echo "$TICKETS" | python3 -c "import sys,json;print(json.load(sys.stdin)['items'][0]['id'])")
 echo "ticket=$REQ_ID (seen_count=2)"
 # admin read-only observation proxy
-ADM_REQ=$(curl -fsS "http://127.0.0.1:18091/admin/material-requests?status=open" -H "X-Admin-Token: test-admin-token") \
+ADM_REQ=$(curl -fsS "$ADMIN/admin/material-requests?status=open" -H "X-Admin-Token: test-admin-token") \
   || fail "admin material-requests proxy"
 echo "$ADM_REQ" | grep -q "$REQ_ID" || fail "ticket not visible via admin proxy: $ADM_REQ"
 # distillation (mock LLM): domain_reference top-N + gap -> pending_review ore
@@ -203,7 +215,7 @@ case "$SIGNED" in
   *) fail "owner download is not the package zip: $SIGNED" ;;
 esac
 PKG_TMP=$(mktemp -d)
-docker run --rm --network windborne-test_default --entrypoint sh minio/mc -c "
+docker run --rm --network "$TEST_NETWORK" --entrypoint sh minio/mc -c "
   mc alias set t http://minio:9000 testminio testminio123 >/dev/null &&
   mc cat t/windborne-artifacts/skills/$FORGE_ID/nail_pack.zip" > "$PKG_TMP/nail_pack.zip" \
   || fail "fetch package zip from object store"
@@ -276,7 +288,7 @@ echo "$JOB" | grep -q '"status":"done"' || fail "intake forge did not complete a
 echo "clarify loop ok (submit -> clarifying -> answer -> done)"
 # nail manifest must carry user_attachments provenance (source = user attachment).
 PKG2_TMP=$(mktemp -d)
-docker run --rm --network windborne-test_default --entrypoint sh minio/mc -c "
+docker run --rm --network "$TEST_NETWORK" --entrypoint sh minio/mc -c "
   mc alias set t http://minio:9000 testminio testminio123 >/dev/null &&
   mc cat t/windborne-artifacts/skills/$FORGE2_ID/nail_pack.zip" > "$PKG2_TMP/nail_pack.zip" \
   || fail "fetch intake package zip from object store"
@@ -295,7 +307,7 @@ rm -rf "$PKG2_TMP"
 echo "intake provenance ok (nail manifest notes source=user attachment, machine_read=true)"
 
 step "9.5 seed sample nail-pack blob into minio"
-docker run --rm --network windborne-test_default --entrypoint sh minio/mc -c "
+docker run --rm --network "$TEST_NETWORK" --entrypoint sh minio/mc -c "
   mc alias set t http://minio:9000 testminio testminio123 >/dev/null &&
   mc mb -p t/windborne-artifacts >/dev/null 2>&1 || true &&
   echo '{\"sample\":\"nail-pack\"}' | mc pipe t/windborne-artifacts/nail_packs/workshop-theory-pack-v1.tar.gz" \
@@ -324,7 +336,7 @@ DL_URL=$(curl -fsS \
   "$GW/v1/assets/$(python3 -c "import urllib.parse;print(urllib.parse.quote('nail_packs/workshop-theory-pack-v1.tar.gz',safe=''))")/download" \
   -H "Authorization: Bearer $JWT" | jqr "['signed_url']") || fail "download body"
 # Must match the compose.test default (browser-reachable host mapping).
-PUB_EP="${MINIO_PUBLIC_ENDPOINT:-http://127.0.0.1:19000}"
+PUB_EP="$MINIO_PUBLIC_ENDPOINT"
 case "$DL_URL" in
   "$PUB_EP"/windborne-artifacts/*) echo "signed url host ok: ${DL_URL%%\?*}" ;;
   *) fail "signed url not on public endpoint ($PUB_EP): $DL_URL" ;;
@@ -334,7 +346,6 @@ step "metrics surface"
 curl -fsS "$GW/metrics" | grep -q http_requests_total || fail "gateway metrics missing"
 
 step "admin console: healthz + feedback chain"
-ADMIN=http://127.0.0.1:18091
 ADMIN_TOKEN=test-admin-token
 curl -fsS "$ADMIN/healthz" | grep -q '"healthy"' || fail "admin never became healthy"
 FB=$(curl -fsS -X POST "$GW/v1/feedback" -H "Authorization: Bearer $JWT" \

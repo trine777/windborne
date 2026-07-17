@@ -80,7 +80,7 @@ flowchart LR
 | **三层上下文组装** | 每原子一次 LLM 调用：`system = Tier0-T 认知原子论 + Tier0-M 操作手册`（常驻）；`user = 该 action_nail 的 prompt + input_mapping 喂入的上游产出` | CANONICAL 三层上下文 |
 | **主控流程与质量** | 串接原子、校验每原子 output schema、装配 `nail_candidate`（所有原子产出 + organ 末端产物） | NailForge state_chain；本文 §4 |
 | **L0 原子瞬态重试** | 单原子超时 / 解析失败 → 退避重试 2–3 次（**不计重锻预算**）；仍败 → 整体算一次火失败 | CANONICAL L0；本文 §6.2 |
-| **L1 定向重锻** | earth 不过、带 `audit_verdict.defects[]` 回火 → **注入 critique 定向重锻**（非盲重试），`reforge_count += 1`，上限 3 | CANONICAL L1；`reforge_bounded_3`；本文 §6.3 |
+| **L1 定向重锻** | earth 不过、带 `audit_verdict.defects[]` 回火 → **注入 critique 定向重锻**（非盲重试），`reforge_count += 1`，上限 5 | CANONICAL L1；`reforge_bounded_5`；本文 §6.3 |
 | **token 成本闸** | 监控**累计** `token_spent`（跨所有重锻）；超全局预算 → 立即 `fail_release`（**不重试**） | CANONICAL token 闸；`token_cost_gate`；本文 §6.4 |
 | **真实成本记账** | post-hook 把每步 DeepSeek `{prompt_tokens, completion_tokens, model, cost_usd}` 累计写回 `token_spent`，供毛利核算 | tech_design §5.3/§8；`at_most_one_charge` 不含火 |
 
@@ -263,7 +263,7 @@ organ_nail 的 `composition.input_mapping` 声明每原子从哪些上游原子�
 | `billing` | **读**（断言 `reserved == true`） | 入场前置：`{reserved, committed, released}`；火只**确认**已 reserve，**不改**（改 billing 是 reserve/engrave/fail_release 节点的事）|
 | `nail_candidate` | **写** | 火的出场物：所有原子 outputs + organ 末端产物（符号态，未审）|
 | `token_spent` | **读 + 累加写** | 跨**所有重锻**累计的真实 DeepSeek token / cost；火每原子调用后累加；token 闸读它判断 |
-| `reforge_count` | **读 + 写(+1)** | 入场读（首锻=0）；L1 重锻时 `+= 1`；上限 3（`reforge_bounded_3`）|
+| `reforge_count` | **读 + 写(+1)** | 入场读（首锻=0）；L1 重锻时 `+= 1`；上限 5（`reforge_bounded_5`）|
 | `audit_verdict` | **读**（重锻时） | earth 产；火读 `defects[]` 注入 critique 定向重锻；首锻无此字段 |
 | `forge_id` | **读** | = `ref_no`（计费引用）+ trace 关联键；火不计费但所有 trace/log 带它 |
 
@@ -329,7 +329,7 @@ flowchart TD
 | 级 | 触发 | 处置 | 计入 reforge? | 不变量 |
 |---|---|---|---|---|
 | **L0 原子瞬态** | 单原子超时 / 解析失败（含 FM-01/06 ```破 JSON） | 退避重试 **2–3 次** | **否** | — |
-| **L1 质量重锻** | earth 不过，带 `audit_verdict.defects[]` | 注入 critique **定向重锻**，`reforge_count+=1` | **是**（上限 3）| `reforge_bounded_3` |
+| **L1 质量重锻** | earth 不过，带 `audit_verdict.defects[]` | 注入 critique **定向重锻**，`reforge_count+=1` | **是**（上限 5）| `reforge_bounded_5` |
 | **L2 成本闸** | **累计** `token_spent` > 全局预算 | 立即 `fail_release`，**不重试不重锻** | — | `token_cost_gate` |
 
 ### 6.2 L0 · 原子瞬态重试（局部 · 不计重锻预算）
@@ -343,7 +343,7 @@ flowchart TD
 
 - **触发**：earth 审完不过，回火并带 `audit_verdict.defects[]`（每条含目标原子 + 缺陷描述 + 修复方向）。
 - **定向（非盲重试）**：火**不**从头盲跑全链，而是把 `defects` 注入相关原子的 `ctx._critique`（§3.2），让 DeepSeek 知道"上一版哪错了、怎么修"，**针对性重锻**。未被 defects 触及的原子产出可复用（按 organ_nail 依赖图决定哪些需重跑）。
-- **计数**：`reforge_count += 1`；上限 **3**（`reforge_bounded_3`）。`reforge_count == 3` 仍不过 → earth 决策 `escalate`（升级人类，不计费）或 `fail_release`（release 复原，不扣）。
+- **计数**：`reforge_count += 1`；上限 **5**（`reforge_bounded_5`）。`reforge_count == 5` 仍不过 → earth 决策 `escalate`（升级人类，不计费）或 `fail_release`（release 复原，不扣）。
 - **与 L0 区别**：L0 是"同一版本、瞬态抖动、对 earth 透明、不计数"；L1 是"earth 判定质量不达标、定向改、计 reforge、有上限"。
 
 ```mermaid
@@ -419,7 +419,7 @@ flowchart TD
       - { pr: PR-04, severity: hard, summary: "每 DeepSeek 调用带 trace_id/forge_id/atom_id；真实成本记 token_spent" }
       - { pr: tier0_theory_resident, severity: hard, summary: "Tier0 认知原子论+操作手册常驻 system 才可跑原子" }
       - { pr: token_cost_gate, severity: hard, summary: "累计 token_spent 超全局预算 → 立即 fail_release，不重试" }
-      - { pr: reforge_bounded_3, severity: hard, summary: "L1 重锻 ≤3 次；带 defects 定向修，非盲重试" }
+      - { pr: reforge_bounded_5, severity: hard, summary: "L1 重锻 ≤5 次；带 defects 定向修，非盲重试" }
       - { pr: private_theory_not_shipped, severity: hard, summary: "theory_formal/materials 不进 system / 不交付" }
     violation_policy:
       hard_violation:        block_and_fail_release   # 硬违规（如未 reserve 就调 DeepSeek）→ 阻断 + release 复原
@@ -477,5 +477,4 @@ flowchart TD
 - **phase**：`forging == fire`（火）；`clarifying==wind` / `documenting==water`（兄弟域）。
 - **计费**：`reserve 500c 或首免 @ reserve 节点`（火入场前）；`ref_no = forge_id`；`commit @ engrave`；`release @ fail_release`；**至多扣一次**（`at_most_one_charge`，火不在三触点上）。
 - **模型**：`fire = DeepSeek`；`earth = 独立更强模型`（`earth_stronger_model`）。
-- **不变量复用**：`token_cost_gate / reforge_bounded_3 / wind_free_before_fire / at_most_one_charge / tier0_theory_resident / private_theory_not_shipped / single_session_single_forge / reserve_commit_release`。
-
+- **不变量复用**：`token_cost_gate / reforge_bounded_5 / wind_free_before_fire / at_most_one_charge / tier0_theory_resident / private_theory_not_shipped / single_session_single_forge / reserve_commit_release`。

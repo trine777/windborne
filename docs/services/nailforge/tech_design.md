@@ -171,8 +171,7 @@ stateDiagram-v2
 | POST | `/v1/forge` | jwt | `header:Idempotency-Key` → `idempotency_keys`(24h) + `forge_jobs`(by brief hash) | `read_committed / cross_aggregate`（ForgeJob 本地 tx；`Wallet.reserve` 经 REST 在 tx **外**） | 400(`INTENT_REQUIRED`\|`INTENT_TOO_LONG`\|`UPLOAD_NOT_SUPPORTED`)、`ErrTokenBudgetExceeded`(422)、`ErrInsufficient`(402)、`TooManyActiveSessions`(429)、`ForgeQueueSaturated`(503) | `{intent_brief, materials_ref?}` → `202 {forge_id, status:"queued"}`（异步；poll `/v1/forge/:id`；SSE=P1 禁用）|
 | GET | `/v1/forge/:id` | jwt+owner | n/a（read） | none | `ErrNotFound` | → `200 {id, status, phase?, progress, steps[], flags, acceptance_state, skill_id?, fail_reason?, estimated_wait?, pending_clarify?, created_at}`；`progress` = `{current_node?, nodes_done:[{node,at}], reforge_round:{round,max}, tokens_spent, updated_at?}`，全部由 forge_steps 派生（细化定义见 api_spec §5）|
 | POST | `/v1/forge/:id/abandon` | jwt+owner | 语义幂等（终态重放安全） | `read_committed / cross_aggregate`（release 经 REST 在 tx 外） | `ErrNotFound` | `{}` → `200 {status:"rejected"\|"failed"}` 幂等；pending/queued→rejected（零计费或 release），forging→失败路由 fail_release；终态→200 返现状（**v0.2 新增**，R7）|
-| POST | `/v1/forge/:id/clarify` | jwt+owner | — | — | `ForgeSessionClosed`(409)、`ClarifyTurnStale`(409)、`Gone`(410) | **P1 注册，v0.2 禁用**（MVP wind one-shot 无澄清）：`{clarify_turn_id, answer}`（R7）|
-| GET | `/v1/forge/:id/stream` | jwt+owner | n/a（read） | none | — | **P1 注册，v0.2 禁用**（轮询替代）：SSE，event∈{clarify,progress,escalation,done,failed}，单调 id + Last-Event-ID 补发（R7）|
+| POST | `/v1/forge/:id/clarify` | jwt+owner | — | — | `ForgeSessionClosed`(409)、`ClarifyTurnStale`(409)、`Gone`(410) | 已实现：`{clarify_turn_id, answer}`；回答后重投队列，状态继续由 poll 获取 |
 | POST | `/v1/skills/:id/publish` | jwt+owner | `header:Idempotency-Key`(24h) | `read_committed / single_aggregate`(Skill) | `SkillNotOwned`、`SkillNotForged`、`ValidationError` | `{list_price, list_currency}` → `200 Skill{id, publish_state:"published", list_price}` + `SkillPublished` |
 | POST | `/v1/skills/:id/unpublish` | jwt+owner | `header:Idempotency-Key`(24h) | `read_committed / single_aggregate`(Skill) | `SkillNotOwned` | → `200 Skill{publish_state:"unpublished"}` + `SkillUnpublished`（**不撤已售权益**）|
 | GET | `/internal/skills/:id/artifact-url` | **internal（owner-resolved）** | n/a（read；签 URL，re-sign safe） | none | `ErrNotFound` | → `200 {signed_url, expires_at}`（owner 取回，§5.1）|
@@ -183,7 +182,7 @@ stateDiagram-v2
 | POST | `/internal/forge/:id/billing` | **internal**（worker→控制面） | `idempotency_key: "<forge_id>:<action>:<attempt_group>"` | `cross_aggregate`（执行 R2 engrave/fail_release 控制面链） | 4 类应答处置照土域矩阵（200/`ErrResNotHeld`/`ErrUnknownRes`/超时回查） | `{action: "commit"\|"commit_free"\|"release"\|"release_free", idempotency_key}` → `200 {billing_state}`（R7）|
 | GET | `/internal/forge/:id/billing-state` | **internal** | n/a（read） | none | — | → `200 {billing_state: "none"\|"reserved"\|"committed"\|"released", reservation_id?, kind?: "paid"\|"free"}`（REC-3 崩溃回查，以 account 终态为真相重建；R7）|
 
-> v0.2 端点增量裁决（FORGE_DOMAIN_RESOLUTION R7）：`abandon` 入 v0.2；`clarify`/`stream` 注册为 P1、v0.2 禁用；3 个 `/internal/forge/:id/*` 回调（worker↔控制面，不经 gateway）schema 逐字照 R7。新错误码并入闭集（owner=nailforge）：`ForgeSessionClosed(409)`、`ClarifyTurnStale(409)`、`TooManyActiveSessions(429)`、`ForgeQueueSaturated(503)`、`INTENT_TOO_LONG/INTENT_REQUIRED/UPLOAD_NOT_SUPPORTED(400 子码)`。
+> v0.2 端点现状：`abandon` 与 `clarify` 已实现；`stream` 仍 deferred 且未注册；3 个 `/internal/forge/:id/*` 回调（worker↔控制面，不经 gateway）schema 逐字照 R7。新错误码并入闭集（owner=nailforge）：`ForgeSessionClosed(409)`、`ClarifyTurnStale(409)`、`TooManyActiveSessions(429)`、`ForgeQueueSaturated(503)`、`INTENT_TOO_LONG/INTENT_REQUIRED/UPLOAD_NOT_SUPPORTED(400 子码)`。
 
 ### 2.2 计费钩子调用的 account/Wallet 端点（nailforge 作为**调用方** · 同步 REST · 本地 tx 外）
 
@@ -191,9 +190,9 @@ stateDiagram-v2
 
 | nailforge 时机 | 调 account 端点 | 语义 | 幂等键 / 终态守卫 | 失败处置 |
 |---|---|---|---|---|
-| `POST /v1/forge` 受理后、进 forging 前 | `POST /v1/wallet/reserve {account_id, amount:500, ref_no:forge_id}` | 预留 500c | `(account_id, ref_no)` → `reservations` UNIQUE（幂等 reserve）| `ErrInsufficient` → job `rejected` + `402` |
-| `earth.audit_verdict.passed==true` → engrave 节点经 `POST /internal/forge/:id/billing{commit}` 由控制面执行（✅R2 锚） | `POST /v1/wallet/commit {reservation_id}` | 提交扣 500c | `reservation_id` + **终态守卫**：对 `released` 的 Commit → `ErrResNotHeld`（永不复扣）| `ErrResNotHeld`（迟到 commit，被 TTL release 抢先）→ job 维持 `failed(ttl_release)` |
-| pipeline 任一步失败 | `POST /v1/wallet/release {reservation_id}` | 释放预留（不扣）| `reservation_id` + 终态守卫：对 `committed` 的 Release → `ErrResNotHeld` | 幂等 no-op |
+| `POST /v1/forge` 受理后、进 forging 前 | `POST /internal/wallet/reserve {account_id, amount:500, ref_no:forge_id}` | 预留 500c | `(account_id, ref_no)` → `reservations` UNIQUE（幂等 reserve）| `ErrInsufficient` → job `rejected` + `402` |
+| `earth.audit_verdict.passed==true` → engrave 节点经 `POST /internal/forge/:id/billing{commit}` 由控制面执行（✅R2 锚） | `POST /internal/wallet/commit {reservation_id}` | 提交扣 500c | `reservation_id` + **终态守卫**：对 `released` 的 Commit → `ErrResNotHeld`（永不复扣）| `ErrResNotHeld`（迟到 commit，被 TTL release 抢先）→ job 维持 `failed(ttl_release)` |
+| pipeline 任一步失败 | `POST /internal/wallet/release {reservation_id}` | 释放预留（不扣）| `reservation_id` + 终态守卫：对 `committed` 的 Release → `ErrResNotHeld` | 幂等 no-op |
 
 > **首免路径**：首锻（`free_forge_quota>0`）走对应的 free 变体（`reserve_free`/`commit_free`/`release_free`，account 侧实现）；语义同上但不动 credits 余额，只动免费额度计数（PRICING §3）。**首免与 reserve/commit/release 的端点形态在 account 侧的精确落法见 account 服务文档；本服务只需"成功才 commit_free、失败 release_free 复原"。**
 
@@ -412,9 +411,9 @@ DROP TABLE forge_commit_intents;
 
 来源：design_doc §7（`Reserve/Commit/Release` Go 参考）+ db_interaction_forge.mmd + backend_eng_spec §4.7。
 
-- **reserve**：`POST /v1/wallet/reserve {account_id, amount:500, ref_no:forge_id}`。account 侧：`available = balance - reserved`；`available < 500` → `ErrInsufficient`（INV 不可超额预留）；否则写 `reservations(state=held, expires_at=now+10m)` + UNIQUE`(account_id,ref_no)` 幂等 + 发 `CreditsReserved`。返回 `reservation_id`。
-- **commit**（成功）：`POST /v1/wallet/commit {reservation_id}`。account 侧：**终态守卫** —— `if state != held → ErrResNotHeld`（对 `released` 的迟到 commit 拒绝，**永不复扣**）；否则 `balance -= 500, reserved -= 500, state=committed(终态)` + 写 `credit_ledger(delta=-500, reason=forge, ref_no=forge_id)` + 发 `CreditsCommitted`。
-- **release**（失败/TTL）：`POST /v1/wallet/release {reservation_id}`。account 侧：终态守卫 `if state != held → ErrResNotHeld`；否则 `reserved -= 500（balance 不变）, state=released(终态)` + 发 `CreditsReleased`。
+- **reserve**：`POST /internal/wallet/reserve {account_id, amount:500, ref_no:forge_id}`。account 侧：`available = balance - reserved`；`available < 500` → `ErrInsufficient`（INV 不可超额预留）；否则写 `reservations(state=held, expires_at=now+40m)` + UNIQUE`(account_id,ref_no)` 幂等 + 发 `CreditsReserved`。返回 `reservation_id`。
+- **commit**（成功）：`POST /internal/wallet/commit {reservation_id}`。account 侧：**终态守卫** —— `if state != held → ErrResNotHeld`（对 `released` 的迟到 commit 拒绝，**永不复扣**）；否则 `balance -= 500, reserved -= 500, state=committed(终态)` + 写 `credit_ledger(delta=-500, reason=forge, ref_no=forge_id)` + 发 `CreditsCommitted`。
+- **release**（失败/TTL）：`POST /internal/wallet/release {reservation_id}`。account 侧：终态守卫 `if state != held → ErrResNotHeld`；否则 `reserved -= 500（balance 不变）, state=released(终态)` + 发 `CreditsReleased`。
 - **为什么在本地 tx 外**：跨 BC 同步 IO 不能进 forge_db 的事务（一聚合一事务 + 禁 tx 内外部 IO）；建模为 `cross_aggregate / per_external_call`，REST 调用在 forge 本地事务之外（backend_eng_spec §4.7 / api_spec §0）。
 - **错误码（forge 侧暴露）**：`reserve` 不足 → `402 ErrInsufficient`（job `rejected`）；`commit` 迟到 → `ErrResNotHeld`（job 维持 `failed(ttl_release)`，late_commit_rejected 计数 §7）。
 
@@ -463,7 +462,7 @@ flowchart TD
   COST --> L1{"L1 运行累计硬闸 (R4): token_spent > FORGE_TOKEN_BUDGET ?"}
   L1 -->|"超闸"| RL
   L1 -->|"OK"| S{"earth.audit_verdict.passed == true ? (成功判定 · 已裁决 R6③)"}
-  S -->|"否 · 回炼 < MAX_REFORGE(3)"| RF["fire ⇄ earth 质量回炼 (带 critique · 同 forge_id 不另计费 · R5)"]
+  S -->|"否 · 回炼 < MAX_REFORGE(5)"| RF["fire ⇄ earth 质量回炼 (带 critique · 同 forge_id 不另计费 · R5)"]
   RF --> COST
   S -->|"否 · 回炼 == MAX_REFORGE"| ESC["escalate: 用户选 abort / accept_best_effort"]
   ESC -->|"abort"| RL
@@ -500,8 +499,8 @@ flowchart TD
 
 ### 7.1 部署 / 实现路径（runtime.kernel/product）
 - **二进制**：`cmd/nailforge/main.go`，无状态 12-factor，独立镜像（`ARG SERVICE=nailforge`），独立库 `forge_db`，:8085（ARCHITECTURE §4）。compose 起步、k8s-ready。
-- **异步 worker**：`POST /v1/forge` 受理即 202（status=queued），pipeline 由 worker 经 NATS work-queue 异步跑（db_interaction_forge：WK lifeline）；前端 poll `/v1/forge/:id`（SSE `/v1/forge/:id/stream` = P1 注册、v0.2 禁用，R7）。
-- **outbox relay**：单独 relay 进程 poll `outbox WHERE sent_at IS NULL` → publish NATS → 标 `sent_at`。
+- **异步 worker**：`POST /v1/forge` 受理即 202（status=queued），Go forge-worker 经 NATS work-queue 异步跑；前端 poll `/v1/forge/:id`，SSE route 未注册。
+- **outbox relay**：服务进程内嵌 relay；aggregate 内有序、aggregate 间并行，PubAck 后标 `sent_at`，失败按 1s→30s 退避。
 - **TTL link 消费者**：常驻订阅 `CreditsReleased{cause=ttl_sweep}`，幂等杀死态 job（§4.2）。
 - **engrave reconcile-sweeper（daemon · v0.2 新增，FORGE_DOMAIN_RESOLUTION R3）**：周期 30s，谓词 `forge_commit_intents WHERE skills_landed=false AND committed_at < now()-ENGRAVE_GRACE(60s)` FOR UPDATE SKIP LOCKED → 从 `skill_payload` 幂等补落 skills（`uq_skills_artifact` 兜底）+ 补 outbox；告警 `orphan_commit_intent`。
 - **受理看门狗（daemon · v0.2 新增，R3）**：周期 60s：① `status=pending AND age > ACCEPT_DEADLINE(5m)`（受理半途崩溃）→ GET billing-state：none→`rejected(accept_timeout)` 零计费；reserved→release→`rejected`；② `status=queued AND age > QUEUE_DEADLINE(15m)`（worker 从未拉取/enqueue 丢失）→ release(_free)→`failed(enqueue_lost)`。
@@ -510,13 +509,13 @@ flowchart TD
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `FORGE_TOKEN_BUDGET` | 400000 | 单锻全程累计上限（SYSTEM_DESIGN #17 现值） |
+| `FORGE_TOKEN_BUDGET` | 1000000 | 单锻全程累计上限 |
 | `ATOM_MAX_TOKENS` | 32000 | 单原子 max_tokens |
 | `TOKEN_GATE_BASE_TOKENS` | 150000 | L0 粗闸：五域流水线固定开销估值（实测后校准） |
 | `TOKEN_GATE_INPUT_FACTOR` | 50 | L0 粗闸：输入 token 放大系数 |
 | `INTENT_MAX_CHARS` | 4000 | D2 形态闸 |
-| `FREE_FORGE_TOKEN_BUDGET` | 400000 | 首免线累计上限（SCOPE §8 要求 ≤ 付费线；v0.2 取同值） |
-| `MAX_REFORGE` | 3 | fire⇄earth 质量回炼上限（R5） |
+| `FREE_FORGE_TOKEN_BUDGET` | 1000000 | 首免线累计上限（≤ 付费线；v0.2 取同值） |
+| `MAX_REFORGE` | 5 | fire⇄earth 质量回炼上限 |
 | `ENGRAVE_GRACE` | 60s | reconcile-sweeper 补偿宽限（R3） |
 | `ACCEPT_DEADLINE` | 5m | 受理看门狗：pending 超时（R3） |
 | `QUEUE_DEADLINE` | 15m | 受理看门狗：queued 超时（R3） |
@@ -594,7 +593,7 @@ flowchart TD
 - **首免端点在 account 侧的精确形态**：已定 —— account 侧为**独立端点**（`reserve_free`/`commit_free`/`release_free`）；本服务依赖"成功 commit_free、失败 release_free 复原"的语义（§2.2）。
 - **Skill 持久化层级**：DDD v1 标 Skill 为 child entity，本文按 L2 工程落为独立 `skills` 行（§1.2 裁决，partial）。
 - **a9 admission gate**：design_doc_forge a10 的 DD_AGENT_CONTRACT 运行期 gate 待 v0.3（family 自身 partial-30）；本文 §10 给出 contract 草案，但 runtime 强制为 pass-through。
-- **SSE vs poll**：已定（FORGE_DOMAIN_RESOLUTION R7）—— v0.2 纯 poll；`GET /v1/forge/:id/stream`（SSE）注册为 P1、v0.2 禁用。
+- **SSE vs poll**：v0.2 纯 poll；`GET /v1/forge/:id/stream` 未注册，未来交付必须同时实现 owner 鉴权、replay 与容量测试。
 
 ### 9.3 a9 质量自审（禁伪 · 不假装 100%）
 - **matrix_completeness**：3×3 矩阵 9 cell 中，8 cell（construction/engineering/runtime × kernel/product + engineering.appearance §5/§6 error codes）有实质内容；**runtime.appearance（FM-DD-02 已知 family gap）**用 §7.2 可观测告警 + §1.3/§6 状态/计费图近似补全，标 **partial**。`matrix_coverage ≈ 89%（8/9 实 + 1 近似）`。
@@ -641,4 +640,3 @@ dd_agent_contract:
 ```
 
 **admission_doc_summary**（≤500 字纯文本）：本文是 windborne nailforge（锻造核心 SaaS）服务的 L3 自包含技术方案，锻造自 design_doc_forge.S0.2（a1→a10）。改本文前须签 DD_AGENT_CONTRACT（dd_role 之一）。承重约束：reserve/commit/release 两阶段计费 + ErrResNotHeld 终态守卫不得复扣；CreditsReleased{cause=ttl_sweep} 必杀 forging 死态且按 reservationId 幂等；owner 取回（凭 skills.account_id）与 buyer 下载（凭 asset 权益）两路独立禁合并；publish 需 artifact、unpublish 不撤已售权益；outbox 与聚合同 tx；单次 token 成本闸 + 首锻免费（成功才扣、失败复原）。产品定义 4 项（spec 是什么 / 流水线深度 / 成功判定 / 重试计费）已于 v0.2 裁决（FORGE_DOMAIN_RESOLUTION R6），实现须与裁决闭集逐字一致、禁自创变体。上游契约从 L2 DDD/eng_spec 派生（无 feature_contract_forge），诚实声明。runtime gate 当前 pass-through，待 v0.3 实装。
-

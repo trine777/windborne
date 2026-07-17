@@ -18,27 +18,28 @@ export interface TimelineNode {
   /** 节点序（1-6） */
   index: 1 | 2 | 3 | 4 | 5 | 6;
   id: TimelineNodeId;
-  /** 对用户展示名（UX §1.5） */
+  /** 对用户展示名的字典 key（UX §1.5；渲染处经 t() 取词，forge 命名空间） */
   label: string;
-  /** 节点活跃文案（INTERACTION §2.3） */
+  /** 节点活跃文案的字典 key（INTERACTION §2.3；渲染处 t()） */
   activeText: string;
   /** 锻造域（SYSTEM_DESIGN ①）；排队未入域 = null */
   domain: "wind" | "fire" | "earth" | "water" | "void" | null;
 }
 
+// label/activeText 改为字典 key（forge 命名空间）；id/domain/index 为派生逻辑字段不动。
 export const TIMELINE_NODES: readonly TimelineNode[] = [
-  { index: 1, id: "queue", label: "排队", activeText: "排队中", domain: null },
-  { index: 2, id: "parse", label: "解析", activeText: "解析意图", domain: "wind" },
-  { index: 3, id: "forge", label: "锻造", activeText: "锻造中", domain: "fire" },
-  { index: 4, id: "audit", label: "审查", activeText: "质量审查", domain: "earth" },
+  { index: 1, id: "queue", label: "forge.nodeQueueLabel", activeText: "forge.nodeQueueActive", domain: null },
+  { index: 2, id: "parse", label: "forge.nodeParseLabel", activeText: "forge.nodeParseActive", domain: "wind" },
+  { index: 3, id: "forge", label: "forge.nodeForgeLabel", activeText: "forge.nodeForgeActive", domain: "fire" },
+  { index: 4, id: "audit", label: "forge.nodeAuditLabel", activeText: "forge.nodeAuditActive", domain: "earth" },
   {
     index: 5,
     id: "document",
-    label: "成文",
-    activeText: "生成文档",
+    label: "forge.nodeDocumentLabel",
+    activeText: "forge.nodeDocumentActive",
     domain: "water",
   },
-  { index: 6, id: "settle", label: "沉淀", activeText: "沉淀", domain: "void" },
+  { index: 6, id: "settle", label: "forge.nodeSettleLabel", activeText: "forge.nodeSettleActive", domain: "void" },
 ] as const;
 
 /** K5 节点状态色（全站唯一来源；--ws-* token 逐字引用） */
@@ -149,38 +150,40 @@ export function nodeVisualState(
 }
 
 /**
- * 历史炉次/列表的状态 chip（UX §3.3；R1.5-F3 裁决：状态展示全站中文，enum 仅 wire）。
+ * 历史炉次/列表的状态 chip（UX §3.3；R1.5-F3 裁决：状态展示，enum 仅 wire）。
+ * labelKey = forge 命名空间字典 key（渲染处 t(labelKey)）；color/pulse 为样式逻辑不动。
  * 注：/me/forge-jobs 列表项无 phase（开口#2 brief_excerpt 同源），
  * 进行中以 accent 表达（K5 当前态色）；终态语义色静止。
  */
 export function statusChip(status: ForgeStatus): {
-  label: string;
+  labelKey: string;
   color: string;
   pulse: boolean;
 } {
   switch (status) {
     case "pending":
     case "queued":
-      return { label: "排队中", color: "var(--ws-ink-faint)", pulse: true };
+      return { labelKey: "forge.statusPending", color: "var(--ws-ink-faint)", pulse: true };
     case "clarifying":
-      return { label: "待澄清", color: "var(--ws-warning)", pulse: true };
+      return { labelKey: "forge.statusClarifying", color: "var(--ws-warning)", pulse: true };
     case "forging":
-      return { label: "锻造中", color: "var(--ws-accent)", pulse: true };
+      return { labelKey: "forge.statusForging", color: "var(--ws-accent)", pulse: true };
     case "done":
-      return { label: "已锻成", color: "var(--ws-success)", pulse: false };
+      return { labelKey: "forge.statusDone", color: "var(--ws-success)", pulse: false };
     case "failed":
-      return { label: "失败", color: "var(--ws-error)", pulse: false };
+      return { labelKey: "forge.statusFailed", color: "var(--ws-error)", pulse: false };
     case "rejected":
-      return { label: "已取消", color: "var(--ws-error)", pulse: false };
+      return { labelKey: "forge.statusRejected", color: "var(--ws-error)", pulse: false };
   }
 }
 
 // ---------------------------------------------------------------------------
-// steps[] 行展示映射（M7：node/phase → 中文节点名，state → 中文态；未知值跳过不渲染）
+// steps[] 行展示映射（M7：node/phase → 节点名 key，state → 态 key；未知值跳过不渲染）
 // ---------------------------------------------------------------------------
 
 /**
- * phase enum → 节点名（PHASE_NODE 对位复用）；node id → 节点名（六节点表）。
+ * phase enum → 节点名 key（PHASE_NODE 对位复用）；node id → 节点名 key（六节点表）。
+ * 返回字典 key（forge 命名空间，TIMELINE_NODES[].label），渲染处经 t() 取词。
  * R2 联调实测 wire node 词表 = wind|reserve|fire|earth|engrave|water|void|escalate
  * （backend/internal/nailforge/domain.go）：五域名经 domain 对位映射；
  * reserve/engrave/escalate 等辅助节点返回 null，由调用方回落 step.phase。
@@ -196,43 +199,45 @@ export function stepNodeLabel(value?: string): string | null {
   return null;
 }
 
-/** step.state → 中文展示（R1.5-F3 同源：未知值不渲染该段） */
+/** step.state → 字典 key（R1.5-F3 同源：未知值不渲染该段；渲染处 t()） */
 export const STEP_STATE_TEXT: Record<string, string> = {
-  started: "进行中",
-  ok: "完成",
-  error: "出错",
+  started: "forge.stepStateStarted",
+  ok: "forge.stepStateDone",
+  error: "forge.stepStateErr",
 };
 
 /**
- * 流水节点逐节点中文标签 + 一句简述（站主线上反馈：步骤流以前对 wire 的
+ * 流水节点逐节点标签 key + 一句简述 key（站主线上反馈：步骤流以前对 wire 的
  * 12 个节点只认 domain 五器官，wind/materials/confirm 都落在 phase=clarifying
  * 上而坍缩成同一句「解析」——站主看不出每步在做什么）。
  * 这里给每个 wire 节点一个有意义的展示文案；StepLog 优先按 node 命中本表，
- * 命中不了再回落 stepNodeLabel(node/phase) 的粗粒度六节点名（无简述）。
+ * 命中不了再回落 stepNodeLabel(node/phase) 的粗粒度六节点名 key（无简述）。
  * wire 节点闭集见 backend/internal/nailforge/domain.go（NodeWind…NodeFailRelease）。
  * 文案面向用户、不泄露内部实现：不出现 RAG/LLM/token/commit 等字样。
+ * label/brief = forge 命名空间字典 key，渲染处经 t() 取词。
  */
 export const STEP_NODE_DETAIL: Record<string, { label: string; brief: string }> = {
-  wind: { label: "解析意图", brief: "梳理你的需求，规划锻造方案" },
-  materials: { label: "取原料", brief: "从原料场检索相关素材" },
-  clarify: { label: "等待澄清", brief: "需要你补充一点信息再继续" },
-  confirm: { label: "确认方案", brief: "核定方案并判断原料是否充分" },
-  decompose: { label: "拆分技能包", brief: "把意图拆成可独立交付的技能包并核定计费档位" },
-  reserve: { label: "预留额度", brief: "锁定本次锻造所需额度" },
-  fire: { label: "锻造成型", brief: "依据原料锻造技能内容" },
-  lint: { label: "结构校验", brief: "检查符号图例与文件完整性" },
-  earth: { label: "质量审查", brief: "审查内容是否合规达标" },
-  engrave: { label: "铭刻落档", brief: "封装技能包并归档" },
-  water: { label: "撰写说明", brief: "生成面向人的使用文档" },
-  void: { label: "沉淀收尾", brief: "结束前的收尾沉淀" },
-  escalate: { label: "复核裁夺", brief: "多次未达标，转交人工裁夺" },
+  wind: { label: "forge.stepWindLabel", brief: "forge.stepWindBrief" },
+  materials: { label: "forge.stepMaterialsLabel", brief: "forge.stepMaterialsBrief" },
+  clarify: { label: "forge.stepClarifyLabel", brief: "forge.stepClarifyBrief" },
+  confirm: { label: "forge.stepConfirmLabel", brief: "forge.stepConfirmBrief" },
+  decompose: { label: "forge.stepDecomposeLabel", brief: "forge.stepDecomposeBrief" },
+  reserve: { label: "forge.stepReserveLabel", brief: "forge.stepReserveBrief" },
+  fire: { label: "forge.stepFireLabel", brief: "forge.stepFireBrief" },
+  lint: { label: "forge.stepLintLabel", brief: "forge.stepLintBrief" },
+  earth: { label: "forge.stepEarthLabel", brief: "forge.stepEarthBrief" },
+  engrave: { label: "forge.stepEngraveLabel", brief: "forge.stepEngraveBrief" },
+  water: { label: "forge.stepWaterLabel", brief: "forge.stepWaterBrief" },
+  void: { label: "forge.stepVoidLabel", brief: "forge.stepVoidBrief" },
+  escalate: { label: "forge.stepEscalateLabel", brief: "forge.stepEscalateBrief" },
 };
 
 /**
- * 步骤行展示（label + 可选简述）：先按细粒度节点表命中（每个 wire 节点独立
- * 文案，解决坍缩成「解析」），命中不了回落粗粒度六节点名（node→domain/id、
+ * 步骤行展示（label key + 可选简述 key）：先按细粒度节点表命中（每个 wire 节点独立
+ * 文案，解决坍缩成「解析」），命中不了回落粗粒度六节点名 key（node→domain/id、
  * 再 phase），仍无则返回 null 由调用方跳过该行。fail_release 等无映射节点
  * 维持「跳过」语义（终态由失败/取消面板单独承载文案）。
+ * 返回的 label/brief 为字典 key，渲染处经 t() 取词。
  */
 export function stepNodeView(
   node?: string,
@@ -279,28 +284,36 @@ export function elapsedClock(ms: number): string {
   return h > 0 ? `${h}:${pad2(m)}:${pad2(sec)}` : `${pad2(m)}:${pad2(sec)}`;
 }
 
-/** fail_reason 8 值文案表（INTERACTION §2.4；FORGE_DOMAIN_RESOLUTION 闭集，未知值走兜底） */
+/**
+ * fail_reason 值 → 字典 key 表（INTERACTION §2.4；FORGE_DOMAIN_RESOLUTION 闭集，未知值走兜底）。
+ * key = forge 命名空间字典 key（reason 闭集为 wire 逻辑值，作映射键不动；值改为展示 key）。
+ */
 export const FAIL_REASON_TEXT: Record<string, string> = {
-  ttl_release: "锻造超时已终止",
-  pipeline_error: "锻造执行出现异常",
-  audit_failed: "质量审查未通过，本次锻造未达交付标准",
-  token_budget_exceeded: "锻造规模超出预算被终止",
-  accept_timeout: "受理超时，任务未能开始",
-  enqueue_lost: "任务投递失败",
-  escalate_abort: "锻造需要人工裁夺而中止",
-  artifact_upload_failed: "产物保存失败",
+  ttl_release: "forge.failTtlRelease",
+  pipeline_error: "forge.failPipelineError",
+  audit_failed: "forge.failAuditFailed",
+  token_budget_exceeded: "forge.failTokenBudgetExceeded",
+  accept_timeout: "forge.failAcceptTimeout",
+  enqueue_lost: "forge.failEnqueueLost",
+  escalate_abort: "forge.failEscalateAbort",
+  artifact_upload_failed: "forge.failArtifactUploadFailed",
   // R3 受控扩集（forge_order_loop_spec §8.3：confirm 监工驳回，均零扣费）
-  insufficient_materials: "原料不足，本次锻造未进火——补充相关原料后可重新锻造",
-  plan_rejected: "锻造计划未通过确认，本次未进火——调整意图后可重新锻造",
+  insufficient_materials: "forge.failInsufficientMaterials",
+  plan_rejected: "forge.failPlanRejected",
   // forge-0008 §B：澄清超时未回答，预留已释放零扣费
-  clarify_timeout: "澄清问题超时未回答，本次锻造已取消——未扣费",
+  clarify_timeout: "forge.failClarifyTimeout",
   // forge_order_loop_spec §13.4：分解选择闸超时未确认，预留已释放零扣费
-  decompose_timeout: "锻造范围确认超时未操作，本次锻造已取消——未扣费",
+  decompose_timeout: "forge.failDecomposeTimeout",
 };
 
-export const FAIL_REASON_FALLBACK = "锻造未能完成";
+/** 兜底文案字典 key（forge 命名空间） */
+export const FAIL_REASON_FALLBACK = "forge.failFallback";
 
-export function failReasonText(reason?: string): string {
-  if (!reason) return FAIL_REASON_FALLBACK;
-  return FAIL_REASON_TEXT[reason] ?? FAIL_REASON_FALLBACK;
+/** reason → 已翻译展示文案；t = i18n 取词函数（渲染处传入）。 */
+export function failReasonText(
+  t: (path: string) => string,
+  reason?: string,
+): string {
+  if (!reason) return t(FAIL_REASON_FALLBACK);
+  return t(FAIL_REASON_TEXT[reason] ?? FAIL_REASON_FALLBACK);
 }

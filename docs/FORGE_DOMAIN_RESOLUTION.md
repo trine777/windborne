@@ -79,19 +79,19 @@ fail_reason 闭集（开放 text 收窄为应用层枚举，DB 不锁 CHECK—�
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `FORGE_TOKEN_BUDGET` | 400000 | 单锻全程累计上限（SYSTEM_DESIGN #17 现值） |
+| `FORGE_TOKEN_BUDGET` | 1000000 | 单锻全程累计上限（当前代码默认） |
 | `ATOM_MAX_TOKENS` | 32000 | 单原子 max_tokens |
 | `TOKEN_GATE_BASE_TOKENS` | 150000 | L0 粗闸：五域流水线固定开销估值（实测后校准） |
 | `TOKEN_GATE_INPUT_FACTOR` | 50 | L0 粗闸：输入 token 放大系数 |
 | `INTENT_MAX_CHARS` | 4000 | D2 形态闸 |
-| `FREE_FORGE_TOKEN_BUDGET` | 400000 | 首免线累计上限（SCOPE §8 要求 ≤ 付费线；v0.2 取同值） |
+| `FREE_FORGE_TOKEN_BUDGET` | 1000000 | 首免线累计上限（≤ 付费线；v0.2 取同值） |
 | `MAX_REFORGE` | 3 | 见 R5 |
 
 指标 `forge_token_gate_rejected_total{gate=l0|l1}` 区分两级命中。
 
 ## R5. 重锻次数（裁决 G-53 之「0 vs ≤3」冲突）⚠️ 产品级，站主可改
 
-**采纳 MAX_REFORGE=3**（FORGE_RUNTIME 不变量 `reforge_bounded_3` + SYSTEM_DESIGN DEC-4），否决 SCOPE §8 的「0 MVP」：
+**当前采纳 MAX_REFORGE=5**（以配置代码与质量回归为准），否决 SCOPE §8 的「0 MVP」：
 - 理由：fire⇄earth 质量回炼是流水线内在设计（earth 审查不过带 critique 回炼），砍为 0 等于「earth 一票失败」，首锻失败率与体验不可接受；成本风险已由 L1 累计闸（R4）硬封顶，回炼不会突破 FORGE_TOKEN_BUDGET。
 - 语义：同 forge_id 内部回炼不另计费；`==MAX_REFORGE` → escalate（用户选 abort→release / accept_best_effort→engrave）。「再炼一次」=新 forge_id=新计费（不引入 parent_job_id）。
 - 回写 SCOPE §8 行：`Max reforge inside same paid forge | 3 (config MAX_REFORGE; internal quality loop, no extra billing; cost capped by FORGE_TOKEN_BUDGET)`。
@@ -116,11 +116,12 @@ fail_reason 闭集（开放 text 收窄为应用层枚举，DB 不锁 CHECK—�
 | GET | `/v1/forge/:id` | jwt+owner | → `200 {id, status, phase?, steps[], skill_id?, fail_reason?, estimated_wait?, pending_clarify?}` |
 | POST | `/v1/forge/:id/abandon` | jwt+owner | body `{}` → `200 {status:"rejected"\|"failed"}` 幂等；pending/queued→rejected(零计费或 release)，forging→失败路由 fail_release；终态→200 返现状 |
 
-### 对外（P1 注册，v0.2 禁用——MVP wind one-shot 无澄清，轮询替代 SSE）
+### 对外增量
 | Method | Path | 说明 |
 |---|---|---|
-| POST | `/v1/forge/:id/clarify` | body `{clarify_turn_id, answer}`；409 ForgeSessionClosed/409 ClarifyTurnStale/410 Gone |
-| GET | `/v1/forge/:id/stream` | SSE，event∈{clarify,progress,escalation,done,failed}，单调 id + Last-Event-ID 补发 |
+| POST | `/v1/forge/:id/clarify` | 已实现；body `{clarify_turn_id, answer}`；409 ForgeSessionClosed/409 ClarifyTurnStale/410 Gone |
+
+SSE 仍为 P1 deferred，但 `GET /v1/forge/:id/stream` **未注册**；v0.2 以 `GET /v1/forge/:id` 轮询。
 
 ### internal（worker ↔ 控制面，G-03 schema）
 | Method | Path | Req | Resp |
@@ -176,15 +177,15 @@ DROP TABLE forge_commit_intents;
 | eng_spec/migration_plan.md §6 | R8 DDL 并入（greenfield 直接建表形态 + 注明 expand 增量来源）；§6.2 step 注释改 9 节点 | G-07/G-59 |
 | eng_spec/api_spec.md §5 | R7 全部端点替换/新增；错误码并入 §8 索引 | G-02/G-03 |
 | services/nailforge/tech_design.md | §1.3 状态机加 queued；§2.1 端点对齐 R7（{spec}→{intent_brief}）；§3 DDL 对齐 R8；§6 mermaid 更新（两级闸/engrave 链/MAX_REFORGE）；§9.1 四项 TBD 改「已裁决→R6」；§7.1 配置表并入 R4 常量 | G-22/G-42/G-53 |
-| MICROSERVICE_BACKEND_SCOPE.md | §3.6 端点表对齐 R7（abandon 入 v0.2，clarify/stream 标 P1，3 internal 回调标 schema 见 api_spec）；§3.6 规则补 queued/看门狗/sweeper；§8 MAX_REFORGE=3 + token 闸两级常量 | G-42/G-53 |
-| SYSTEM_DESIGN.md | ④A.2/④A.4 标「已回写 ✅(本文)」；④B.9 标「已裁决=DEC-2 维持」；④C.17 常量标「已落 R4」 | G-42 |
+| MICROSERVICE_BACKEND_SCOPE.md | §3.6 端点表对齐 R7（abandon 入 v0.2，clarify 已落地、stream 未注册，3 internal 回调标 schema 见 api_spec）；§3.6 规则补 queued/看门狗/sweeper；§8 默认值以 config_reference 为准 | G-42/G-53 |
+| `archive/design/SYSTEM_DESIGN.five-domain-synthesis.md` | 历史合成稿，原 ④A.2/④A.4/④B.9/④C.17 的回写记录仅作留痕 | G-42 |
 | services/nailforge/forge_runtime/FORGE_RUNTIME.md | §1.4/§2.1 enqueue 载荷 forge_spec→intent_brief（wind 在 worker 内产 spec）；§6.2/§7 token 闸标「算法+常量=R4 已裁决」 | G-53 |
 
 **未含（属其它批次）**：context_map E20 载荷与事件登记（B2）；ENGINEERING_LOGIC v0.1 标注（B5）；worker 测试/CI（B6）。
 
 ## R10. 站主可改的产品裁决汇总（默认已采纳，改动需重跑回写）
 
-1. R5 MAX_REFORGE=3（保守可改 0：体验降级、首锻失败率升）
+1. R5 MAX_REFORGE=5（保守可下调；下调会降低回炼机会并提高首锻失败率）
 2. R4 全部常量默认值（实测后调）
 3. clarify/SSE 押后 P1（改为 v0.2 启用则 D5 八态契约随之入 v0.2）
 4. v0.2 reserve 锚点在受理时（P1 澄清开启后迁 worker reserve 节点）

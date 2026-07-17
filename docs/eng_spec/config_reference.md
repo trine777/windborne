@@ -30,7 +30,7 @@
 |---|---|---|
 | WeChat 官方 CNY | `WECHATPAY_MCHID` / `WECHATPAY_APPID` / `WECHATPAY_MCH_SERIAL` / `WECHATPAY_MCH_PRIVATE_KEY` / `WECHATPAY_APIV3_KEY` / `WECHATPAY_WXPUB_KEY` / `WECHATPAY_WXPUB_KEY_ID` | 七键全空时官方微信通道休眠；任一已填但不全时启动拒绝；当前上线不再把 V免签作为必须前置。 |
 | BTCPay / USDT-TRON | `BTCPAY_URL` / `BTCPAY_STORE_ID` / `BTCPAY_API_KEY` / `BTCPAY_WEBHOOK_SECRET` | 未配齐时 TRON USDT 通道休眠/不可下单；`ENV=prod` 严格模式下按 payment 配置校验拒启。 |
-| SMTP | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证与邮件找回共同依赖；未配置时注册验证码 start 返回 `503 EmailUnavailable`，找回链维持防枚举 200 但不发信；dev 可日志降级，prod 不落验证码日志。 |
+| SMTP | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证与邮件找回共同依赖；dev 可日志降级；prod 任一缺失时 account 启动拒绝，避免健康检查全绿但注册不可用。 |
 | Discord 告警 | `DISCORD_WEBHOOK_URL` | 未配置时 alertmanager 不启用，业务服务不因此强停；填入后单独重启 alertmanager 并实测。 |
 | Discord 反馈 | `DISCORD_FEEDBACK_WEBHOOK_URL` | admin 服务用户反馈推送通道；**与告警 `DISCORD_WEBHOOK_URL` 不同 webhook/频道**。未配置时反馈仍正常落库/回复，仅跳过推送（debug 日志）；推送失败容错（超时/非 2xx 记 warn 日志，绝不阻断 `POST /v1/feedback`）。 |
 | USDT-BSC | `BSC_RPC_URL` / `BSC_USDT_ADDRESSES` / `BSC_USDT_CONTRACT` / `BSC_CONFIRMATIONS` | `BSC_RPC_URL` 与 `BSC_USDT_ADDRESSES` 未同时配置时 BSC 轨休眠；用户选择 BSC 时返回 ProviderUnavailable/503。 |
@@ -67,9 +67,9 @@
 | `PAYMENT_DB_DSN` | 同形 `/payment_db` | ✓ | payment | 同上 | SC§1 |
 | `ENTITLEMENT_DB_DSN` | 同形 `/entitlement_db` | ✓ | entitlement | 同上 | SC§1 |
 | `FORGE_DB_DSN` | 同形 `/forge_db` | ✓ | nailforge-control | 同上 | SC§1 |
-| `FORGE_WORKER_DB_DSN` | 同形 `/forge_worker_db` | ✓ | forge-worker | LangGraph checkpointer 库（Python 直读本键） | SC§1 |
+| `FORGE_WORKER_DB_DSN` | — | 已停用 | 无 | `forge_worker_db` 仅保留 forward-compatible 空库；当前 Go worker 无状态，不读取 DSN | implementation spec |
 | `ADMIN_DB_DSN` | 同形 `/admin_db` | ✓ | admin | 管理台库（feedback + idempotency_keys）；**init.sh 仅首次卷初始化建库，存量部署需手工 `CREATE DATABASE admin_db OWNER windborne;`** | admin_console_spec §1 |
-| `MIGRATE_ON_START` | `true` | | 全部持库服务 | 启动时 `migrate up` 至最新；发布回滚=回滚旧镜像 tag + `migrate ... down 1`（rollback 窗 15min） | O1 + NF§7.1 回滚行 |
+| `MIGRATE_ON_START` | `true` | | 全部持库服务 | `true` 时启动 migrate up；`false` 时只连接数据库、不执行迁移，适用于由发布流水线预迁移的环境 | O1 + code |
 
 > 每库角色拆分（least-privilege per-service role）列 P2；v0.2 单机共享角色可接受（O1）。
 
@@ -121,11 +121,11 @@
 | `NONCE_TTL` | `5m` | | account | 钱包登录 challenge nonce，单次消费（ConsumeOnce）；handoffs 残差 4 deferred 项就此落键 | S6 + HF§4-4 |
 | `RESERVATION_TTL` | `40m` | | account | 预留 TTL，sweeper 过期释放并发 `CreditsReleased{cause=ttl_sweep}`；✅④C19 原定 15m（不上续约，覆盖 p95）；2026-06-14 站主上调 40m：fire↔earth 回炉循环（MaxReforge=3，单次进火 2–5min）实测会在 15m 内撞 TTL 被 ttl_release（忠实炉次也中招、escalate 上限够不着），40m 给回炉留足头寸，escalate(10m) 仍 ≤ TTL | SD④C19 + NF§7.1 |
 | `RESET_TOKEN_TTL` | `30m` | | account | 密码找回一次性令牌时效（O10 operator 签发 + S11.2 邮箱自助链共用） | O10/S11 |
-| `SMTP_HOST` | — | 开门营业 P0 | account | 邮箱验证码/找回共同发信通道（S11.2/S11.3）；dev 未配置 → 验证码/重置码落 INFO 日志；prod 未配置 → 注册验证码 start 返回 `EmailUnavailable`，prod 永不落码日志 | S11 |
+| `SMTP_HOST` | — | ✓(prod) | account | 邮箱验证码/找回共同发信通道（S11.2/S11.3）；dev 未配置可日志降级；prod 缺失启动拒绝 | S11 |
 | `SMTP_PORT` | `587` | | account | STARTTLS | S11 |
-| `SMTP_USER` | — | 开门营业 P0 | account | 发信账号 | S11 |
-| `SMTP_PASS` | — | 开门营业 P0 | account | 发信密码/授权码 | S11 |
-| `SMTP_FROM` | — | 开门营业 P0 | account | From 头；缺省取 `SMTP_USER` | S11 |
+| `SMTP_USER` | — | ✓(prod) | account | 发信账号 | S11 |
+| `SMTP_PASS` | — | ✓(prod) | account | 发信密码/授权码 | S11 |
+| `SMTP_FROM` | — | ✓(prod) | account | From 头；空值先回退 `SMTP_USER`，二者都空则 prod 启动拒绝 | S11 |
 
 ## 7. commerce（:8082）
 
@@ -177,15 +177,22 @@
 | 键 | 默认值 | 必填? | 属主服务 | 说明 | 来源 |
 |---|---|---|---|---|---|
 | `NAILFORGE_HTTP_ADDR` | `:8085` | | nailforge-control | → 容器内 `HTTP_ADDR` | SC§1 |
-| `FORGE_TOKEN_BUDGET` | `400000` | | nailforge（L0 粗闸）+ forge-worker（L1 累计硬闸） | 单锻全程累计 token 上限 | R4 |
+| `FORGE_TOKEN_BUDGET` | `1000000` | | nailforge（L0 粗闸）+ forge-worker（L1 累计硬闸） | 单锻全程累计 token 上限 | R4 + code |
 | `ATOM_MAX_TOKENS` | `32000` | | forge-worker | 单原子 max_tokens 截断 | R4 |
 | `TOKEN_GATE_BASE_TOKENS` | `150000` | | nailforge | L0 粗闸固定开销估值（实测后校准） | R4 |
 | `TOKEN_GATE_INPUT_FACTOR` | `50` | | nailforge | L0 粗闸输入放大系数：`est = BASE + ceil(chars/2)×FACTOR` | R4 |
 | `INTENT_MAX_CHARS` | `4000` | | nailforge | D2 形态闸，超 → 400 INTENT_TOO_LONG | R4 |
-| `FREE_FORGE_TOKEN_BUDGET` | `400000` | | nailforge + forge-worker | 首免线累计上限（≤ 付费线；v0.2 同值） | R4 |
-| `MAX_REFORGE` | `3` | | forge-worker | fire⇄earth 质量回炼上限；==上限 → escalate | R4/R5 |
+| `FREE_FORGE_TOKEN_BUDGET` | `1000000` | | nailforge + forge-worker | 首免线累计上限（≤ 付费线；v0.2 同值） | R4 + code |
+| `MAX_REFORGE` | `5` | | forge-worker | fire⇄earth 质量回炼上限；==上限 → escalate | R4/R5 + code |
 | `FORGE_MATERIAL_LIMIT` | `20` | | forge-worker | materials 节点单 query 召回 top-N（service 端上限 20）；提宽缓解短意图召回过窄 | forge_order_loop_spec §8.3.2/§9.4 |
 | `AUTO_ADJUST_MAX` | `2` | | forge-worker | confirm 判缺料后的自动检索调整内循环最大额外轮次（进火前扣 0；只扩检索努力、不放宽充分度判据）；用尽仍缺料且无可机读附件 → fail_release(insufficient_materials) | forge_order_loop_spec §8.3.2 |
+| `FORGE_GRANULARITY_LINT` | `true` | | forge-worker | 执行步骤粒度与 theory conformance 确定性门 | forge_order_loop_spec §13 |
+| `FORGE_FIRE_ATOMIC` | `false` | | forge-worker | 多步原子 fire 实验开关；关闭时使用稳定单次 fire | forge_order_loop_spec §13 |
+| `FIRE_PLAN_RETRY` | `2` | | forge-worker | atomic fire 计划重规划上限 | forge_order_loop_spec §13 |
+| `FORGE_DAG_LINT` | `false` | | forge-worker | `dag.yaml` composition lint 实验开关 | forge_order_loop_spec §13 |
+| `FORGE_DECOMP_ENABLED` | `true` | | nailforge + forge-worker | decomposition 分档计费与选择闸总开关 | forge_order_loop_spec §13.4 |
+| `FORGE_DECOMP_PACKAGES_PER_UNIT` | `5` | | nailforge + forge-worker | 每 500 credits 计费单元包含的独立包数 | forge_order_loop_spec §13.4 |
+| `FORGE_DECOMP_MAX_UNITS` | `3` | | nailforge + forge-worker | 最大计费单元数，默认最多 15 包 | forge_order_loop_spec §13.4 |
 | `ENGRAVE_GRACE` | `60s` | | nailforge | reconcile-sweeper 补偿宽限（skills_landed=false 扫描谓词） | R3 |
 | `ACCEPT_DEADLINE` | `5m` | | nailforge | 受理看门狗：pending 超时 → billing-state 回查 → rejected/release | R3 |
 | `QUEUE_DEADLINE` | `15m` | | nailforge | 受理看门狗：queued 超时（enqueue 丢失）→ failed(enqueue_lost) | R3 |
@@ -196,7 +203,7 @@
 | `FORGE_ATTACHMENT_MAX_BYTES` | `5242880`（5 MiB） | | nailforge | 单个进件附件字节上限；超 → 400 UPLOAD_NOT_SUPPORTED | forge_order_loop_spec §12 |
 | `FORGE_ATTACHMENT_MAX_COUNT` | `5` | | nailforge | 每 draft 附件数上限；超 → 400 | forge_order_loop_spec §12 |
 | `CLARIFY_ENABLED` | `true` | | nailforge + forge-worker | 意图澄清总开关；false → 路由直通不提问（「一把过」） | forge_order_loop_spec §12 |
-| `CLARIFY_MAX_ROUNDS` | `2`〔口径待统一〕 | | nailforge + forge-worker | 单炉最大澄清轮次；用尽 → 直通 confirm。**口径不一致登记**：本表/§12 历来记 2，但当前代码 `config.go` 默认 1（`intEnv("CLARIFY_MAX_ROUNDS", 1)`）。阶段0 仅登记不强改默认；待阶段1（交互式缺料澄清）统一为 3（站主口径） | forge_order_loop_spec §12 |
+| `CLARIFY_MAX_ROUNDS` | `1` | | nailforge + forge-worker | 单炉最大澄清轮次；用尽 → 直通 confirm。后续如提升轮数必须同时改代码、容量评估和交互测试 | forge_order_loop_spec §12 + code |
 | `CLARIFY_DEADLINE` | `24h` | | nailforge | 单轮澄清未答超时；clarify sweeper 释放预留 + rejected(clarify_timeout)，零扣费 | forge_order_loop_spec §12 |
 
 ## 10. forge-worker
@@ -205,10 +212,10 @@
 |---|---|---|---|---|---|
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | | forge-worker | 不带 `/v1`（别名未验证不用） | P§3.1 |
 | `DEEPSEEK_KEYS` | — | ✓ | forge-worker | **逗号分隔 key 池**（序即 key#0,key#1）；v0.2 = 2 把**异源**（不同账号）key——同账号多 key 不扩容（账号级并发限制，X12） | P§3.4/P7 |
-| `DEEPSEEK_MODEL` | `deepseek-v4-flash` | | forge-worker | v0.2 默认模型；旧别名 `deepseek-chat/deepseek-reasoner` 2026-07-24 停用（X11），新代码禁用 | P§3.2/§3.4 |
+| `DEEPSEEK_MODEL` | `deepseek-v4-pro` | | forge-worker | 当前默认模型；变更需同步价卡、成本与时延验收 | P§3.2/§3.4 + code |
 | `RELAY_MAX_INFLIGHT_PER_KEY` | `4` | | forge-worker | 每 key 本地信号量（保守闸非上游镜像）；调度 least-loaded；429 换 key / 5xx 同 key 退避 | P§3.4/P7 + SD④C18 |
 | `LLM_TIMEOUT_S` | `900` | | forge-worker | 单原子 LLM 调用 wall-clock 上限（秒） | SD④C19 |
-| `PRICE_CARD` | 内置 §3.2 价卡（`as_of=2026-06-10`） | | forge-worker | versioned price card（JSON 路径或内联）；cost_usd = cache hit/miss/输出分段×价卡，落 forge_steps.detail；上线前复查 pricing 页 | P§0.2/§3.2/§3.3 |
+| `PRICE_CARD` | — | 已停用 | 无 | 当前价卡为 forge-worker 内置的 model-aware 常量（Flash/Pro 分开，`as_of=2026-07-16`）；模型或价格变化必须改代码并跑成本单测 | P§0.2/§3.2/§3.3 + code |
 | `WORKER_SLOTS_PER_PROC` | `8` | | forge-worker | 单进程锻造槽（并发 in-flight 上限的本地轴） | SD④C18 |
 | `BACKFILL_MAX_CONCURRENT` | `2` | | forge-worker | water 文档 backfill 并发上限（④C18 建议 2-3，取 2） | SD④C18 |
 | `ESCALATE_DEADLINE` | `10m` | | forge-worker | escalate 等待用户定夺时限（对齐 RESERVATION_TTL），超时 → abort 路由 fail_release | SD④C17 |
@@ -250,7 +257,7 @@
 |---|---|---|---|
 | `TRON_HOT_WALLET_PRIVATE_KEY` | P1 | payout 签名；小额热钱包 only；与 MINIO 凭证同级保护 | SC§2.2 + HF§3 |
 | `WIND_IDLE_TIMEOUT` / `WIND_HARD_TIMEOUT` | P1 | `10m` / `30m`；**SSE 多轮交互**启用后生效（clarify 本体已落地走 poll，见 §9/§10 `CLARIFY_*`） | SD④C17 |
-| ~~`CLARIFY_MAX_TURNS`~~ | ~~P1~~ | **已落地（forge-0008）**——实键为 `CLARIFY_MAX_ROUNDS`（§9/§10，默认 2），本占位行作废 | SD④C17 |
+| ~~`CLARIFY_MAX_TURNS`~~ | ~~P1~~ | **已落地（forge-0008）**——实键为 `CLARIFY_MAX_ROUNDS`（§9/§10，默认 1），本占位行作废 | SD④C17 |
 | `WM_ENDPOINT` | P2 | World-Model 地址（discovery rerank）；v0.2 无 discovery 不配 | HF§3 |
 | `DISCOVERY_HTTP_ADDR` | P2 | `:8086` | SC§1 |
 

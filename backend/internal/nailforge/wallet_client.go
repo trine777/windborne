@@ -48,7 +48,7 @@ type reservationResponse struct {
 
 func (c HTTPWalletClient) Reserve(ctx context.Context, accountID string, amount int64, refNo string) (Reservation, error) {
 	var resp reservationResponse
-	err := c.client.Post(ctx, "/v1/wallet/reserve", map[string]any{
+	err := c.client.Post(ctx, "/internal/wallet/reserve", map[string]any{
 		"account_id": accountID, "amount": amount, "ref_no": refNo,
 	}, &resp)
 	if err != nil {
@@ -59,7 +59,7 @@ func (c HTTPWalletClient) Reserve(ctx context.Context, accountID string, amount 
 
 func (c HTTPWalletClient) ReserveFree(ctx context.Context, accountID, refNo string) (Reservation, error) {
 	var resp reservationResponse
-	err := c.client.Post(ctx, "/v1/wallet/reserve-free", map[string]any{
+	err := c.client.Post(ctx, "/internal/wallet/reserve-free", map[string]any{
 		"account_id": accountID, "ref_no": refNo,
 	}, &resp)
 	if err != nil {
@@ -69,19 +69,19 @@ func (c HTTPWalletClient) ReserveFree(ctx context.Context, accountID, refNo stri
 }
 
 func (c HTTPWalletClient) Commit(ctx context.Context, reservationID string) error {
-	return c.transition(ctx, "/v1/wallet/commit", reservationID)
+	return c.transition(ctx, "/internal/wallet/commit", reservationID)
 }
 
 func (c HTTPWalletClient) CommitFree(ctx context.Context, reservationID string) error {
-	return c.transition(ctx, "/v1/wallet/commit-free", reservationID)
+	return c.transition(ctx, "/internal/wallet/commit-free", reservationID)
 }
 
 func (c HTTPWalletClient) Release(ctx context.Context, reservationID string) error {
-	return c.transition(ctx, "/v1/wallet/release", reservationID)
+	return c.transition(ctx, "/internal/wallet/release", reservationID)
 }
 
 func (c HTTPWalletClient) ReleaseFree(ctx context.Context, reservationID string) error {
-	return c.transition(ctx, "/v1/wallet/release-free", reservationID)
+	return c.transition(ctx, "/internal/wallet/release-free", reservationID)
 }
 
 func (c HTTPWalletClient) transition(ctx context.Context, path, reservationID string) error {

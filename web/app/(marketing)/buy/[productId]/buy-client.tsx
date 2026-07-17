@@ -1,15 +1,15 @@
 /**
- * 商品页购买交互（INTERACTION §3.1）：provider 单选（下单时锁定，O5 必传）→
+ * 商品页购买交互（INTERACTION §3.1）：前端固定微信支付（O5 provider 必传）→
  * POST /v1/orders（Idempotency-Key）→ 201 → 跳 /pay/[orderNo]。
  * 未登录点购买：401 → 拦截器轮换失败 → 自动跳 /login?next=（§0.1）。
  */
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useT } from "@/lib/i18n/provider";
 import { createOrder } from "@/lib/api/endpoints/orders";
-import type { Product, Provider } from "@/lib/api/types";
+import type { Product } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
 import { useIdempotentMutation } from "@/lib/query/idempotent";
 import { onOrderPlaced } from "@/lib/query/invalidation";
@@ -22,13 +22,12 @@ export function BuyClient({
   productId: string;
   product: Product | null;
 }) {
+  const t = useT();
   const router = useRouter();
   const qc = useQueryClient();
-  const [provider, setProvider] = useState<Provider>("wechat_vmq");
-  const isUsdt = provider !== "wechat_vmq";
 
   const order = useIdempotentMutation(
-    (vars: { product_id: string; provider: Provider }, key: string) =>
+    (vars: { product_id: string; provider: "wechat_vmq" }, key: string) =>
       createOrder(vars, key),
     {
       onSuccess: (o) => {
@@ -41,79 +40,34 @@ export function BuyClient({
   const notPurchasable =
     product !== null && !product.purchasable;
   const err = order.error ?? null;
-  const view = err ? errorView(err) : null;
+  const view = err ? errorView(err, t) : null;
   const reorderable =
     err?.code === "ProviderUnavailable" || err?.code === "ErrAmountSlotExhausted";
 
   return (
     <div className="mt-6 flex flex-col gap-4">
       <div>
-        <h2 className="mb-2 text-base">支付方式</h2>
+        <h2 className="mb-2 text-base">{t("catalog.payMethod")}</h2>
         <div className="flex gap-4 text-sm">
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="radio"
-              name="provider"
-              checked={provider === "wechat_vmq"}
-              onChange={() => setProvider("wechat_vmq")}
-            />
-            微信扫码
-          </label>
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="radio"
-              name="provider"
-              checked={isUsdt}
-              onChange={() => setProvider("usdt_btcpay")}
-            />
-            USDT
-          </label>
+          <span className="rounded-[var(--ws-radius-md)] border border-[var(--ws-accent)] bg-[var(--ws-paper-2)] px-4 py-2">
+            ● {t("catalog.payWechat")}
+          </span>
         </div>
-        {isUsdt ? (
-          <>
-            {/* 链选择(下单时锁定):TRON = BTCPay 托管收银台;BSC = 自建
-                地址直收,MetaMask/币安钱包可在收银台一键直付 */}
-            <div className="mt-3 flex gap-4 text-sm">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name="usdt-chain"
-                  checked={provider === "usdt_btcpay"}
-                  onChange={() => setProvider("usdt_btcpay")}
-                />
-                TRON（TRC-20）
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name="usdt-chain"
-                  checked={provider === "usdt_bsc"}
-                  onChange={() => setProvider("usdt_bsc")}
-                />
-                BSC（BEP-20）
-              </label>
-            </div>
-            <p className="mt-2 text-xs text-[var(--ws-ink-soft)]">
-              USDT 按固定汇率 1 USDT = ¥6 计，应付金额含唯一识别尾数
-              {provider === "usdt_bsc"
-                ? "；BSC 链支持 MetaMask / 币安钱包一键直付"
-                : ""}
-            </p>
-          </>
-        ) : null}
       </div>
 
       {notPurchasable || err?.code === "ProductDelisted" ? (
         <p className="text-sm text-[var(--ws-ink-soft)]">
-          该商品当前不可购买
+          {t("catalog.notPurchasable")}
         </p>
       ) : (
         <Button
           variant="primary"
           loading={order.isPending}
-          onClick={() => order.mutate({ product_id: productId, provider })}
+          onClick={() =>
+            order.mutate({ product_id: productId, provider: "wechat_vmq" })
+          }
         >
-          购买 {product ? `¥${product.price}` : ""}
+          {t("catalog.buy")} {product ? `¥${product.price}` : ""}
         </Button>
       )}
 
@@ -128,17 +82,17 @@ export function BuyClient({
               className="shrink-0 underline"
               onClick={() => {
                 order.resetIntent(); // 重新下单 = 新幂等键（§0.3 例外）
-                order.mutate({ product_id: productId, provider });
+                order.mutate({ product_id: productId, provider: "wechat_vmq" });
               }}
             >
-              重新下单
+              {t("catalog.reorder")}
             </button>
           ) : null}
         </div>
       ) : null}
 
       <p className="text-center text-xs text-[var(--ws-ink-faint)]">
-        支付后自动入库，可在资产库下载
+        {t("catalog.afterPayHint")}
       </p>
     </div>
   );

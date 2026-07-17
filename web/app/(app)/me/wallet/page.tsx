@@ -1,8 +1,8 @@
 /**
  * 钱包（UX §3.9 / INTERACTION §3.1 ✅裁决 M8：充值就地完成全流程）：
- * 余额卡 + 自填金额充值（实时折扣预览）+ provider 双卡 + 下单跳收银台 + ledger 无限滚动。
+ * 余额卡 + 自填金额充值（实时折扣预览）+ 微信支付 + 下单跳收银台 + ledger 无限滚动。
  * 钱包轮询：存在未终态订单（placed/paid）时 5s，平时 focus refetch（§0.4）。
- * 折扣/到账积分/USDT 取整一律后端权威（/v1/recharge/preview）；前端不自算（防篡改，PRICING §0/§1/§4）。
+ * 折扣/到账积分一律以后端 /v1/recharge/preview 为准；前端不自算（防篡改，PRICING §0/§1）。
  */
 "use client";
 
@@ -16,7 +16,7 @@ import {
 } from "@tanstack/react-query";
 import { getWallet, listLedger } from "@/lib/api/endpoints/wallet";
 import { createOrder, previewRecharge } from "@/lib/api/endpoints/orders";
-import type { OrderListItem, Page, Provider } from "@/lib/api/types";
+import type { OrderListItem, Page } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
 import { onOrderPlaced } from "@/lib/query/invalidation";
@@ -39,18 +39,26 @@ import {
 /** 充值快捷金额（锚定现有三点折扣，点选填入输入框；权威折扣仍由后端算） */
 const RECHARGE_PRESETS = [100, 600, 1000] as const;
 
-/** 自填金额本地校验：数字、最多两位小数、¥5–¥50000（与后端 bounds 同口径，人话错误） */
-function validateAmount(raw: string): { value?: string; error?: string } {
+/**
+ * 自填金额本地校验：数字、最多两位小数、¥5–¥50000（与后端 bounds 同口径）。
+ * 错误返回字典 key（+ 插值参数），由组件用 t() 渲染人话错误。
+ */
+function validateAmount(raw: string): {
+  value?: string;
+  errorKey?: string;
+  errorVars?: Record<string, string | number>;
+} {
   const t = raw.trim();
   if (t === "") return {};
   if (!/^\d+(\.\d{1,2})?$/.test(t))
-    return { error: "请输入金额数字，最多两位小数" };
+    return { errorKey: "me.walletAmountErrFormat" };
   const n = Number(t);
   if (n < RECHARGE_MIN_YUAN)
-    return { error: `充值金额最低 ¥${RECHARGE_MIN_YUAN}` };
+    return { errorKey: "me.walletAmountErrMin", errorVars: { min: RECHARGE_MIN_YUAN } };
   if (n > RECHARGE_MAX_YUAN)
     return {
-      error: `单次充值金额超过上限 ¥${RECHARGE_MAX_YUAN.toLocaleString("en-US")}`,
+      errorKey: "me.walletAmountErrMax",
+      errorVars: { max: RECHARGE_MAX_YUAN.toLocaleString("en-US") },
     };
   return { value: t };
 }
@@ -70,17 +78,20 @@ import { Chip } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
 import { OnchainWalletCard } from "@/components/wallet/OnchainWalletCard";
+import { useT } from "@/lib/i18n/provider";
 
 export default function WalletPage() {
+  const t = useT();
   const router = useRouter();
   const qc = useQueryClient();
   const [amount, setAmount] = useState("");
-  const [provider, setProvider] = useState<Provider>("wechat_vmq"); // 默认微信（§3.1）
 
-  const { value: validAmount, error: amountError } = useMemo(
-    () => validateAmount(amount),
-    [amount],
-  );
+  const {
+    value: validAmount,
+    errorKey: amountErrorKey,
+    errorVars: amountErrorVars,
+  } = useMemo(() => validateAmount(amount), [amount]);
+  const amountError = amountErrorKey ? t(amountErrorKey, amountErrorVars) : undefined;
   const debouncedAmount = useDebounced(validAmount);
 
   // 实时预览：后端权威折扣报价（金额合法时才请求）。前端不复制折扣表。
@@ -108,7 +119,7 @@ export default function WalletPage() {
   });
 
   const order = useIdempotentMutation(
-    (vars: { product_id: string; provider: Provider; amount: string }, key: string) =>
+    (vars: { product_id: string; provider: "wechat_vmq"; amount: string }, key: string) =>
       createOrder(vars, key),
     {
       onSuccess: (o) => {
@@ -122,12 +133,12 @@ export default function WalletPage() {
     if (!validAmount) return;
     order.mutate({
       product_id: RECHARGE_PRODUCT_ID,
-      provider,
+      provider: "wechat_vmq",
       amount: validAmount,
     });
   };
   const err = order.error ?? null;
-  const view = err ? errorView(err) : null;
+  const view = err ? errorView(err, t) : null;
   const reorderable =
     err?.code === "ProviderUnavailable" || err?.code === "ErrAmountSlotExhausted";
 
@@ -141,7 +152,7 @@ export default function WalletPage() {
 
   return (
     <div className="ws-fade-up flex flex-col gap-8">
-      <h1 className="text-2xl">钱包</h1>
+      <h1 className="text-2xl">{t("me.walletTitle")}</h1>
 
       {/* 余额卡：主数 = available 等宽大数；reserved 次要 + tooltip */}
       <Card>
@@ -150,7 +161,7 @@ export default function WalletPage() {
         ) : wallet.data ? (
           <div className="flex flex-wrap items-baseline gap-6">
             <div>
-              <span className="text-sm text-[var(--ws-ink-soft)]">可用 </span>
+              <span className="text-sm text-[var(--ws-ink-soft)]">{t("me.walletAvailable")} </span>
               <span className="ws-mono text-[32px] leading-[1.2]">
                 {formatCredits(wallet.data.available)}
               </span>
@@ -160,22 +171,22 @@ export default function WalletPage() {
             </div>
             <span
               className="text-sm text-[var(--ws-ink-soft)]"
-              title="锻造进行中预留的金额"
+              title={t("me.walletReservedHint")}
             >
-              预留 <span className="ws-mono">{formatCredits(wallet.data.reserved)}</span>
+              {t("me.walletReserved")} <span className="ws-mono">{formatCredits(wallet.data.reserved)}</span>
             </span>
             {wallet.data.free_forge_quota > 0 ? (
-              <Chip tone="info">首锻免费 ×{wallet.data.free_forge_quota}</Chip>
+              <Chip tone="info">{t("me.walletFreeForge", { n: wallet.data.free_forge_quota })}</Chip>
             ) : null}
           </div>
         ) : (
-          <p className="text-sm text-[var(--ws-ink-faint)]">余额暂时不可用</p>
+          <p className="text-sm text-[var(--ws-ink-faint)]">{t("me.walletBalanceUnavailable")}</p>
         )}
       </Card>
 
       {/* 充值区（就地完成全流程 ✅裁决 M8；自填金额 + 后端权威折扣预览） */}
       <section>
-        <h2 className="mb-3 text-lg">充值</h2>
+        <h2 className="mb-3 text-lg">{t("me.walletTopUp")}</h2>
 
         {/* 金额输入 + 快捷档 */}
         <div className="flex flex-col gap-3">
@@ -188,14 +199,14 @@ export default function WalletPage() {
               inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              placeholder={`自定义金额（最低 ¥${RECHARGE_MIN_YUAN}）`}
-              aria-label="充值金额"
+              placeholder={t("me.walletAmountPlaceholder", { min: RECHARGE_MIN_YUAN })}
+              aria-label={t("me.walletAmountAria")}
               className="ws-mono w-full bg-transparent text-xl outline-none placeholder:text-[var(--ws-ink-faint)] placeholder:text-base"
             />
           </label>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-[var(--ws-ink-faint)]">快捷</span>
+            <span className="text-xs text-[var(--ws-ink-faint)]">{t("me.walletPresetLabel")}</span>
             {RECHARGE_PRESETS.map((p) => (
               <button
                 key={p}
@@ -222,74 +233,35 @@ export default function WalletPage() {
           <div className="mt-3 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] px-4 py-3">
             <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
               <span>
-                <span className="text-sm text-[var(--ws-ink-soft)]">到账 </span>
+                <span className="text-sm text-[var(--ws-ink-soft)]">{t("me.walletCredited")} </span>
                 <span className="ws-mono text-xl">{formatCredits(quote.credits)}</span>
               </span>
               <span className="text-sm text-[var(--ws-ink-soft)]">
-                折扣 <span className="text-[var(--ws-ink)]">{quote.discount_label}</span>
+                {t("me.walletDiscount")} <span className="text-[var(--ws-ink)]">{quote.discount_label}</span>
               </span>
               <span className="text-sm text-[var(--ws-ink-soft)]">
-                约可锻 <span className="ws-mono">{quote.forge_times}</span> 次
+                {t("me.walletForgeTimes", { n: quote.forge_times })}
               </span>
             </div>
-            {provider !== "wechat_vmq" ? (
-              <p className="mt-1 text-xs text-[var(--ws-ink-faint)]">
-                USDT 应付 ≈ <span className="ws-mono">{quote.usdt_amount} U</span>
-                （按 1:6 向下取整；下单后金额含微尾数用于对账，到账积分不受影响）
-              </p>
-            ) : null}
           </div>
         ) : (
           <div className="mt-3 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] px-4 py-3 text-xs text-[var(--ws-ink-faint)]">
-            阶梯优惠（充得多更划算）：
+            {t("me.walletLadderIntro")}
             {RECHARGE_DISCOUNT_LADDER.map((d, i) => (
               <span key={d.range}>
                 {i > 0 ? " · " : " "}
-                {d.range} {d.label}
+                {d.range} {t(d.label)}
               </span>
             ))}
           </div>
         )}
 
         <div className="mt-4 flex items-center gap-3">
-          <span className="text-sm text-[var(--ws-ink-soft)]">支付方式</span>
-          {(
-            [
-              ["wechat_vmq", "微信支付"],
-              ["usdt_btcpay", "USDT-TRON"],
-              ["usdt_bsc", "USDT-BSC"],
-            ] as const
-          ).map(([p, label]) => (
-            <button
-              key={p}
-              onClick={() => setProvider(p)}
-              aria-pressed={provider === p}
-              className="rounded-[var(--ws-radius-md)] border bg-[var(--ws-paper-2)] px-4 py-2 text-sm transition-colors"
-              style={{
-                borderColor:
-                  provider === p ? "var(--ws-accent)" : "var(--ws-line)",
-              }}
-            >
-              {provider === p ? "● " : "○ "}
-              {label}
-            </button>
-          ))}
+          <span className="text-sm text-[var(--ws-ink-soft)]">{t("me.walletPayMethod")}</span>
+          <span className="rounded-[var(--ws-radius-md)] border border-[var(--ws-accent)] bg-[var(--ws-paper-2)] px-4 py-2 text-sm">
+            ● {t("me.walletPayWechat")}
+          </span>
         </div>
-
-        {provider === "usdt_btcpay" ? (
-          <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
-            USDT 走 TRON 链（TRC-20），下单后跳收银台扫码或复制地址转账。
-            MetaMask / 币安 Web3 钱包扩展不支持 TRON 链，请使用支持 TRON 的钱包
-            （如 TronLink、币安 App 内 TRON 网络）完成转账；或改选 USDT-BSC
-            用 MetaMask / 币安钱包一键直付。
-          </p>
-        ) : null}
-        {provider === "usdt_bsc" ? (
-          <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
-            USDT 走 BNB Smart Chain（BEP-20），下单后在收银台可用 MetaMask /
-            币安钱包扩展一键直付（自动切链、自动带入精确金额），也可复制地址手动转账。
-          </p>
-        ) : null}
 
         {view ? (
           <div
@@ -298,7 +270,6 @@ export default function WalletPage() {
           >
             <span>
               {view.message}
-              {reorderable ? "，或换一种支付方式" : null}
             </span>
             {reorderable ? (
               <button
@@ -308,7 +279,7 @@ export default function WalletPage() {
                   submit();
                 }}
               >
-                重新下单
+                {t("me.walletReorder")}
               </button>
             ) : null}
           </div>
@@ -321,7 +292,7 @@ export default function WalletPage() {
             disabled={!canSubmit}
             onClick={submit}
           >
-            {validAmount ? `充值 ¥${validAmount}` : "充值"}
+            {validAmount ? t("me.walletTopUpAmount", { amount: validAmount }) : t("me.walletTopUp")}
           </Button>
         </div>
       </section>
@@ -331,21 +302,21 @@ export default function WalletPage() {
 
       {/* 流水（账本词系；金额中性色 + 等宽右对齐） */}
       <section>
-        <h2 className="mb-3 text-lg">流水</h2>
+        <h2 className="mb-3 text-lg">{t("me.walletLedgerTitle")}</h2>
         {ledger.isLoading ? (
           <ListSkeleton />
         ) : ledger.isError ? (
           <div className="flex items-center justify-between rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4 text-sm">
             <span style={{ color: "var(--ws-error)" }}>
-              {errorView(ledger.error).message}
+              {errorView(ledger.error, t).message}
             </span>
             <button className="underline" onClick={() => void ledger.refetch()}>
-              重试
+              {t("common.retry")}
             </button>
           </div>
         ) : entries.length === 0 ? (
           <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-8 text-center text-sm text-[var(--ws-ink-soft)]">
-            还没有流水。充值或开始第一炉后，这里会记下每一笔
+            {t("me.walletLedgerEmpty")}
           </div>
         ) : (
           <div className="flex flex-col rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)]">
@@ -354,11 +325,11 @@ export default function WalletPage() {
                 key={`${e.ref_no}-${i}`}
                 className="flex items-center gap-4 border-b border-[var(--ws-line)] px-4 py-2.5 text-sm last:border-b-0"
               >
-                <span className="ws-mono w-24 shrink-0 text-right">
+                <span className="ws-mono w-24 shrink-0 text-end">
                   {formatDelta(e.delta)}
                 </span>
                 <span className="w-24 shrink-0 text-[var(--ws-ink-soft)]">
-                  {ledgerReasonText(e.reason)}
+                  {t(ledgerReasonText(e.reason))}
                 </span>
                 <span className="ws-mono min-w-0 flex-1 truncate text-[var(--ws-ink-faint)]">
                   {truncateRef(e.ref_no)}

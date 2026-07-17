@@ -105,8 +105,10 @@ func buildRuntime(ctx context.Context, cfg config.Config, logger *slog.Logger, b
 		}
 		rt.Pool = pool
 
-		if err := migraterunner.Up(cfg.DatabaseURL, MigrationsDir(cfg.Service)); err != nil {
-			return nil, nil, nil, fmt.Errorf("migrate up: %w", err)
+		if cfg.MigrateOnStart {
+			if err := migraterunner.Up(cfg.DatabaseURL, MigrationsDir(cfg.Service)); err != nil {
+				return nil, nil, nil, fmt.Errorf("migrate up: %w", err)
+			}
 		}
 
 		nc, err := bus.Connect(ctx, cfg.NATSURL)

@@ -7,7 +7,8 @@
 > 本服务映射:**kernel = 领域/会话/路由模型**(§0–§1);**engineering = BFF 聚合 + JWT + API**(§2–§5);**runtime = 单入口部署/限流/可观测**(§6–§7)。
 >
 > **事实源(逐字遵循,冲突以 L1 + 业务为准,不臆造)**:
-> - L1:`docs/ARCHITECTURE.md`(§0 **v0.2 范畴收缩**最高优先 / §1 ①接入层 / §3 鉴权 / §5 拆分粒度)+ `TECH_DESIGN.md`(§3.2 鉴权 / §2 服务边界)+ `ENGINEERING_LOGIC.md`(gateway 段)
+> - L1: `docs/ARCHITECTURE.md`（范围与服务边界）+ `docs/SECURITY_DESIGN.md`
+>   （鉴权与内部信道）+ `docs/eng_spec/api_spec.md`（当前路由契约）。
 > - 业务:`docs/BUSINESS_LOGIC.md` + `docs/PRICING_AND_BILLING.md`
 > - L2 横切(抽 gateway 切片):`docs/eng_spec/api_spec.md` **§7 Gateway BFF**(逐字) + `§0 Conventions` + `§5.1 owner-vs-buyer`;`docs/eng_spec/backend_eng_spec.md` **§2 拓扑 / §3.1 owner-vs-buyer / §4.7 / §5 / §6**;`docs/ddd/design_doc_delta_v3.md §6`(download race ADR-013);`docs/diagrams/deployment_topology.mmd`
 >
@@ -35,7 +36,7 @@ envelope:
   audience: [backend_engineer_implementing_gateway, frontend_engineer_consuming_me_readmodels, tech_lead_reviewing_auth_boundary, ops_on_call]
 authority_chain:
   - "L1 最高优先: ARCHITECTURE.md §0 v0.2 范畴收缩(6 服务 / Discovery 后置 P2 / 单用户无 RBAC)"
-  - "L1 鉴权: ARCHITECTURE.md §3(gateway 校验 JWT 下游信任) + TECH_DESIGN.md §3.2(account 颁发 / gateway 校验注入 X-Account-Id)"
+  - "L1 鉴权: ARCHITECTURE.md §3 + SECURITY_DESIGN.md S1/S4"
   - "L2 切片(逐字): eng_spec/api_spec.md §7(/me/* 读模型 + owner 命令) + §0(Auth/Idempotency conventions) + §5.1(owner-vs-buyer)"
   - "L2 工程: eng_spec/backend_eng_spec.md §2(拓扑 gateway owns=none) + §3.1/§4.7(owner download) + §5(o11y) + §6(测试 owner_vs_buyer)"
   - "L2 DDD: ddd/design_doc_delta_v3.md §6 ADR-013(download race 202/403)"

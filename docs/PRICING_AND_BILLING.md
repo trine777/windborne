@@ -194,7 +194,7 @@ flowchart TD
 | #5 金额匹配/对账 | ✅ expected=base+δ 精确匹配;确认判定信 BTCPay speedPolicy、在线匹配键=invoiceId 反查(✅已裁决,见 §4 注) |
 | #6 退款 | ✅ 定:**系统外**(邮件);mismatch→quarantine |
 | #7 递延收入 | 🟡 预收 credits=负债,消费才确认收入(核算注;**credit 是否过期 待定**) |
-| #8 毛利核算 | ✅ ¥0.5/次为**保守假设**;真实成本以 `forge_steps.detail.tokens` 累计为准(cache 命中/未命中分列计 cost_usd,✅已裁决 [payment_integration_spec §3.3](eng_spec/payment_integration_spec.md))——deepseek-v4-flash 价卡下典型单锻成本预期**显著低于 ¥0.5**,实测后校正(锻造流程仍记录真实成本,见 §3) |
+| #8 毛利核算 | ✅ ¥0.5/次仍只作规划假设；真实成本以 `forge_steps.detail.tokens` 累计为准（cache 命中/未命中分列，按响应 model 选择 Flash/Pro 价卡并落 `price_card_as_of`，见 [payment_integration_spec §3.3](eng_spec/payment_integration_spec.md)）。模型、价卡或典型 token 形态变化后必须重做毛利校准。 |
 | #9 payout 手续费 | ⏸ P1 待定(TRON 能量 gross/net) |
 | #10 税务 | ⏸ 系统外(手工记账) |
 | #11 有效期 | ✅ 课程移出系统;asset 永久可重下 |

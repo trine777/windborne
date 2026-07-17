@@ -85,7 +85,7 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
 
 ## S7. 密钥清单（并入 .env 总表——B6 G-31 引用本节）
 
-`ACCOUNT_JWT_PRIVATE_KEY` · `GATEWAY_JWT_PUBLIC_KEYS` · `JWT_ACCESS_TTL=900` · `REFRESH_TTL=720h` · `INTERNAL_TOKEN` · `ARGON2_MEMORY=65536,ARGON2_TIME=3,ARGON2_THREADS=2` · `LOGIN_LOCKOUT_THRESHOLD=5,LOGIN_LOCKOUT_MINUTES=15` · `SMTP_HOST,SMTP_PORT=587,SMTP_USER,SMTP_PASS,SMTP_FROM`（S11 注册验证 + 邮箱自助找回共同发信通道；开门营业 P0，未配置时注册验证码 start fail-closed）。
+`ACCOUNT_JWT_PRIVATE_KEY` · `GATEWAY_JWT_PUBLIC_KEYS` · `JWT_ACCESS_TTL=900` · `REFRESH_TTL=720h` · `INTERNAL_TOKEN` · `ARGON2_MEMORY=65536,ARGON2_TIME=3,ARGON2_THREADS=2` · `LOGIN_LOCKOUT_THRESHOLD=5,LOGIN_LOCKOUT_MINUTES=15` · `SMTP_HOST,SMTP_PORT=587,SMTP_USER,SMTP_PASS,SMTP_FROM`（S11 注册验证 + 邮箱自助找回共同发信通道；prod 缺失时 account 启动拒绝）。
 托管：v0.2 全部 env（compose `.env` 文件，权限 600）；Vault/KMS 列 P2（SYSTEM_DESIGN ④A.8 的 v0.2 临时落点=env 文件 + 异地加密备份）。
 
 ## S8. 微信 OAuth 存废（联动 B4 G-67，先记结论）
@@ -101,7 +101,7 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
 | services/account-wallet/tech_design.md | §2.1 端点表（logout/refresh 语义/wechat P1）；§3 DDL 加 refresh_tokens；issueTokens 小节并入 S1/S2；§6 防爆破参数（S6） |
 | services/gateway/tech_design.md | JWT 验签=Ed25519+双公钥 kid 轮换；/internal 排除规则；/webhooks raw-body 反代不做 JWT；限流数值（S6）；同源部署+CSP（S5） |
 | MICROSERVICE_BACKEND_SCOPE.md | §2.2 Secret store 行对齐 S7；§3.1 gateway 职责补 /internal 排除 + webhook raw 反代；§3.2 account 端点表加 logout、wechat 标 P1、Owns 加 refresh_tokens；§6 operator 面加「鉴权=S3（internal-only + X-Internal-Token + note 审计）」 |
-| SYSTEM_DESIGN.md | ④A.1 JWT 项标 ✅已裁决(EdDSA, SECURITY_DESIGN S1)；④A.8 Vault 项标 ✅v0.2=env 文件落点(S7) |
+| `archive/design/SYSTEM_DESIGN.five-domain-synthesis.md` | 历史合成稿；原 ④A.1 JWT 与 ④A.8 Vault 决策已由本文 S1/S7 接管 |
 
 ## S10. 站主可改项
 
@@ -135,7 +135,7 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
 - **令牌复用既有机制**：与 operator `reset-credential`（§9.2/O10）同一张 `one_time_tokens` 表、同一purpose、同一兑换端点——operator 签发链保留为兜底（邮箱不可达场景）。重复 forgot 请求 = 重新签发新码，旧码并存至各自 TTL 自然过期（单次消费互斥不变）。
 - **防枚举**：响应恒 `200 {}`，不区分账号存在性；发信失败（SMTP 故障）同样恒 200，仅记 ERROR 日志 + `account_reset_mail_failures_total` 计数。
 - **限频**：`/v1/auth/password/forgot` 纳入 gateway 登录族限流（S6：5 req/min/IP）。
-- **发信通道**：SMTP（S7 键）；dev 未配置 → 重置码落 INFO 日志（仅 dev 取码用，prod 永不落日志）。生产未配置 SMTP 时，找回链仍按防枚举口径恒 200 但实际不发信；注册验证码 start 按 S11.3 fail-closed 返回 `503 EmailUnavailable`。开门营业前必须补齐 SMTP。
+- **发信通道**：SMTP（S7 键）；dev 未配置 → 重置码落 INFO 日志（仅 dev 取码用，prod 永不落日志）。prod 未配置完整 SMTP 时 account 启动拒绝；运行中的 prod account 因而不会处于“找回恒 200 但实际不发信”的假就绪状态。
 - **邮件内容**：纯文本，重置码 + 30 分钟时效说明 + `/reset` 页指引；不含任何账户敏感信息。
 
 ### S11.3 注册邮箱归属验证（✅2026-06-13）
@@ -146,7 +146,7 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
       未注册邮箱 → 签发 email_verification_challenges(purpose=register_verify, code_hash, TTL 10min)
                  → SMTP/LogMailer 发送 6 位数字验证码
       已注册邮箱 → 响应同形，不发送注册码（避免账号存在性枚举）
-      SMTP 未配置 → 503 EmailUnavailable（不得静默放行注册）
+      dev/test SMTP 未配置 → 503 EmailUnavailable（不得静默放行注册）；prod 在启动阶段已拒绝
   → POST /v1/auth/register {provider:"account", provider_uid, credential:{password}, email_verification_code}
       正确且未过期 → 同事务消费 challenge + 创建账号
 ```
@@ -154,7 +154,7 @@ v0.2 单机 compose，**网络隔离 + 共享静态令牌**双层（不上 mTLS�
 - **存储**：专表 `email_verification_challenges`，字段含 `email/code_hash/purpose/expires_at/attempts/consumed_at/request_ip`；验证码明文只在邮件/日志 fallback 中出现，数据库只存哈希。
 - **约束**：6 位数字码，TTL 10 分钟，最多尝试 5 次；正确注册后一次性消费，已消费/过期/尝试耗尽均不可复用。
 - **限频**：同邮箱 60s 重发闸；同 IP 简单 1 分钟 10 次；gateway 将 start 纳入登录族限流（S6）。
-- **SMTP 策略**：dev/test 可用 `LogMailer` 打 INFO 取码；prod 若没有 SMTP_*，start 返回 `503 EmailUnavailable`，当前站点不会硬编码绕过验证码。开门营业前必须配置 `SMTP_HOST/SMTP_USER/SMTP_PASS/SMTP_FROM`。
+- **SMTP 策略**：dev/test 可用 `LogMailer` 打 INFO 取码；prod 若缺少 SMTP_*，account 在启动配置校验阶段拒绝运行，避免健康面全绿但注册不可用。当前站点不会硬编码绕过验证码。
 
 ## S12. 钱包签名登录与地址绑定（✅2026-06-13 钱包绑定波；EVM=MetaMask/币安 Web3 钱包）
 

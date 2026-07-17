@@ -3,8 +3,10 @@
  */
 import Link from "next/link";
 import { buttonClasses } from "@/components/ui/Button";
+import { getServerT } from "@/lib/i18n/server";
 
-export default function NotFound() {
+export default async function NotFound() {
+  const { t } = await getServerT();
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 px-6">
       {/* 一条 --ws-line 线在中点断开 */}
@@ -13,14 +15,14 @@ export default function NotFound() {
         <div className="h-px flex-1 bg-[var(--ws-line)]" />
       </div>
       <p className="text-base text-[var(--ws-ink-soft)]">
-        这里没有东西——风把它吹走了
+        {t("misc.notFoundTitle")}
       </p>
       <div className="flex gap-3">
         <Link href="/" className={buttonClasses("secondary")}>
-          回首页
+          {t("misc.notFoundBackHome")}
         </Link>
         <Link href="/forge" className={buttonClasses("ghost")}>
-          回工作台
+          {t("misc.notFoundBackWorkbench")}
         </Link>
       </div>
     </main>

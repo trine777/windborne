@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { CopyBlock } from "@/components/mcp/CopyBlock";
 import { toast } from "@/lib/toast";
+import { useT } from "@/lib/i18n/provider";
 import {
   getMcpReleaseManifest,
   mcpReleaseDownloadPath,
@@ -17,16 +18,18 @@ import {
 } from "@/lib/api/endpoints/mcp";
 import type { McpReleaseManifest, McpReleasePlatform } from "@/lib/api/types";
 
-const PLATFORM_LABEL: Record<string, string> = {
-  "darwin/arm64": "macOS · Apple 芯片 (arm64)",
-  "darwin/amd64": "macOS · Intel (amd64)",
-  "linux/amd64": "Linux · x86_64 (amd64)",
-  "linux/arm64": "Linux · arm64",
-  "windows/amd64": "Windows · x86_64 (amd64)",
+/** 平台键 → me.* 翻译 key（值为用户可见标签，走 i18n）。 */
+const PLATFORM_LABEL_KEY: Record<string, string> = {
+  "darwin/arm64": "me.dlPlatformDarwinArm64",
+  "darwin/amd64": "me.dlPlatformDarwinAmd64",
+  "linux/amd64": "me.dlPlatformLinuxAmd64",
+  "linux/arm64": "me.dlPlatformLinuxArm64",
+  "windows/amd64": "me.dlPlatformWindowsAmd64",
 };
 
-function platformLabel(os: string, arch: string): string {
-  return PLATFORM_LABEL[`${os}/${arch}`] ?? `${os} · ${arch}`;
+function platformLabel(t: (k: string) => string, os: string, arch: string): string {
+  const key = PLATFORM_LABEL_KEY[`${os}/${arch}`];
+  return key ? t(key) : `${os} · ${arch}`;
 }
 
 /** 尽力识别浏览器所在平台；Mac 的 UA 常把 Apple 芯片伪报为 Intel，故默认 arm64。 */
@@ -72,6 +75,7 @@ function setupCommand(p: McpReleasePlatform | null): string {
 }
 
 export function DownloadPanel() {
+  const t = useT();
   const [status, setStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [manifest, setManifest] = useState<McpReleaseManifest | null>(null);
 
@@ -104,14 +108,14 @@ export function DownloadPanel() {
 
   const copySha = (sha: string) => {
     void navigator.clipboard.writeText(sha).then(
-      () => toast("success", "已复制 sha256"),
-      () => toast("error", "复制失败"),
+      () => toast("success", t("me.dlShaCopied")),
+      () => toast("error", t("me.dlCopyFailed")),
     );
   };
 
   if (status === "loading") {
     return (
-      <p className="text-sm text-[var(--ws-ink-faint)]">正在获取最新版本…</p>
+      <p className="text-sm text-[var(--ws-ink-faint)]">{t("me.dlLoading")}</p>
     );
   }
 
@@ -121,7 +125,7 @@ export function DownloadPanel() {
         className="rounded-[var(--ws-radius-md)] border px-3 py-2 text-xs leading-relaxed"
         style={{ borderColor: "var(--ws-line)", color: "var(--ws-ink-soft)" }}
       >
-        预编译二进制暂未就绪（可能正在发布中）。可先用下方「从源码构建」获取，或稍后刷新本页重试。
+        {t("me.dlUnavailable")}
       </div>
     );
   }
@@ -130,9 +134,9 @@ export function DownloadPanel() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ws-ink-faint)]">
         <span>
-          版本 <span className="ws-mono text-[var(--ws-ink-soft)]">{manifest.version}</span>
+          {t("me.dlVersion")} <span className="ws-mono text-[var(--ws-ink-soft)]">{manifest.version}</span>
         </span>
-        {manifest.built_at ? <span>构建于 {manifest.built_at}</span> : null}
+        {manifest.built_at ? <span>{t("me.dlBuiltAt", { date: manifest.built_at })}</span> : null}
         <a
           href={MCP_RELEASE_CHECKSUMS_PATH}
           className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
@@ -148,22 +152,22 @@ export function DownloadPanel() {
           className="inline-flex w-fit items-center gap-2 rounded-[var(--ws-radius-md)] border border-[var(--ws-accent)] bg-[var(--ws-accent)] px-4 py-2.5 text-sm text-[var(--ws-paper)] transition-opacity hover:opacity-90"
         >
           <Download size={16} aria-hidden />
-          下载推荐版本 · {platformLabel(recommended.os, recommended.arch)}
+          {t("me.dlDownloadRecommended", { platform: platformLabel(t, recommended.os, recommended.arch) })}
         </a>
       ) : (
         <p className="text-xs text-[var(--ws-ink-faint)]">
-          未能自动识别你的系统，请从下表手动选择对应平台。
+          {t("me.dlDetectFailed")}
         </p>
       )}
 
       <div className="overflow-x-auto rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)]">
         <table className="w-full min-w-[560px] border-collapse text-sm">
           <thead>
-            <tr className="border-b border-[var(--ws-line)] text-left text-xs text-[var(--ws-ink-faint)]">
-              <th className="px-4 py-2.5 font-medium">平台</th>
-              <th className="px-4 py-2.5 font-medium">下载</th>
-              <th className="px-4 py-2.5 font-medium">大小</th>
-              <th className="px-4 py-2.5 font-medium">sha256</th>
+            <tr className="border-b border-[var(--ws-line)] text-start text-xs text-[var(--ws-ink-faint)]">
+              <th className="px-4 py-2.5 font-medium">{t("me.dlColPlatform")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("me.dlColDownload")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("me.dlColSize")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("me.dlColSha")}</th>
             </tr>
           </thead>
           <tbody>
@@ -177,9 +181,9 @@ export function DownloadPanel() {
                   style={isRec ? { background: "var(--ws-paper)" } : undefined}
                 >
                   <td className="px-4 py-3">
-                    {platformLabel(p.os, p.arch)}
+                    {platformLabel(t, p.os, p.arch)}
                     {isRec ? (
-                      <span className="ml-2 text-xs text-[var(--ws-accent)]">已识别</span>
+                      <span className="ms-2 text-xs text-[var(--ws-accent)]">{t("me.dlDetected")}</span>
                     ) : null}
                   </td>
                   <td className="px-4 py-3">
@@ -189,14 +193,14 @@ export function DownloadPanel() {
                       className="inline-flex items-center gap-1 text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
                     >
                       <Download size={13} aria-hidden />
-                      下载
+                      {t("me.dlDownload")}
                     </a>
                   </td>
                   <td className="px-4 py-3 text-[var(--ws-ink-faint)]">{fmtSize(p.size)}</td>
                   <td className="px-4 py-3">
                     <button
                       onClick={() => copySha(p.sha256)}
-                      title={`点击复制完整 sha256：${p.sha256}`}
+                      title={t("me.dlShaTitle", { sha: p.sha256 })}
                       className="ws-mono text-xs text-[var(--ws-ink-faint)] hover:text-[var(--ws-accent)]"
                     >
                       {shortSha(p.sha256)}
@@ -211,10 +215,11 @@ export function DownloadPanel() {
 
       <div className="flex flex-col gap-2">
         <p className="text-xs text-[var(--ws-ink-faint)]">
-          下载后赋予可执行权限并放到固定路径（macOS 需去隔离），随后把它的绝对路径填进下面的{" "}
-          <span className="ws-mono">command</span>：
+          {t("me.dlSetupHint")}
+          <span className="ws-mono">command</span>
+          {t("me.dlSetupHintAfter")}
         </p>
-        <CopyBlock code={setupCommand(recommended)} label="下载后（赋权 + 去隔离）" language="bash" />
+        <CopyBlock code={setupCommand(recommended)} label={t("me.dlSetupLabel")} language="bash" />
       </div>
     </div>
   );

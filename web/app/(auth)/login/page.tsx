@@ -25,11 +25,12 @@ import { loginSchema, type LoginForm } from "@/lib/auth/schemas";
 import { errorView } from "@/lib/errors";
 import { SITE_CONTACT_MAILTO } from "@/lib/site";
 import { toast } from "@/lib/toast";
+import { useT } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/Button";
 
-/** H1：错误文案中的「联系站主」渲染为 mailto 真链接（文案保持不变，accent 色） */
-function withContactLink(text: string): React.ReactNode {
-  const parts = text.split("联系站主");
+/** H1：错误文案中的「联系站主」渲染为 mailto 真链接（文案保持不变,accent 色） */
+function withContactLink(text: string, contactLabel: string): React.ReactNode {
+  const parts = text.split(contactLabel);
   if (parts.length === 1) return text;
   return parts.map((p, i) => (
     <Fragment key={i}>
@@ -38,7 +39,7 @@ function withContactLink(text: string): React.ReactNode {
           href={SITE_CONTACT_MAILTO}
           className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
         >
-          联系站主
+          {contactLabel}
         </a>
       ) : null}
       {p}
@@ -73,6 +74,7 @@ export default function LoginPage() {
 }
 
 function LoginInner() {
+  const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = searchParams.get("next") ?? "/forge";
@@ -88,10 +90,10 @@ function LoginInner() {
       <Tabs.Root defaultValue="password">
         <Tabs.List className="mb-4 flex border-b border-[var(--ws-line)]">
           <Tabs.Trigger value="password" className={TAB_CLS}>
-            密码
+            {t("auth.tabPassword")}
           </Tabs.Trigger>
           <Tabs.Trigger value="wallet" className={TAB_CLS}>
-            钱包签名
+            {t("auth.tabWallet")}
           </Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content value="password">
@@ -102,7 +104,7 @@ function LoginInner() {
             <EvmWalletLogin onAuthed={onAuthed} />
             <div className="flex items-center gap-3 text-xs text-[var(--ws-ink-faint)]">
               <span className="h-px flex-1 bg-[var(--ws-line)]" />
-              或
+              {t("auth.or")}
               <span className="h-px flex-1 bg-[var(--ws-line)]" />
             </div>
             <WalletLogin onAuthed={onAuthed} />
@@ -110,12 +112,12 @@ function LoginInner() {
         </Tabs.Content>
       </Tabs.Root>
       <p className="mt-4 text-center text-xs text-[var(--ws-ink-soft)]">
-        还没有账号？{" "}
+        {t("auth.noAccountPrompt")}{" "}
         <Link
           href={`/register${next !== "/forge" ? `?next=${encodeURIComponent(next)}` : ""}`}
           className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
         >
-          注册 →
+          {t("auth.registerLink")}
         </Link>
       </p>
     </div>
@@ -131,6 +133,7 @@ function PasswordLogin({
 }: {
   onAuthed: (jwt: string, refresh: string) => void;
 }) {
+  const t = useT();
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const { register, handleSubmit, formState } = useForm<LoginForm>({
@@ -145,11 +148,11 @@ function PasswordLogin({
       onAuthed(tokens.jwt, tokens.refresh);
     } catch (e) {
       if (e instanceof ApiError && e.code === "AuthFailed") {
-        setFormError("账号或密码不正确"); // 423 锁定对外同文案（S6）
+        setFormError(t("auth.loginBadCredentials")); // 423 锁定对外同文案（S6）
       } else if (e instanceof ApiError && e.code === "AccountSuspended") {
-        setFormError("账号已停用，请联系站主");
+        setFormError(t("auth.accountSuspended"));
       } else {
-        setFormError(errorView(e).message); // L1：兜底文案走 errors.ts 单源
+        setFormError(errorView(e, t).message); // L1：兜底文案走 errors.ts 单源
       }
       setSubmitting(false);
     }
@@ -163,12 +166,12 @@ function PasswordLogin({
           className="rounded-[var(--ws-radius-sm)] border px-3 py-2 text-xs"
           style={{ borderColor: "var(--ws-error)", color: "var(--ws-error)" }}
         >
-          {withContactLink(formError)}
+          {withContactLink(formError, t("auth.contactOwner"))}
         </p>
       ) : null}
       {/* label 同注册（R3 仅邮箱，裁决 2026-06-13）；zod 仍只查非空，不向探测者泄露格式策略 */}
       <label htmlFor="login_uid" className="text-xs text-[var(--ws-ink-soft)]">
-        邮箱
+        {t("auth.emailLabel")}
       </label>
       <input
         id="login_uid"
@@ -183,7 +186,7 @@ function PasswordLogin({
         </p>
       ) : null}
       <label htmlFor="login_password" className="text-xs text-[var(--ws-ink-soft)]">
-        密码
+        {t("auth.passwordLabel")}
       </label>
       <input
         id="login_password"
@@ -203,15 +206,15 @@ function PasswordLogin({
         loading={submitting}
         className="mt-2 max-md:min-h-11"
       >
-        登 录
+        {t("auth.loginButton")}
       </Button>
       <p className="text-center text-xs text-[var(--ws-ink-soft)]">
-        忘记密码？{" "}
+        {t("auth.forgotPasswordPrompt")}{" "}
         <Link
           href="/reset"
           className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
         >
-          用重置码找回 →
+          {t("auth.forgotPasswordLink")}
         </Link>
       </p>
     </form>
@@ -226,12 +229,13 @@ function PasswordLogin({
 
 type EvmStep = "idle" | "discovering" | "picking" | EvmFlowStep | "verifying";
 
-const EVM_STEP_LABEL: Record<Exclude<EvmStep, "idle" | "picking">, string> = {
-  discovering: "检测钱包中…",
-  connecting: "连接钱包中…",
-  challenging: "连接钱包中…",
-  signing: "等待钱包签名…",
-  verifying: "验证签名中…",
+// 步骤 → 字典 key（label 在组件内经 t(key) 取本地化文案）
+const EVM_STEP_KEY: Record<Exclude<EvmStep, "idle" | "picking">, string> = {
+  discovering: "auth.evmDiscovering",
+  connecting: "auth.evmConnecting",
+  challenging: "auth.evmConnecting",
+  signing: "auth.evmSigning",
+  verifying: "auth.evmVerifying",
 };
 
 function EvmWalletLogin({
@@ -239,6 +243,7 @@ function EvmWalletLogin({
 }: {
   onAuthed: (jwt: string, refresh: string) => void;
 }) {
+  const t = useT();
   const [step, setStep] = useState<EvmStep>("idle");
   const [wallets, setWallets] = useState<DetectedWallet[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -252,21 +257,19 @@ function EvmWalletLogin({
       onAuthed(tokens.jwt, tokens.refresh);
     } catch (e) {
       if (isUserRejected(e)) {
-        toast("info", "已取消");
+        toast("info", t("auth.toastCancelled"));
       } else if (e instanceof ApiError && e.code === "AuthFailed") {
-        setError(
-          "签名验证失败或该地址未绑定账号。请先用密码登录，在「钱包」页绑定地址后再使用钱包登录",
-        );
+        setError(t("auth.evmAuthFailed"));
       } else if (e instanceof ApiError && e.code === "NonceExpired") {
-        setError("签名已过期，请重试");
+        setError(t("auth.signatureExpiredRetry"));
       } else if (e instanceof ApiError && e.code === "NonceReplay") {
-        setError("签名请求已失效，请重试");
+        setError(t("auth.signatureInvalidRetry"));
       } else if (e instanceof ApiError && e.code === "AccountSuspended") {
-        setError("账号已停用，请联系站主");
+        setError(t("auth.accountSuspended"));
       } else if (e instanceof ApiError && e.code === "ValidationError") {
-        setError("钱包地址格式异常");
+        setError(t("auth.walletAddressInvalid"));
       } else {
-        setError(errorView(e).message);
+        setError(errorView(e, t).message);
       }
       setStep("idle");
     }
@@ -278,7 +281,7 @@ function EvmWalletLogin({
     const found = await discoverWallets();
     if (found.length === 0) {
       setStep("idle");
-      setError("未检测到 EVM 注入钱包。请先安装 MetaMask 或币安 Web3 钱包扩展");
+      setError(t("auth.evmNotDetected"));
       return;
     }
     if (found.length === 1) {
@@ -298,15 +301,15 @@ function EvmWalletLogin({
           className="rounded-[var(--ws-radius-sm)] border px-3 py-2 text-xs"
           style={{ borderColor: "var(--ws-error)", color: "var(--ws-error)" }}
         >
-          {withContactLink(error)}
+          {withContactLink(error, t("auth.contactOwner"))}
         </p>
       ) : null}
       {step === "signing" ? (
-        <p className="text-xs text-[var(--ws-ink-soft)]">请在钱包弹窗中确认签名</p>
+        <p className="text-xs text-[var(--ws-ink-soft)]">{t("auth.evmConfirmInWallet")}</p>
       ) : null}
       {step === "picking" ? (
         <div className="flex flex-col gap-2">
-          <p className="text-xs text-[var(--ws-ink-soft)]">检测到多个钱包，请选择：</p>
+          <p className="text-xs text-[var(--ws-ink-soft)]">{t("auth.evmPickPrompt")}</p>
           {wallets.map((w) => (
             <button
               key={w.id}
@@ -330,12 +333,12 @@ function EvmWalletLogin({
           onClick={() => void start()}
         >
           {busy
-            ? EVM_STEP_LABEL[step as Exclude<EvmStep, "idle" | "picking">]
-            : "MetaMask / 币安钱包登录"}
+            ? t(EVM_STEP_KEY[step as Exclude<EvmStep, "idle" | "picking">])
+            : t("auth.evmLoginButton")}
         </Button>
       )}
       <p className="text-center text-xs text-[var(--ws-ink-faint)]">
-        首次使用：先注册并登录，在「钱包」页绑定地址后即可钱包签名登录
+        {t("auth.evmFirstUseHint")}
       </p>
     </div>
   );
@@ -358,6 +361,7 @@ function WalletLogin({
 }: {
   onAuthed: (jwt: string, refresh: string) => void;
 }) {
+  const t = useT();
   const [step, setStep] = useState<WalletStep>("idle");
   const [error, setError] = useState<string | null>(null);
   // nonce 在 expires_at 前仍可重签：拒签后重入直接从步 3 起（§1.3）
@@ -377,7 +381,7 @@ function WalletLogin({
     try {
       signature = await window.tronWeb!.trx.signMessageV2(nonce);
     } catch {
-      toast("info", "已取消签名");
+      toast("info", t("auth.toastSignCancelled"));
       setStep("idle"); // nonce 保留，重入从步 3 起
       return;
     }
@@ -391,21 +395,21 @@ function WalletLogin({
         // 过期 nonce 分支：自动重发 challenge 恰好一次
         if (!reChallengedRef.current) {
           reChallengedRef.current = true;
-          setError("签名已过期，正在重新发起…");
+          setError(t("auth.signatureExpiredReissuing"));
           nonceRef.current = null;
           await challengeAndSign(address);
           return;
         }
-        setError("签名已过期，重新发起");
+        setError(t("auth.signatureExpiredReissue"));
       } else if (e instanceof ApiError && e.code === "NonceReplay") {
-        setError("签名请求已失效，请重试");
+        setError(t("auth.signatureInvalidRetry"));
         nonceRef.current = null; // 从步 2 重走
       } else if (e instanceof ApiError && e.code === "AuthFailed") {
-        setError("签名验证失败");
+        setError(t("auth.signatureVerifyFailed"));
       } else if (e instanceof ApiError && e.code === "AccountSuspended") {
-        setError("账号已停用，请联系站主");
+        setError(t("auth.accountSuspended"));
       } else {
-        setError(errorView(e).message); // L1：兜底文案走 errors.ts 单源
+        setError(errorView(e, t).message); // L1：兜底文案走 errors.ts 单源
       }
       setStep("idle");
     }
@@ -419,9 +423,9 @@ function WalletLogin({
       await signAndVerify(address, nonce);
     } catch (e) {
       if (e instanceof ApiError && e.code === "ValidationError") {
-        setError("钱包地址格式异常");
+        setError(t("auth.walletAddressInvalid"));
       } else {
-        setError(errorView(e).message); // L1：兜底文案走 errors.ts 单源
+        setError(errorView(e, t).message); // L1：兜底文案走 errors.ts 单源
       }
       setStep("idle");
     }
@@ -438,13 +442,13 @@ function WalletLogin({
     try {
       await window.tronLink?.request({ method: "tron_requestAccounts" });
     } catch {
-      toast("info", "已取消连接");
+      toast("info", t("auth.toastConnectCancelled"));
       setStep("idle");
       return;
     }
     const address = window.tronWeb?.defaultAddress?.base58;
     if (!address) {
-      toast("info", "已取消连接");
+      toast("info", t("auth.toastConnectCancelled"));
       setStep("idle");
       return;
     }
@@ -455,7 +459,7 @@ function WalletLogin({
     return (
       <div className="flex flex-col gap-3">
         <p className="text-sm text-[var(--ws-ink-soft)]">
-          未检测到 TronLink 钱包扩展。请先安装：
+          {t("auth.tronMissingPrompt")}
         </p>
         <a
           href="https://www.tronlink.org/"
@@ -463,10 +467,10 @@ function WalletLogin({
           rel="noopener noreferrer"
           className="text-sm text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
         >
-          TronLink 官网 ↗
+          {t("auth.tronWebsite")}
         </a>
         <Button variant="primary" disabled className="max-md:min-h-11">
-          TronLink 登录
+          {t("auth.tronLoginButton")}
         </Button>
       </div>
     );
@@ -475,12 +479,12 @@ function WalletLogin({
   const busy = step !== "idle";
   const label =
     step === "signing"
-      ? "等待钱包签名…"
+      ? t("auth.tronSigning")
       : step === "verifying"
-        ? "验证签名中…"
+        ? t("auth.tronVerifying")
         : step === "challenging" || step === "connecting"
-          ? "连接钱包中…"
-          : "TronLink 登录";
+          ? t("auth.tronConnecting")
+          : t("auth.tronLoginButton");
 
   return (
     <div className="flex flex-col gap-3">
@@ -489,12 +493,12 @@ function WalletLogin({
           className="rounded-[var(--ws-radius-sm)] border px-3 py-2 text-xs"
           style={{ borderColor: "var(--ws-error)", color: "var(--ws-error)" }}
         >
-          {withContactLink(error)}
+          {withContactLink(error, t("auth.contactOwner"))}
         </p>
       ) : null}
       {step === "signing" ? (
         <p className="text-xs text-[var(--ws-ink-soft)]">
-          请在 TronLink 中确认签名
+          {t("auth.tronConfirmInWallet")}
         </p>
       ) : null}
       <Button

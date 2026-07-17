@@ -1,9 +1,8 @@
 /**
  * CSR 鉴权区布局（FRONTEND §3）：AuthGuard——挂载时无 access → 静默 refreshOnce()
  * 一次 → 失败跳 /login?next=（无中间报错闪烁，UX §4.3）。
- * 顶栏 = UX §2.1：logo + 锻造/资产库 + 钱包余额徽章 + 头像菜单。
- * 移动端（<768px，UX §2.2 / B14）：导航与头像菜单收进 ☰ 抽屉（paper 全高右抽屉 +
- * hairline 左边线，含登出）；余额徽章保留在顶栏。
+ * 顶栏 = UX §2.1：logo + 锻造/资产库 + 语言切换 + 钱包余额徽章 + 头像菜单。
+ * i18n：use client → useT()；导航/账户项存「字典 key」,渲染时 t(key)。
  */
 "use client";
 
@@ -20,21 +19,23 @@ import { getWallet } from "@/lib/api/endpoints/wallet";
 import { qk } from "@/lib/query/keys";
 import { formatCredits, creditsToYuan } from "@/lib/format";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useT } from "@/lib/i18n/provider";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 
-/** 头像菜单/抽屉共用账户项（UX §2.1） */
+/** 头像菜单/抽屉共用账户项：[字典 key, href]（UX §2.1） */
 const ACCOUNT_ITEMS: ReadonlyArray<readonly [string, string]> = [
-  ["总览", "/me"],
-  ["钱包", "/me/wallet"],
-  ["我的技能", "/me/skills"],
-  ["订单", "/me/orders"],
-  ["MCP 接入", "/me/mcp"],
-  ["意见反馈", "/me/feedback"],
-  ["设置", "/me/settings"],
+  ["account.overview", "/me"],
+  ["account.wallet", "/me/wallet"],
+  ["account.skills", "/me/skills"],
+  ["account.orders", "/me/orders"],
+  ["account.mcp", "/me/mcp"],
+  ["account.feedback", "/me/feedback"],
+  ["account.settings", "/me/settings"],
 ];
 
 const NAV_ITEMS: ReadonlyArray<readonly [string, string]> = [
-  ["锻造", "/forge"],
-  ["资产库", "/library"],
+  ["nav.forge", "/forge"],
+  ["nav.library", "/library"],
 ];
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -87,6 +88,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 }
 
 function AppHeader() {
+  const t = useT();
   const pathname = usePathname();
   const wallet = useQuery({ queryKey: qk.wallet, queryFn: getWallet });
 
@@ -106,19 +108,20 @@ function AppHeader() {
           </Link>
           {/* 桌面导航（<768px 收进抽屉，UX §2.2） */}
           <nav className="hidden gap-6 md:flex">
-            {NAV_ITEMS.map(([label, href]) => (
+            {NAV_ITEMS.map(([labelKey, href]) => (
               <Link
                 key={href}
                 href={href}
                 className={navCls(href)}
                 aria-current={pathname.startsWith(href) ? "page" : undefined}
               >
-                {label}
+                {t(labelKey)}
               </Link>
             ))}
           </nav>
         </div>
         <div className="flex items-center gap-4">
+          <LanguageSwitcher className="hidden md:inline-flex" />
           {/* 钱包余额徽章：等宽数字展示可用 credits，hover 换算 ¥；quota>0 → info 圆点 */}
           <Link
             href="/me/wallet"
@@ -132,11 +135,11 @@ function AppHeader() {
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: "var(--ws-info)" }}
-                  title="你还有 1 次免费锻造"
+                  title={t("shell.freeForgeLeft")}
                   aria-hidden
                 />
                 {/* M2：tooltip 信息对读屏可达 */}
-                <span className="sr-only">你还有 1 次免费锻造</span>
+                <span className="sr-only">{t("shell.freeForgeLeft")}</span>
               </>
             ) : null}
             {wallet.data ? (
@@ -144,7 +147,9 @@ function AppHeader() {
                 ⬡ {formatCredits(wallet.data.available)}
                 {/* M2：hover ¥换算对读屏可达 */}
                 <span className="sr-only">
-                  ，约合 {creditsToYuan(wallet.data.available)}
+                  {t("shell.walletApproxSr", {
+                    amount: creditsToYuan(wallet.data.available),
+                  })}
                 </span>
               </span>
             ) : (
@@ -156,9 +161,9 @@ function AppHeader() {
             <DropdownMenu.Trigger asChild>
               <button
                 className="hidden h-8 w-8 items-center justify-center rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] text-xs text-[var(--ws-ink-soft)] md:flex"
-                aria-label="账户菜单"
+                aria-label={t("shell.accountMenu")}
               >
-                我
+                {t("shell.avatar")}
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
@@ -167,13 +172,13 @@ function AppHeader() {
                 sideOffset={6}
                 className="z-50 min-w-40 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-1 shadow-[var(--ws-shadow-lg)]"
               >
-                {ACCOUNT_ITEMS.map(([label, href]) => (
+                {ACCOUNT_ITEMS.map(([labelKey, href]) => (
                   <DropdownMenu.Item key={href} asChild>
                     <Link
                       href={href}
                       className="block rounded-[var(--ws-radius-sm)] px-3 py-1.5 text-sm text-[var(--ws-ink-soft)] hover:bg-[var(--ws-line-soft)] hover:text-[var(--ws-ink)] data-[highlighted]:bg-[var(--ws-line-soft)] data-[highlighted]:text-[var(--ws-ink)]"
                     >
-                      {label}
+                      {t(labelKey)}
                     </Link>
                   </DropdownMenu.Item>
                 ))}
@@ -181,10 +186,10 @@ function AppHeader() {
                 <DropdownMenu.Item asChild>
                   <button
                     onClick={() => logout()}
-                    className="block w-full rounded-[var(--ws-radius-sm)] px-3 py-1.5 text-left text-sm hover:bg-[var(--ws-line-soft)] data-[highlighted]:bg-[var(--ws-line-soft)] data-[highlighted]:text-[var(--ws-ink)]"
+                    className="block w-full rounded-[var(--ws-radius-sm)] px-3 py-1.5 text-start text-sm hover:bg-[var(--ws-line-soft)] data-[highlighted]:bg-[var(--ws-line-soft)] data-[highlighted]:text-[var(--ws-ink)]"
                     style={{ color: "var(--ws-error)" }}
                   >
-                    登出
+                    {t("common.logout")}
                   </button>
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
@@ -198,11 +203,12 @@ function AppHeader() {
 }
 
 /**
- * 移动端 ☰ 抽屉（UX §2.2 / B14）：paper 全高右抽屉 + hairline 左边线（卡片纪律：
- * 层级靠 hairline，不加投影），含两个一级导航 + 头像菜单全部项 + 登出；
- * 可点目标 ≥44px；右滑入（ws-drawer-in，prefers-reduced-motion 关）。
+ * 移动端 ☰ 抽屉（UX §2.2 / B14）：paper 全高抽屉（RTL 自动靠起始边）+ hairline 边线
+ * （卡片纪律：层级靠 hairline，不加投影），含两个一级导航 + 头像菜单全部项 + 语言切换 + 登出；
+ * 可点目标 ≥44px。
  */
 function MobileDrawer({ pathname }: { pathname: string }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
 
   // 路由变化即收抽屉（导航后不留浮层）
@@ -224,7 +230,7 @@ function MobileDrawer({ pathname }: { pathname: string }) {
       <Dialog.Trigger asChild>
         <button
           className="flex h-11 w-11 items-center justify-center text-[var(--ws-ink-soft)] hover:text-[var(--ws-ink)] md:hidden"
-          aria-label="打开菜单"
+          aria-label={t("shell.openMenu")}
         >
           <Menu size={20} strokeWidth={1.75} aria-hidden />
         </button>
@@ -233,43 +239,46 @@ function MobileDrawer({ pathname }: { pathname: string }) {
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[var(--ws-navy)]/30 md:hidden" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="ws-drawer-in fixed inset-y-0 right-0 z-50 flex w-[280px] max-w-[80vw] flex-col border-l border-[var(--ws-line)] bg-[var(--ws-paper)] px-4 py-3 md:hidden"
+          className="ws-drawer-in fixed inset-y-0 end-0 z-50 flex w-[280px] max-w-[80vw] flex-col border-s border-[var(--ws-line)] bg-[var(--ws-paper)] px-4 py-3 md:hidden"
         >
           <div className="flex items-center justify-between border-b border-[var(--ws-line)] pb-2">
             <Dialog.Title className="ws-kicker text-[var(--ws-ink-soft)]">
-              菜单
+              {t("common.menu")}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 className="flex h-11 w-11 items-center justify-center text-[var(--ws-ink-soft)] hover:text-[var(--ws-ink)]"
-                aria-label="关闭菜单"
+                aria-label={t("shell.closeMenu")}
               >
                 <X size={20} strokeWidth={1.75} aria-hidden />
               </button>
             </Dialog.Close>
           </div>
           <nav className="flex flex-col">
-            {NAV_ITEMS.map(([label, href]) => (
+            {NAV_ITEMS.map(([labelKey, href]) => (
               <Link
                 key={href}
                 href={href}
                 className={itemCls(href)}
                 aria-current={pathname.startsWith(href) ? "page" : undefined}
               >
-                {label}
+                {t(labelKey)}
               </Link>
             ))}
-            {ACCOUNT_ITEMS.map(([label, href]) => (
+            {ACCOUNT_ITEMS.map(([labelKey, href]) => (
               <Link key={href} href={href} className={itemCls(href)}>
-                {label}
+                {t(labelKey)}
               </Link>
             ))}
+            <div className="flex min-h-11 items-center px-2">
+              <LanguageSwitcher className="px-0" />
+            </div>
             <button
               onClick={() => logout()}
-              className="flex min-h-11 items-center px-2 text-left text-sm"
+              className="flex min-h-11 items-center px-2 text-start text-sm"
               style={{ color: "var(--ws-error)" }}
             >
-              登出
+              {t("common.logout")}
             </button>
           </nav>
         </Dialog.Content>

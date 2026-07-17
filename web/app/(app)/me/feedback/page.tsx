@@ -31,30 +31,33 @@ import { Button } from "@/components/ui/Button";
 import { Chip, type ChipTone } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
+import { useT } from "@/lib/i18n/provider";
 
-/** category 中文展示名（M6：全站中文展示，enum 仅 wire） */
-const CATEGORY_TEXT: Record<FeedbackCategory, string> = {
-  general: "一般反馈",
-  bug: "问题缺陷",
-  billing: "充值计费",
-  feature: "功能建议",
-  abuse: "滥用举报",
+/** category → 字典 key（M6：enum 仅 wire，展示走 t()） */
+const CATEGORY_KEY: Record<FeedbackCategory, string> = {
+  general: "me.feedbackCatGeneral",
+  bug: "me.feedbackCatBug",
+  billing: "me.feedbackCatBilling",
+  feature: "me.feedbackCatFeature",
+  abuse: "me.feedbackCatAbuse",
 };
 
-const CATEGORY_OPTIONS = Object.entries(CATEGORY_TEXT) as Array<
+const CATEGORY_OPTIONS = Object.entries(CATEGORY_KEY) as Array<
   [FeedbackCategory, string]
 >;
 
-const STATUS_CHIP: Record<FeedbackStatus, { tone: ChipTone; label: string; pulse: boolean }> = {
-  new: { tone: "info", label: "已提交", pulse: false },
-  triaged: { tone: "warning", label: "处理中", pulse: true },
-  resolved: { tone: "success", label: "已处理", pulse: false },
+/** 状态 chip 视觉态 + 文案 key（label 渲染时 t()） */
+const STATUS_CHIP: Record<FeedbackStatus, { tone: ChipTone; labelKey: string; pulse: boolean }> = {
+  new: { tone: "info", labelKey: "me.feedbackStatusNew", pulse: false },
+  triaged: { tone: "warning", labelKey: "me.feedbackStatusTriaged", pulse: true },
+  resolved: { tone: "success", labelKey: "me.feedbackStatusResolved", pulse: false },
 };
 
 const MAX_CONTENT = 4000;
 const MAX_CONTACT = 200;
 
 export default function FeedbackPage() {
+  const t = useT();
   const [detailId, setDetailId] = useState<string | null>(null);
   const q = useInfiniteQuery({
     queryKey: qk.feedback,
@@ -67,36 +70,36 @@ export default function FeedbackPage() {
   return (
     <div className="ws-fade-up flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl">意见反馈</h1>
+        <h1 className="text-2xl">{t("me.feedbackTitle")}</h1>
         <SubmitFeedbackDialog />
       </div>
       <p className="text-sm text-[var(--ws-ink-soft)]">
-        遇到问题或有建议都可以在这里告诉站主，处理结果会以回复形式显示在对应反馈里
+        {t("me.feedbackLead")}
       </p>
       {/* B-discord：进产品讨论社区的克制入口 */}
       <p className="text-sm text-[var(--ws-ink-soft)]">
-        想和其他用户一起交流、追踪产品进展？
+        {t("me.feedbackDiscordPrompt")}
         <a
           href={SITE_DISCORD_INVITE}
           target="_blank"
           rel="noopener noreferrer"
           className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
         >
-          加入产品讨论 Discord 社区 →
+          {t("me.feedbackDiscordLink")}
         </a>
       </p>
       {q.isLoading ? (
         <ListSkeleton />
       ) : q.isError ? (
         <div className="flex items-center justify-between rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-4 text-sm">
-          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error).message}</span>
+          <span style={{ color: "var(--ws-error)" }}>{errorView(q.error, t).message}</span>
           <button className="underline" onClick={() => void q.refetch()}>
-            重试
+            {t("common.retry")}
           </button>
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-12 text-center text-sm text-[var(--ws-ink-soft)]">
-          还没有提交过反馈
+          {t("me.feedbackEmpty")}
         </div>
       ) : (
         <div className="flex flex-col rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)]">
@@ -117,27 +120,28 @@ export default function FeedbackPage() {
 }
 
 function FeedbackRow({ fb, onOpen }: { fb: FeedbackItem; onOpen: () => void }) {
+  const t = useT();
   const chip = STATUS_CHIP[fb.status];
   return (
     <button
       onClick={onOpen}
-      className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 text-left last:border-b-0 hover:opacity-90"
+      className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 text-start last:border-b-0 hover:opacity-90"
     >
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex items-center gap-2">
           <span className="text-xs text-[var(--ws-ink-faint)]">
-            {CATEGORY_TEXT[fb.category] ?? fb.category}
+            {CATEGORY_KEY[fb.category] ? t(CATEGORY_KEY[fb.category]) : fb.category}
           </span>
           {fb.reply ? (
             <span className="text-xs" style={{ color: "var(--ws-accent)" }}>
-              站主已回复
+              {t("me.feedbackOwnerReplied")}
             </span>
           ) : null}
         </span>
         <span className="truncate text-sm">{fb.content}</span>
         <span className="flex items-center gap-2 text-xs text-[var(--ws-ink-soft)]">
           <Chip tone={chip.tone} pulse={chip.pulse}>
-            {chip.label}
+            {t(chip.labelKey)}
           </Chip>
           <span className="ws-mono text-[var(--ws-ink-faint)]">
             {formatDateTime(fb.created_at)}
@@ -156,6 +160,7 @@ function FeedbackDetailDialog({
   id: string | null;
   onClose: () => void;
 }) {
+  const t = useT();
   const q = useQuery({
     queryKey: qk.feedbackItem(id ?? "_"),
     queryFn: () => getMyFeedback(id as string),
@@ -172,22 +177,22 @@ function FeedbackDetailDialog({
           aria-describedby={undefined}
           className="fixed left-1/2 top-1/2 z-50 max-h-[80vh] w-[480px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-6 shadow-[var(--ws-shadow-lg)]"
         >
-          <Dialog.Title className="text-base">反馈详情</Dialog.Title>
+          <Dialog.Title className="text-base">{t("me.feedbackDetailTitle")}</Dialog.Title>
           {q.isLoading ? (
             <Skeleton className="mt-4 h-32 w-full" />
           ) : q.isError ? (
             <p className="mt-4 text-sm" style={{ color: "var(--ws-error)" }}>
-              {errorView(q.error).message}
+              {errorView(q.error, t).message}
             </p>
           ) : fb ? (
             <div className="mt-4 flex flex-col gap-3 text-sm">
               <p className="flex items-center gap-2">
                 <span className="text-[var(--ws-ink-soft)]">
-                  {CATEGORY_TEXT[fb.category] ?? fb.category}
+                  {CATEGORY_KEY[fb.category] ? t(CATEGORY_KEY[fb.category]) : fb.category}
                 </span>
                 {chip ? (
                   <Chip tone={chip.tone} pulse={chip.pulse}>
-                    {chip.label}
+                    {t(chip.labelKey)}
                   </Chip>
                 ) : null}
               </p>
@@ -196,7 +201,7 @@ function FeedbackDetailDialog({
               </p>
               {fb.reply ? (
                 <div>
-                  <p className="text-[var(--ws-ink-soft)]">站主回复：</p>
+                  <p className="text-[var(--ws-ink-soft)]">{t("me.feedbackOwnerReply")}: </p>
                   <p
                     className="mt-1 whitespace-pre-wrap rounded-[var(--ws-radius-sm)] border p-3"
                     style={{ borderColor: "var(--ws-accent)" }}
@@ -207,15 +212,16 @@ function FeedbackDetailDialog({
               ) : (
                 <p className="text-xs text-[var(--ws-ink-faint)]">
                   {fb.status === "resolved"
-                    ? "站主已处理，未留下文字回复"
-                    : "站主回复后会显示在这里"}
+                    ? t("me.feedbackResolvedNoReply")
+                    : t("me.feedbackReplyPending")}
                 </p>
               )}
               <p className="text-xs text-[var(--ws-ink-faint)]">
-                提交于 <span className="ws-mono">{formatDateTime(fb.created_at)}</span>
+                {t("me.feedbackSubmittedAt")}
+                <span className="ws-mono">{formatDateTime(fb.created_at)}</span>
                 {fb.updated_at !== fb.created_at ? (
                   <>
-                    ，更新于{" "}
+                    {t("me.feedbackUpdatedAt")}
                     <span className="ws-mono">{formatDateTime(fb.updated_at)}</span>
                   </>
                 ) : null}
@@ -230,6 +236,7 @@ function FeedbackDetailDialog({
 
 /** 提交表单浮层（A1）：每屏唯一 primary 主操作 */
 function SubmitFeedbackDialog() {
+  const t = useT();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<FeedbackCategory>("general");
@@ -246,7 +253,7 @@ function SubmitFeedbackDialog() {
     {
       onSuccess: () => {
         onFeedbackSubmitted(qc); // §6.2：['feedback']
-        toast("success", "反馈已提交，站主处理后会在这里回复");
+        toast("success", t("me.feedbackSubmittedToast"));
         setOpen(false);
         setCategory("general");
         setContent("");
@@ -254,7 +261,7 @@ function SubmitFeedbackDialog() {
         lastSubmittedRef.current = null;
       },
       onError: (e) => {
-        toast("error", errorView(e).message);
+        toast("error", errorView(e, t).message);
       },
     },
   );
@@ -263,15 +270,15 @@ function SubmitFeedbackDialog() {
     const trimmed = content.trim();
     const trimmedContact = contact.trim();
     if (trimmed.length === 0) {
-      setFieldError("请填写反馈内容");
+      setFieldError(t("me.feedbackErrEmpty"));
       return;
     }
     if (trimmed.length > MAX_CONTENT) {
-      setFieldError(`反馈内容最多 ${MAX_CONTENT} 字`);
+      setFieldError(t("me.feedbackErrContentMax", { max: MAX_CONTENT }));
       return;
     }
     if (trimmedContact.length > MAX_CONTACT) {
-      setFieldError(`联系方式最多 ${MAX_CONTACT} 字`);
+      setFieldError(t("me.feedbackErrContactMax", { max: MAX_CONTACT }));
       return;
     }
     setFieldError(null);
@@ -292,7 +299,7 @@ function SubmitFeedbackDialog() {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
-        <Button variant="primary">提交反馈</Button>
+        <Button variant="primary">{t("me.feedbackSubmit")}</Button>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[var(--ws-navy)]/30" />
@@ -300,10 +307,10 @@ function SubmitFeedbackDialog() {
           aria-describedby={undefined}
           className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[480px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper)] p-6 shadow-[var(--ws-shadow-lg)]"
         >
-          <Dialog.Title className="text-base">提交反馈</Dialog.Title>
+          <Dialog.Title className="text-base">{t("me.feedbackSubmit")}</Dialog.Title>
           <div className="mt-4 flex flex-col gap-3">
             <label htmlFor="fb_category" className="text-xs text-[var(--ws-ink-soft)]">
-              分类
+              {t("me.feedbackCategoryLabel")}
             </label>
             <select
               id="fb_category"
@@ -311,30 +318,30 @@ function SubmitFeedbackDialog() {
               value={category}
               onChange={(e) => setCategory(e.target.value as FeedbackCategory)}
             >
-              {CATEGORY_OPTIONS.map(([value, label]) => (
+              {CATEGORY_OPTIONS.map(([value, labelKey]) => (
                 <option key={value} value={value}>
-                  {label}
+                  {t(labelKey)}
                 </option>
               ))}
             </select>
             <label htmlFor="fb_content" className="text-xs text-[var(--ws-ink-soft)]">
-              反馈内容
+              {t("me.feedbackContentLabel")}
             </label>
             <textarea
               id="fb_content"
               className="ws-input min-h-32 resize-y"
-              placeholder="说说你遇到的问题或想要的改进（最多 4000 字）"
+              placeholder={t("me.feedbackContentPlaceholder")}
               maxLength={MAX_CONTENT}
               value={content}
               onChange={(e) => setContent(e.target.value)}
             />
             <label htmlFor="fb_contact" className="text-xs text-[var(--ws-ink-soft)]">
-              联系方式（可选，便于站主回访）
+              {t("me.feedbackContactLabel")}
             </label>
             <input
               id="fb_contact"
               className="ws-input"
-              placeholder="邮箱 / 微信号等"
+              placeholder={t("me.feedbackContactPlaceholder")}
               maxLength={MAX_CONTACT}
               value={contact}
               onChange={(e) => setContact(e.target.value)}
@@ -346,14 +353,14 @@ function SubmitFeedbackDialog() {
             ) : null}
             <div className="mt-2 flex items-center justify-end gap-3">
               <Dialog.Close asChild>
-                <Button variant="ghost">取消</Button>
+                <Button variant="ghost">{t("common.cancel")}</Button>
               </Dialog.Close>
               <Button
                 variant="primary"
                 loading={mutation.isPending}
                 onClick={submit}
               >
-                提交
+                {t("common.submit")}
               </Button>
             </div>
           </div>

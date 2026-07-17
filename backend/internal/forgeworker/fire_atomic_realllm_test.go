@@ -54,8 +54,8 @@ func TestFireAtomicRealLLM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fireAtomic err (fireCalls=%d): %v", r.fireCalls, err)
 	}
-	if r.fireCalls < 3 {
-		t.Fatalf("expected multi-call fire (不一次喷: plan+atoms+assemble), got fireCalls=%d", r.fireCalls)
+	if r.fireCalls < 2 {
+		t.Fatalf("expected multi-call fire (不一次喷: plan + assemble; per-atom 阶段已废), got fireCalls=%d", r.fireCalls)
 	}
 	pkg, viol := parsePackage(out)
 	if len(viol) > 0 {

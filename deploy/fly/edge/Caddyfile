@@ -1,6 +1,9 @@
 # Fly edge proxy (mirrors deploy/Caddyfile; upstreams are Fly private-network DNS).
 # /me/* collides with SPA page routes -> split on Accept like deploy/Caddyfile.
 {$PUBLIC_HOST} {
+	@operator path /admin /admin/* /ops /ops/*
+	respond @operator 404
+
 	@api path /v1/* /webhooks/*
 	handle @api {
 		reverse_proxy {$GATEWAY_UPSTREAM}:8080

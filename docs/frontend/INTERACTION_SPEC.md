@@ -2,7 +2,11 @@
 
 > 产出: 2026-06-11 · 前端三件套之三（技术架构见 [FRONTEND_TECH_DESIGN.md](FRONTEND_TECH_DESIGN.md)；UX 蓝图见 UX_DESIGN.md）。
 > 本文 = **逐流程交互逻辑，状态机级规格，codegen 可直接照写**。
-> 契约权威: `eng_spec/api_spec.md`（端点/错误码 O4/分页 O3/202 语义）· `SYSTEM_DESIGN.md` ②水域 §3-4（下载 7 态/6 态）+ ②风域（D0-D5 对外语义）· `eng_spec/payment_integration_spec.md` §1.1/§2.2（reallyPrice/checkoutLink）· `PRICING_AND_BILLING.md`（¥5/500c/首免/折扣档）· `FORGE_DOMAIN_RESOLUTION.md` R7（fail_reason 闭集）。
+> 契约权威: `eng_spec/api_spec.md`（端点/错误码 O4/分页 O3/202 语义）·
+> `eng_spec/payment_integration_spec.md` §1.1/§2.2（reallyPrice/checkoutLink）·
+> `PRICING_AND_BILLING.md`（¥5/500c/首免/折扣档）·
+> `FORGE_DOMAIN_RESOLUTION.md` R7（fail_reason 闭集）。本文是前端下载状态机与拒绝栈语义的现行落点；
+> 其历史设计来源已归档到 `archive/design/SYSTEM_DESIGN.five-domain-synthesis.md`。
 > 设计语言权威: 风隐蓝紫纸面（`--ws-*` token 逐字引用，见 UX_DESIGN §1；2026-06-11 换肤裁决 K1-K7，旧深空版已废止）。
 > **v0.2 范围闸**（FRONTEND_TECH_DESIGN §9，本文严格遵守）: 不含微信登录、SSE、clarify 多轮澄清 UI、skill publish/unpublish、Discovery/推荐、退款入口。`GET /v1/forge/:id` 的 `pending_clarify?` 字段 v0.2 **忽略不渲染**（wind one-shot，后端不路由 clarify）。
 >

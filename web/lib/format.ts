@@ -25,19 +25,25 @@ export function truncateRef(ref: string, len = 12): string {
   return ref.length > len ? `${ref.slice(0, len)}…` : ref;
 }
 
-/** 简易相对时间（历史炉次卡片） */
-export function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return iso;
-  const diff = Date.now() - t;
+/**
+ * 简易相对时间（历史炉次卡片）。文案经 t() 取词（misc 命名空间）：
+ * t = i18n 取词函数（支持 {min}/{hours} 插值）；超 24h 回落纯数字日期（MM-DD，无需译）。
+ */
+export function relativeTime(
+  iso: string,
+  t: (path: string, vars?: Record<string, string | number>) => string,
+): string {
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return iso;
+  const diff = Date.now() - ms;
   const min = Math.floor(diff / 60_000);
-  if (min < 1) return "刚刚";
-  if (min < 60) return `${min} 分钟前`;
+  if (min < 1) return t("misc.timeJustNow");
+  if (min < 60) return t("misc.timeMinutesAgo", { min });
   const hours = Math.floor(min / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return t("misc.timeHoursAgo", { hours });
   const days = Math.floor(hours / 24);
-  if (days === 1) return "昨天";
-  const d = new Date(t);
+  if (days === 1) return t("misc.timeYesterday");
+  const d = new Date(ms);
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
@@ -56,19 +62,20 @@ export function formatDateTime(iso: string): string {
 }
 
 /**
- * ledger reason → 中文词表（UX §3.9 账本词系）。
+ * ledger reason → 字典 key 词表（UX §3.9 账本词系；me 命名空间，渲染处 t()）。
  * R2 联调收口：wire enum 定稿 = recharge | forge_commit
  * （backend/internal/account/domain/account.go；首免与 release 不落 ledger 行）。
- * 其余键为前向兼容保留；未知值显示原值。
+ * 键（reason）为 wire enum 逻辑值不动；其余键为前向兼容保留；未知值回落原值（渲染处 t() 兜底回显）。
  */
 const LEDGER_REASON_TEXT: Record<string, string> = {
-  forge_commit: "锻造扣费",
-  forge_commit_free: "首锻免费",
-  recharge: "充值到账",
-  forge_release: "锻造释放",
-  credit: "充值到账",
+  forge_commit: "me.ledgerReasonForgeCommit",
+  forge_commit_free: "me.ledgerReasonForgeCommitFree",
+  recharge: "me.ledgerReasonRecharge",
+  forge_release: "me.ledgerReasonForgeRelease",
+  credit: "me.ledgerReasonCredit",
 };
 
+/** reason → 展示 key（未知值回落原值，由渲染处 t() 兜底回显） */
 export function ledgerReasonText(reason: string): string {
   return LEDGER_REASON_TEXT[reason] ?? reason;
 }
