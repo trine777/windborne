@@ -1,5 +1,7 @@
 # windborne Diagram Set - Failure Guard Report (a6 + a7 renderer audit)
 
+> **Archive status:** renderer audit for the June 2026 diagram-generation batch.
+>
 > medium = markdown_table + h2 notes. Produced by `technical_diagram_forge.S0.1` a6 design_failure_guard
 > and validated by a7 self_audit using a **real renderer** (`@mermaid-js/mermaid-cli@11.15.0`).
 > This report covers failures of the **diagrams themselves** (rendering / quality), NOT the

@@ -1,5 +1,7 @@
 # Windborne · L1↔L2↔L3 跨层一致性审查报告 (Cross-Spec Consistency Audit)
 
+> **归档状态**：2026-06-09 快照，已被后续回写和 2026-07-16 实现一致性审计取代。
+>
 > **锻造/审计工具**：NailForge `architecture_forge.S0.3-E0-A0-L1`（流水线 a1→a10）。
 > 本报告 = **a10 cross_spec_consistency_audit** 的三层适配版（源 a10 是 arch↔UX↔contract 三向；此处三源 = **L1 ↔ L2 ↔ L3**）。
 > 遵循 **PR-AR-10 grounded_first**（每条 finding 带 `file:line` 取证，优于纯文本断言）+ **PR-AR-11 fair_audit_prompt**（公允基线 + 9-10/7-8/5-6/3-4 rubric，不越审越严）+ **PR-AR-12 双源验证**（grounded code-walk 通读全部三层 + 公允 rubric 复核）。

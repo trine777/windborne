@@ -28,7 +28,7 @@ from_feature_contract:           # DERIVED — not produced by feature_contract_
     - docs/ddd/ddd_contract.yaml + ddd_contract_delta.yaml + ddd_contract_delta_v3.yaml
     - docs/ddd/repositories/*.yaml + docs/ddd/handoffs/handoffs*.md
     - docs/ARCHITECTURE.md §0 (v0.2 scope lock: 6 services, single-user, USDT payout P1)
-    - docs/TECH_DESIGN.md (Go+Gin+GORM+Postgres-per-svc+NATS; V免签/BTCPay contracts)
+    - docs/archive/design/TECH_DESIGN.v0.1.md (legacy design testimony; superseded where code/specs differ)
   dto_definitions:               # derived from ddd §5 + delta tables (names are the DDD VOs/entities)
     - Account, Identity, Credential, Nonce
     - Wallet, Reservation, CreditLedgerEntry, Credits, RefNo

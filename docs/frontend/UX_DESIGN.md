@@ -3,7 +3,10 @@
 > **设计风格权威 = 风隐蓝紫纸面**（参考 `course/deck/ppt-skill-guide.html` 实例 + ppt_agent_v5_substance 反slop 质检门），**2026-06-11 换肤裁决**（K1-K7，见 §1）。
 > 产出: 2026-06-11 · 前端三件套之二（技术架构见 [FRONTEND_TECH_DESIGN.md](FRONTEND_TECH_DESIGN.md)；逐流程交互逻辑见 [INTERACTION_SPEC.md](INTERACTION_SPEC.md)）。
 > 设计语言唯一权威: 本文 §1（token 名 `--ws-*` 逐字引用；旧深空版风隐设计系统已废止）。
-> 后端契约权威: [eng_spec/api_spec.md](../eng_spec/api_spec.md)（端点/错误码 O4/分页 O3/202 语义）；下载状态机权威: [SYSTEM_DESIGN.md](../SYSTEM_DESIGN.md) ②水域 §3-4；拒绝栈对外语义: ②风域 D0-D5；收银台事实基础: [eng_spec/payment_integration_spec.md](../eng_spec/payment_integration_spec.md) §1.1/§2.2；价格事实: [PRICING_AND_BILLING.md](../PRICING_AND_BILLING.md)。
+> 后端契约权威: [eng_spec/api_spec.md](../eng_spec/api_spec.md)（端点/错误码 O4/分页 O3/202 语义）；
+> 下载状态机与拒绝栈对外语义: [INTERACTION_SPEC.md](INTERACTION_SPEC.md)；
+> 收银台事实基础: [eng_spec/payment_integration_spec.md](../eng_spec/payment_integration_spec.md) §1.1/§2.2；
+> 价格事实: [PRICING_AND_BILLING.md](../PRICING_AND_BILLING.md)。
 > **v0.2 范围闸**（FRONTEND_TECH_DESIGN §9，本文严格遵守）: 不画微信登录入口、不画 SSE、不画 clarify 多轮澄清 UI（wind one-shot）、不画 skill publish/unpublish 入口、不画 Discovery/推荐、不画退款入口、只有冷月白纸面亮色主题、响应式到 768px 即可。
 >
 > **⚠ v0.7 增量解闸（2026-06-13，forge-0008）**：锻造**附件上传**与**意图澄清 UI** 已落地——上文范围闸中「不画 clarify 澄清 UI」「附加材料 v0.2 不渲染」两条**作废**；§3.3（附件上传控件）、§3.4（`clarifying` 态澄清面板，`pending_clarify` 渲染）下方已增订。SSE 推流仍 deferred（clarify 走进度轮询）。交互状态机权威见 INTERACTION_SPEC §10。

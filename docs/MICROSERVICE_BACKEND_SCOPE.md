@@ -30,11 +30,13 @@ RBAC, marketplace browsing, automatic renewal.
 | payment | 8083 | payment_db | payment intent, amount lock, webhook verification, payout P1 | yes |
 | entitlement | 8084 | entitlement_db | asset grants, buyer download authorization, access audit | yes |
 | nailforge-control | 8085 | forge_db | forge job control plane, skill records, owner download | yes |
-| forge-worker | n/a | forge_worker_db | async DeepSeek pipeline execution and checkpointing | yes |
+| forge-worker | 8090 | none | stateless Go pipeline; recovery via JetStream redelivery and idempotent control callbacks | yes |
+| admin | 8087 | admin_db | internal/SSH operator API and feedback store | yes |
+| embedding | internal image port | none | degradable BGE-M3 embedding channel; FTS fallback | yes |
 | discovery | 8086 | discovery_db | intent recommendation and skill index | P2 only |
 
-The control plane is Go. The forge worker may be Python/LangGraph or Go, but it is a separate deployable runtime
-from `nailforge-control`. The worker is stateless except for checkpoint persistence.
+The control plane and current forge worker are Go. The worker is a separate deployable runtime from
+`nailforge-control` and has no database checkpoint dependency.
 
 ## 2. Deployment Units
 
@@ -48,14 +50,16 @@ from `nailforge-control`. The worker is stateless except for checkpoint persiste
 | `payment` | Create provider payment intents; verify webhooks; run intent expiry sweeper; run provider poll reconciler (30s, payment_integration_spec §5); run payout poller in P1. |
 | `entitlement` | Consume file fulfilment; grant asset; sign buyer download URLs. |
 | `nailforge-control` | Accept forge jobs; enqueue work; receive worker phase/billing callbacks; persist skills. |
-| `forge-worker` | Pull forge jobs; run wind/fire/earth/water/void pipeline; write checkpoints; upload artifacts. |
-| `outbox-relay` | One per service or embedded in each service; publish unsent outbox rows to NATS JetStream. |
+| `forge-worker` | Pull forge jobs; run materials/clarify/confirm/decompose/reserve/fire/lint/earth/engrave/water/acceptance flow; upload artifacts; heartbeat long jobs with JetStream `InProgress`. |
+| `admin` | Serve feedback/operator reads on the internal network; no public Web proxy. |
+| `embedding` | Serve BGE-M3 vectors; failure degrades Nailforge retrieval to FTS. |
+| `outbox-relay` | Embedded in each event-owning service; publish unsent outbox rows to NATS JetStream. |
 
 ### 2.2 Infrastructure
 
 | Component | Required use |
 |---|---|
-| PostgreSQL | database-per-service: account_db, commerce_db, payment_db, entitlement_db, forge_db, forge_worker_db. |
+| PostgreSQL | active database-per-service: account_db, commerce_db, payment_db, entitlement_db, forge_db, admin_db. `forge_worker_db` is an unused forward-compatible reserve. |
 | NATS JetStream | durable events and `forge.jobs` work queue. |
 | Object store | artifact blobs: generated skill bundle and fixed nail_pack. |
 | DeepSeek relay | key pool, rate limits, retry/backoff, cost accounting. |
@@ -244,8 +248,8 @@ Required APIs:
 |---|---|
 | `POST /v1/forge` | Accept `{intent_brief, materials_ref?}` and enqueue job. |
 | `GET /v1/forge/:id` | Owner job status. |
-| `GET /v1/forge/:id/stream` | P1 registered, disabled in v0.2; polling replaces SSE (FORGE_DOMAIN_RESOLUTION R7). |
-| `POST /v1/forge/:id/clarify` | P1 registered, disabled in v0.2; wind is one-shot, polling replaces it (FORGE_DOMAIN_RESOLUTION R7). |
+| `GET /v1/forge/:id/stream` | P1 deferred and **not registered**; polling `GET /v1/forge/:id` is the current contract. |
+| `POST /v1/forge/:id/clarify` | Active owner endpoint for answering the pending clarify turn. |
 | `POST /v1/forge/:id/abandon` | v0.2. Cancel job: `pending`/`queued` -> `rejected` (zero billing or release), `forging` -> fail_release; idempotent, terminal states return current status (FORGE_DOMAIN_RESOLUTION R7). |
 | `POST /v1/skills/:id/publish` | P2 if a la carte is enabled; disabled in v0.2 UI. |
 | `POST /v1/skills/:id/unpublish` | P2 if publish is enabled. |
@@ -272,31 +276,31 @@ Rules:
 Owns:
 
 - No customer-facing API.
-- `forge_worker_db` checkpoint tables.
+- No database; `forge_worker_db` is a reserved empty database.
 - Pull consumer for `forge.jobs`.
 
 Required pipeline:
 
 | Phase | Required output |
 |---|---|
-| wind | `forge_spec` from `intent_brief`; optional clarification request. |
-| fire | execution plan and token budget confirmation. |
-| earth | validation verdict and finalized artifact manifest. |
-| water | packaged deliverable bundle in object store. |
-| void | optional memory/observability side write; fail-open. |
-
-MVP simplification is allowed:
-
-- Wind can be one-shot parse with no clarification.
-- Void can be disabled.
-- Publish/a la carte can be disabled.
-- The worker must still produce a bundle with `manifest.json` and artifact content.
+| wind | Intent route, constraints and material query. |
+| materials | Hybrid FTS/vector retrieval with FTS degradation. |
+| clarify | Optional owner question; ack current work item and resume by re-enqueue. |
+| confirm | Material sufficiency and plan verdict before charge. |
+| decompose | Independent package list and tier selection gate. |
+| reserve | Control-plane billing reservation state confirmation. |
+| fire | Nail generation/re-generation under token and atomicity contracts. |
+| lint | Deterministic symbol/package/granularity/conformance checks. |
+| earth | Quality and provenance audit verdict. |
+| engrave | Commit boundary and artifact persistence intent. |
+| water | Packaged deliverable and manifest in object storage. |
+| acceptance | Final flag and delivery acceptance verdict. |
 
 Worker invariants:
 
-- `thread_id = forge_id`.
-- Checkpoint every phase.
-- Repeat delivery of same `forge_id` resumes, not duplicates.
+- Control-plane state and idempotent callbacks are the checkpoint truth.
+- Repeat delivery of the same work message re-enters safely without duplicate skill or double billing.
+- Long LLM calls send JetStream `InProgress` heartbeat every 30s against the 90s AckWait.
 - All DeepSeek calls go through relay with cost recording.
 - Real cost must be recorded per phase and per job.
 - The worker never calls account directly; commit/release go only through `POST /internal/forge/:id/billing` and the control plane executes the billing chain (FORGE_DOMAIN_RESOLUTION R2).
@@ -357,7 +361,7 @@ Rules:
 - Ack explicit.
 - MaxDeliver = 5.
 - DLQ subject = `forge.jobs.dlq`.
-- Worker must heartbeat or periodically checkpoint before long DeepSeek calls.
+- Worker must send `InProgress` heartbeat before AckWait expires during long DeepSeek calls.
 
 ## 5. Data Ownership
 
@@ -369,7 +373,7 @@ Rules:
 | Payment provider refs | payment | order_no only |
 | Asset entitlement | entitlement | asset_ref only |
 | Forge job/skill | nailforge-control | forge_id/skill_id/artifact_ref only |
-| Worker checkpoints | forge-worker | forge_id/thread_id only |
+| Worker execution recovery | nailforge-control + JetStream | forge_id, phase callbacks and idempotency keys only |
 | Artifact blob | object store | artifact_ref only |
 
 No cross-database foreign keys. Cross-service reconciliation uses events and ids.
@@ -517,7 +521,7 @@ reservation. Cost data must still be written for margin analysis.
 | DeepSeek wind failure | job failed, reservation released, cost recorded. |
 | Artifact upload failure | nail blob upload failure before engrave → job failed + release (no commit); doc backfill failure after engrave → degraded delivery, commit stands (✅水域铁律: 水失败≠交易失败, FORGE_DOMAIN_RESOLUTION R2/水域 §2). |
 | Worker crashes after reserve | TTL release occurs, control plane marks job failed. |
-| Duplicate work queue delivery | worker resumes same checkpoint, no duplicate skill, no double commit. |
+| Duplicate work queue delivery | worker re-enters through control-plane state/idempotent callbacks; no duplicate skill and no double commit. |
 
 ### 9.5 Asset Delivery
 

@@ -42,7 +42,7 @@
 | OD-W1 | `backend_eng_spec.md` §6.3 | canary [1,5,25,50,100] + kubectl rollout undo | 标注「✅已裁决 O1 → ops_and_deploy §0，v0.2 单机 compose，canary 降 P2」 |
 | OD-W2 | `eng_spec/handoffs.md` §3 canary_and_rollback | 同上 | 同上 |
 | OD-W3 | `eng_spec/be_spec_contract.yaml` pre-deploy-canary 闸 | 强制 deploy/canary.yaml | 闸降 P2（v0.2 改查 §0.1 发布流程四步存在性） |
-| OD-W4 | `TECH_DESIGN.md` §8 编排行 | 「postgres + nats + 5 服务 + web」 | 标注「✅已裁决 → ops_and_deploy §1 服务清单为准」 |
+| OD-W4 | `archive/design/TECH_DESIGN.v0.1.md` §8 编排行 | 「postgres + nats + 5 服务 + web」 | 已归档；以 ops_and_deploy §1 服务清单为准 |
 | OD-W5 | `services/payment/tech_design.md` §7.4 等 L3 部署节 | 「compose 起步、k8s-ready」两可 | 标注 O1 指针 |
 
 ---

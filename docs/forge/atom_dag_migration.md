@@ -1,6 +1,9 @@
 # 迁移设计:产线 fire 从「散文单发」切到「符号原子 DAG 执行」
 
-> 设计正本 · 2026-06-14。承接 [forge_quality_root_cause.md](forge_quality_root_cause.md)(根因 + D1/D2/D3 锁定决策)。
+> 文档类别：Forge 专项迁移设计。当前实现状态需结合代码和
+> `docs/audits/architecture_consistency/` 判断。
+>
+> 设计正本 · 2026-06-14。承接 [quality_root_cause.md](quality_root_cause.md)(根因 + D1/D2/D3 锁定决策)。
 > 目标:把产线锻造质量从 35 拉回 46,落地路径分阶段、低风险、影子先行、不动控制面/计费。
 > 质量提升已历史验证(§7.12 warehouse 46 vs windborne 35 + 本会话 strict-atomic bench 平局→胜),本文不再验证"是否值得",只解"如何安全落地"。
 
@@ -18,7 +21,7 @@ windborne 已是「控制面(Go)/执行面分离」架构,二者接口**只有�
 
 ## 2. SaaS 的硬问题:wind 怎么为「无穷意图」拿到 typed 原子族
 
-钉坊(本地)质量来自**人工策展的 warehouse**(organ_nail + action_nails,版本化 + quality_profile + dogfood)。windborne 是 SaaS,面对**无穷意图**,不能预先策展所有族。这是 SaaS 化丢质量的真正难点(与 [intent_safety.md](eng_spec/intent_safety.md) 同源:无穷意图未被收敛成可执行符号契约)。
+钉坊(本地)质量来自**人工策展的 warehouse**(organ_nail + action_nails,版本化 + quality_profile + dogfood)。windborne 是 SaaS,面对**无穷意图**,不能预先策展所有族。这是 SaaS 化丢质量的真正难点(与 [intent_safety.md](../eng_spec/intent_safety.md) 同源:无穷意图未被收敛成可执行符号契约)。
 
 wind 的新职责 = 产 `forge_spec{organ_nail_id, version}`,两条供给策略并行:
 - **匹配优先(冷启动主力)**:wind 把意图匹配到 warehouse 里已有的 organ_nail 族(语义检索 + 能力签名匹配),命中即 `run()`。覆盖率随 warehouse 增长而升。

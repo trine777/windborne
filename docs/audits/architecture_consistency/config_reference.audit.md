@@ -2,7 +2,7 @@
 
 源文档：`docs/eng_spec/config_reference.md`
 
-结论：`不一致`。大多数键名正确，但多个会直接影响 Forge 成本与质量的默认值已经漂移。
+结论：`一致`。本轮关键默认值、启动行为和新开关已与代码对齐。
 
 ## 一致项
 
@@ -15,18 +15,14 @@
 
 | ID | 优先级 | 配置键 | 文档默认 | 代码默认 | 状态 |
 |---|---:|---|---:|---:|---|
-| CFG-01 | P1 | `FORGE_TOKEN_BUDGET` | 400000 | 1000000 | 开放 |
-| CFG-02 | P1 | `FREE_FORGE_TOKEN_BUDGET` | 400000 | 1000000 | 开放 |
-| CFG-03 | P1 | `MAX_REFORGE` | 3 | 5 | 开放 |
-| CFG-04 | P1 | `DEEPSEEK_MODEL` | deepseek-v4-flash | deepseek-v4-pro | 开放 |
-| CFG-05 | P1 | `CLARIFY_MAX_ROUNDS` | 2，并登记未来 3 | 1 | 已登记未裁决 |
-| CFG-06 | P1 | `MIGRATE_ON_START` | false 时应不自动迁移 | Config 会读取，但 runtime/admin main 始终执行 migrate up | 开放 |
-| CFG-07 | P1 | Forge 新开关 | 未完整登记 | `FORGE_FIRE_ATOMIC`、`FIRE_PLAN_RETRY`、`FORGE_DAG_LINT`、decomposition 多键已进入代码 | 开放 |
+| CFG-01 | P1 | `FORGE_TOKEN_BUDGET` | 1000000 | 1000000 | 已修复 |
+| CFG-02 | P1 | `FREE_FORGE_TOKEN_BUDGET` | 1000000 | 1000000 | 已修复 |
+| CFG-03 | P1 | `MAX_REFORGE` | 5 | 5 | 已修复 |
+| CFG-04 | P1 | `DEEPSEEK_MODEL` | deepseek-v4-pro | deepseek-v4-pro | 已修复 |
+| CFG-05 | P1 | `CLARIFY_MAX_ROUNDS` | 1 | 1 | 已修复 |
+| CFG-06 | P1 | `MIGRATE_ON_START` | false 时不自动迁移 | shared runtime、legacy startup、admin main 均尊重 | 已修复 |
+| CFG-07 | P1 | Forge 新开关 | 已完整登记 | 与代码一致 | 已修复 |
 
-`.env.example` 也仍保留 400000、3、deepseek-v4-flash 等旧默认。
+`.env.example` 已同步，并补齐 lint/fire/DAG/decomposition/attachment/clarify 开关。
 
-## 建议
-
-- 默认值只保留一个代码单源，文档和 `.env.example` 由生成脚本输出。
-- `MIGRATE_ON_START` 若不再支持关闭，应从配置、compose 和文档一并删除。
-- token budget 和 MaxReforge 属成本/时延安全参数，变更必须记录决策日期与压测证据。
+DeepSeek 成本改为响应 model 驱动的 Flash/Pro 价卡，未知模型按 Pro 保守计费；真实 `deepseek-v4-pro` 最小 completion 已返回正确 model 与 usage。

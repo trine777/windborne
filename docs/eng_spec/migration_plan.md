@@ -1,5 +1,19 @@
 # Windborne · L2 DB Migration Plan (a3 db_migration_plan)
 
+> **当前执行入口（2026-07-16）**：数据库重建只执行 `backend/migrations/<service>/*.up.sql`；
+> 本文后续展开的 SQL 是设计解释，不再作为可直接复制的 schema 真相。
+>
+> 当前版本索引：
+>
+> - account：`0001_account_wallet_core`、`0002_email_verification`
+> - commerce：`0001_commerce_core`、`0002_order_lifecycle`
+> - payment：`0001_payment_core`、`0002_intent_ops`、`0003_bsc_rail`
+> - entitlement：`0001_entitlement_core`、`0002_asset_details`、`0003_library_remove`
+> - forge：`0001_forge_core` 至 `0010_skill_soft_delete`
+> - admin：`0001_admin_core`
+>
+> 每个新增迁移必须同时提交 up/down，并在本索引追加版本摘要；CI/审计以迁移目录为执行真相。
+
 > Forged with `backend_eng_spec_forge.S0.1-E0-A0-L1` atom a3 (PR-BE-SPEC-02 reversible).
 > migration_tool = **golang-migrate** (versioned SQL per service, per `TECH_DESIGN §6`; GORM AutoMigrate only for
 > scaffold). Each service has its **own Postgres database** (database-per-service); **NO cross-database FK / join**

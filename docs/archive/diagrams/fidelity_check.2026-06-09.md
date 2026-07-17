@@ -1,5 +1,7 @@
 # windborne Interaction Diagrams - EDGE-FIDELITY CHECK (v2 batch, NEW mandatory audit)
 
+> **Archive status:** edge-fidelity audit for the June 2026 legacy diagram bundle.
+>
 > Produced by `technical_diagram_forge.S0.1` (a7 self_audit, edge-fidelity dimension).
 > medium = h2_sectioned_markdown + markdown_table.
 > **This is the dimension the previous tool run missed.** For every KEY edge in every diagram

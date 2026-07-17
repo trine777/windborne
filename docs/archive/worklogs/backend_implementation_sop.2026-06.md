@@ -1,6 +1,6 @@
 # Windborne Backend Implementation SOP
 
-> Status: active engineering log. This file records how the backend will be implemented without skipping NailForge SOP.
+> **Archive status:** completed June 2026 implementation log. It is retained as process evidence and is not a current engineering contract.
 
 ## 1. Authority Chain
 

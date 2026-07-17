@@ -1,5 +1,7 @@
 # windborne - MISSING / UNDER-SPECIFIED INTERACTIONS (human-review checklist)
 
+> **Archive status:** superseded interaction-gap review retained for historical evidence.
+>
 > Produced by `technical_diagram_forge.S0.1` (a6 failure_guard + a7 self_audit), caller_family=ddd_design_forge.
 > Source of truth: L1 (`ARCHITECTURE.md` / `TECH_DESIGN.md` / `ENGINEERING_LOGIC.md`) + L2 DDD bundle
 > (`design_doc.md` + `design_doc_delta_v2.md` + `diagrams/` + `ddd_contract*.yaml` + `handoffs/`).

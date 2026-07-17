@@ -2,7 +2,7 @@
 
 源文档：`docs/eng_spec/event_wire_spec.md`
 
-结论：`部分一致`。事件命名、stream、consumer 与 envelope 高度一致，但 outbox relay 的运行语义未完全实现。
+结论：`部分一致`。P1 relay 运行语义已实现，只保留 malformed outbox payload 终点的 P2 设计项。
 
 ## 一致项
 
@@ -17,13 +17,11 @@
 
 | ID | 优先级 | 文档语义 | 当前实现 | 状态 |
 |---|---:|---|---|---|
-| EVT-01 | P1 | aggregate 组间 goroutine 并行 | relay 逐组顺序遍历 | 开放 |
-| EVT-02 | P1 | 发布失败后同一行 1s→30s 指数退避重试 | 当前 Tick 直接结束该组，等待下一次 200ms tick；退避常量未使用 | 开放 |
-| EVT-03 | P1 | 已发送 outbox 行保留 7 天后由每小时 job 删除 | 只有 `OutboxRetention` 常量，没有清理查询或后台任务 | 开放 |
+| EVT-01 | P1 | aggregate 组间 goroutine 并行 | aggregate claim + 独立 worker；查询排除 in-flight aggregate，活动 publisher 上限 100 | 已修复 |
+| EVT-02 | P1 | 发布失败后同一行 1s→30s 指数退避重试 | 原 worker 内重试，context cancel 可中断 | 已修复 |
+| EVT-03 | P1 | 已发送 outbox 行保留 7 天后由每小时 job 删除 | 每小时批量删除，1000/批并循环至空 | 已修复 |
 | EVT-04 | P2 | malformed outbox payload 有明确终点 | relay 只记录错误并阻塞该 aggregate，未进入 dead_events/operator 处置流 | 开放 |
 
-## 建议
+## 验证
 
-- 若实现不准备支持组间并行和指数退避，应下调文档承诺；否则补齐 relay。
-- 增加 relay 行为测试：跨 aggregate 不互相阻塞、失败退避、已投行清理。
-- 对永久坏 outbox 行定义隔离或人工修复流程，避免同 aggregate 永久停摆。
+`go test -race ./internal/shared/bus/...` 覆盖跨 aggregate 不阻塞、fetch-window 饥饿、publisher 上限、同一行退避、取消语义和批量清理。

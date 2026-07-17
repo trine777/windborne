@@ -1,5 +1,7 @@
 # Windborne · 战略层上下文映射 (Context Map · 跨服务 · L1.5)
 
+> **归档状态**：2026-06-09 战略设计快照。事件、服务和接口的当前事实以 `docs/eng_spec/`、服务实现与 2026-07-16 一致性审计为准。
+>
 > **本文档是 windborne 的战略层跨服务事实源**（介于 L1 大框架与 L2 DDD 之间）。
 > 它从 L2 `ddd/design_doc.md` 的 context_map / event_flow 抽取，并用 **L1 `ARCHITECTURE.md §0 v0.2 范畴收缩`** + 6 个 L3 服务方案校正。
 > **冲突时以 L1 v0.2 + BUSINESS_LOGIC + PRICING 为最高权威**；L2/L3 偏离记入 `services/_CONSISTENCY_AUDIT.md`。

@@ -1,6 +1,9 @@
 # 锻造质量根因 + 锁定决策:符号化 nail · 可计算质量
 
-> 设计正本 · 2026-06-14 站主拍板。承接 [intent_safety.md](eng_spec/intent_safety.md)(意图安全/INV-FIRE)与 §7.12 三臂盲评、本会话双臂盲评(strict-atomic)。
+> 文档类别：Forge 专项决策记录。当前实现状态需结合代码和
+> `docs/audits/architecture_consistency/` 判断。
+>
+> 设计正本 · 2026-06-14 站主拍板。承接 [intent_safety.md](../eng_spec/intent_safety.md)(意图安全/INV-FIRE)与 §7.12 三臂盲评、本会话双臂盲评(strict-atomic)。
 > 本文回答一个问题:**windborne 就是钉坊(NailForge)的 SaaS 版,为什么生产质量从 46 掉到 35。** 并把救回方向立成硬约束。
 
 ## 0. 一句话根因
@@ -38,7 +41,7 @@
 
 ## 3. SaaS 化具体丢了什么(钉坊→windborne 的退化链)
 
-钉坊质量活在**人工策展的 typed 原子族仓库(warehouse:organ_nail + action_nails,版本化、quality_profile 化、dogfood 化)**;forge_runtime **执行**这些预建族。windborne SaaS 要对**无穷用户意图**实时锻造,无法预先策展所有意图的原子族 → 退化为「wind 写散文 spec → fire 单发散文 nail」,**仓库和引擎两半都丢了**。这与 [intent_safety.md](eng_spec/intent_safety.md) 同源:无穷意图(水)未被收敛成可执行的符号契约(河道),就直冲 fire。
+钉坊质量活在**人工策展的 typed 原子族仓库(warehouse:organ_nail + action_nails,版本化、quality_profile 化、dogfood 化)**;forge_runtime **执行**这些预建族。windborne SaaS 要对**无穷用户意图**实时锻造,无法预先策展所有意图的原子族 → 退化为「wind 写散文 spec → fire 单发散文 nail」,**仓库和引擎两半都丢了**。这与 [intent_safety.md](../eng_spec/intent_safety.md) 同源:无穷意图(水)未被收敛成可执行的符号契约(河道),就直冲 fire。
 
 ## 4. 锁定决策(站主 2026-06-14)
 
@@ -60,5 +63,5 @@
 
 ## 6. 关联
 
-- [intent_safety.md](eng_spec/intent_safety.md) —— 输入侧:无穷意图如何收敛成符号契约(本文是输出侧:产物如何是符号计算链 + 质量如何可计算)。
+- [intent_safety.md](../eng_spec/intent_safety.md) —— 输入侧:无穷意图如何收敛成符号契约(本文是输出侧:产物如何是符号计算链 + 质量如何可计算)。
 - 实现参照:`forge_runtime`(windborne 自己的执行面设计)+ NailForge `atom_engine`/`nail_loader`/`_quality_profiles`/`verdicts`(已实现的 46 分参照系)。

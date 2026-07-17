@@ -2,7 +2,7 @@
 
 源文档：`docs/eng_spec/api_spec.md`
 
-结论：`不一致`。绝大多数业务路由已实现，但钱包内部鉴权契约没有落实，且存在一个明确缺失端点。
+结论：`部分一致`。P0/P1 契约漂移已关闭，只保留 API 清单维护方式的 P2 治理项。
 
 ## 一致项
 
@@ -15,16 +15,15 @@
 
 | ID | 优先级 | 契约 | 当前实现 | 状态 |
 |---|---:|---|---|---|
-| API-01 | P0 | `/v1/wallet/reserve*`、commit、release、credit 的 Auth 为 `internal` | Gateway 对全部 `/v1/wallet/**` 只要求 JWT；account 端只保护 `/internal/**` | 开放 |
-| API-02 | P1 | `GET /internal/intents/:intent_id` | payment 未注册该路由 | 开放 |
+| API-01 | P0 | wallet mutation 为 internal | 路径统一为 `/internal/wallet/*`；Gateway 只公开 balance | 已修复 |
+| API-02 | P1 | `GET /internal/intents/:intent_id` | 已注册并通过 internal guard；响应排除 ops-only 字段 | 已修复 |
 | API-03 | P2 | api_spec 被当作完整路由清单 | 软删除、部分管理面与演进能力分散在专项 spec，主表维护成本已经较高 | 开放 |
 
-## API-01 代码证据
+## 修复证据
 
-- `backend/internal/gateway/gateway.go`：`/v1/wallet/**` 全部路由到 account，`public=false` 只代表 JWT。
-- `backend/internal/account/app/http.go`：资金写接口注册在 `/v1/wallet/**`。
-- `backend/internal/shared/service/runtime.go`：internal guard 只检查 `/internal/**`。
-- wallet 写 handler 直接使用请求 body 中的 `account_id` 或 `reservation_id`。
+- `backend/internal/gateway/gateway_test.go` 覆盖全部旧 wallet mutation 公网路径必须 404。
+- `backend/internal/account/app/http_test.go` 覆盖缺/错/正确 internal token。
+- `backend/internal/payment/http/handler_test.go` 覆盖 intent read token 与字段最小化。
 
 ## 建议
 

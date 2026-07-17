@@ -1,5 +1,7 @@
 # Windborne 技术方案 (v0.1 · 已锁定精益范畴)
 
+> **归档状态**：早期技术方案。当前技术栈和运行拓扑以代码、`docs/MICROSERVICE_BACKEND_SCOPE.md`、`docs/eng_spec/` 与 `deploy/` 为准。
+>
 > 独立站基座：账户/钱包/订单/权益中台 + 可插拔支付（个人微信免签 + USDT 非托管），首发支撑 credits 充值包 / ¥5000 nail 文件包两类商品。视频教程、知识订阅和退款均移出 v0.2 系统范畴。
 >
 > 架构：**Go 微服务**（Gin + GORM + PostgreSQL 每服务独立库 + NATS JetStream 事件总线）。

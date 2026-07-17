@@ -2,7 +2,7 @@
 
 源文档：`docs/SECURITY_DESIGN.md`
 
-结论：`不一致`。JWT、内部 token 和 header 清洗基本实现，但存在两个实际公网边界偏移。
+结论：`一致`。本轮两个 P0 公网边界偏移均已关闭。
 
 ## 一致项
 
@@ -17,21 +17,11 @@
 
 | ID | 优先级 | 文档安全边界 | 当前实现 | 风险 | 状态 |
 |---|---:|---|---|---|---|
-| SEC-01 | P0 | wallet reserve/commit/release/credit 仅 Forge/事件内部调用 | Gateway 将全部 `/v1/wallet/**` 作为 JWT 路由代理；account 的写接口路径也不是 `/internal/**`，不会触发 internal guard | 登录用户可调用资金写接口，body 中的 `account_id`/`reservation_id` 未绑定 JWT subject | 开放 |
-| SEC-02 | P0 | `/admin/**` 不经公网，只允许 internal/SSH | Next.js `app/admin/[...path]/route.ts` 将公开同源 `/admin/**` 代理到 admin，`/ops` 页面在浏览器持有 ADMIN_TOKEN | 管理面暴露模型从“网络隔离+token”变成“公网+token”，与威胁模型不同 | 开放 |
+| SEC-01 | P0 | wallet reserve/commit/release/credit 仅 Forge/事件内部调用 | Gateway 仅代理精确 balance；mutation 已迁到 `/internal/wallet/*` 并要求 internal token | 公网旧路径 404，缺/错 token 403 | 已修复 |
+| SEC-02 | P0 | `/admin/**` 不经公网，只允许 internal/SSH | 删除 Next `/ops` 与 `/admin/**`；Web 只接 edge；Caddy 显式 deny | 生产管理面恢复为网络隔离 + token | 已修复 |
 
-## 修复方向
+## 验证
 
-### SEC-01
-
-建议同时做两层：
-
-1. Gateway 仅允许 `GET /v1/wallet/balance`，拒绝其余 `/v1/wallet/**`。
-2. account 将写接口迁到 `/internal/wallet/**`，或为这些现有路径增加显式 internal-token guard。
-
-### SEC-02
-
-需要先裁决产品形态：
-
-- 若坚持 SSH-only：删除生产 `/ops` 页面和 Next `/admin/**` 代理。
-- 若接受 Web 管理台：更新 SECURITY_DESIGN/admin_console_spec，并增加额外保护，如独立管理域、IP allowlist、短会话而非浏览器长期输入静态 token。
+- `go test ./internal/gateway/... ./internal/account/... ./internal/nailforge/...`
+- Web production build route table 不含 `/ops`、`/admin`。
+- 两份 Caddyfile 均通过 `caddy validate`。

@@ -1,5 +1,7 @@
 # Windborne 中台 · 工程逻辑图 (v0.1)
 
+> **归档状态**：历史工程视图，仅用于追溯早期方案，不作为实现或运维依据。
+>
 > ⚠️ **v0.1 历史文档（已被 v0.2 修订，2026-06-10 标注）**: 本文未同步 v0.2，以下内容已废弃——按次扣 1 credit（现行=每次锻造 500 fen-credit=¥5，PRICING_AND_BILLING §0）、course/subscription_plan 商品与课程/订阅权益（已 descope，entitlement 仅 asset）、order.fulfilled[course] 履约分支与订阅到期扫描（已 descope）、四步流水线 parse→generate→validate→package（现行=9 节点五域步集，FORGE_DOMAIN_RESOLUTION R1）。现行权威: ARCHITECTURE §0 + PRICING_AND_BILLING + MICROSERVICE_BACKEND_SCOPE + services/*/tech_design.md。
 
 > 按模块划分；每模块区分 **【计算/交互】**（运行时处理：handler/业务/适配器/worker/事件）与 **【数据库存储】**（该模块独占的表）。

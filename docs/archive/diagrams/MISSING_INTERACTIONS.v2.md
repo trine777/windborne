@@ -1,5 +1,7 @@
 # windborne - MISSING / UNDER-SPECIFIED INTERACTIONS v2 (gap re-audit against L2 v3)
 
+> **Archive status:** closed design-stage re-audit. Current drift is tracked under `docs/audits/architecture_consistency/`.
+>
 > Produced by `technical_diagram_forge.S0.1` (a6 + a7), caller_family=ddd_design_forge.
 > medium = h2_sectioned_markdown + markdown_table.
 > **SUPERSEDES the verdict section of `MISSING_INTERACTIONS.md` (v1)** — v1 is kept verbatim for the

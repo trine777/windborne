@@ -36,7 +36,7 @@ invariants_locked:   # 与 tech_design.md 共享 · 不改名（任务强约束�
   # —— 本文新增（执行面 · LangGraph 运行时）——
   - single_session_single_forge   # 单会话单锻造，完成即结束（无长驻 agent 循环）
   - at_most_one_charge            # 全程至多扣一次：reserve@reserve / commit@engrave / release@fail_release
-  - reforge_bounded_3             # 火↔土质量重锻 ≤3 次·带 critique 定向修；==3 → escalate
+  - reforge_bounded_5             # 火↔土质量重锻 ≤5 次·带 critique 定向修；==5 → escalate
   - wind_free_before_fire         # 风（意图澄清）在进火前全程免费；reserve 触点在 reserve 节点
   - earth_stronger_model          # earth=独立更强模型（其余四域=DeepSeek），一致性审查 + 刻录判据独立
   - tier0_theory_resident         # Tier0 认知原子论 + 操作手册常驻 system；也是土的符合性判据
@@ -155,7 +155,7 @@ class ForgeState(TypedDict):
     forge_spec: dict                   # {organ_nail_id, version, a1_inputs} — wind 在 worker 内从 intent_brief 产出（R2/R6①，enqueue 载荷不含）
     nail_candidate: dict | None        # 火域产出的候选 nail（organ-nail 跑完的产物 · K/C）
     audit_verdict: AuditVerdict | None # 土域产出（D）
-    reforge_count: int                 # 火↔土重锻计数 · 初始 0 · 上界 3（reforge_bounded_3）
+    reforge_count: int                 # 火↔土重锻计数 · 初始 0 · 上界 5（reforge_bounded_5）
     finalized_nail: dict | None        # engrave 刻录后的定稿 nail
     deliverable: dict | None           # 水域产出的用户文档
     escalation: Escalation | None      # escalate 节点写入
@@ -469,7 +469,7 @@ NailCandidate{
 | 层 | 名称 | 触发 | 处理 | 计预算? | 落点 | 不变量 |
 |---|---|---|---|---|---|---|
 | **L0** | 原子瞬态 | 单 action_nail 调用超时 / JSON 解析失败 / 网络抖动 | 退避重试 2-3 次（`_call_deepseek` + `_parse` 内置）| ❌ 不计重锻预算 | §4.2 引擎内 | 瞬态不污染质量重锻计数 |
-| **L1** | 火↔土质量重锻 | 土判 `audit_verdict.passed==false` 且 `reforge_count<3` | 回 fire，`reforge_count+1`，带 `defects` critique 定向修 | ✅ 计 reforge_count | §2.4 火↔土循环 | `reforge_bounded_3`（≤3 次）|
+| **L1** | 火↔土质量重锻 | 土判 `audit_verdict.passed==false` 且 `reforge_count<5` | 回 fire，`reforge_count+1`，带 `defects` critique 定向修 | ✅ 计 reforge_count | §2.4 火↔土循环 | `reforge_bounded_5`（≤5 次）|
 | **L2** | token 全局成本闸 | `token_spent > 全局成本闸`（跨重锻累加）| **立即 `fail_release`**（reason=token_budget_exceeded）| —（终止）| §2.3 全局横切 | `token_cost_gate` · **最高优先级**（任意 LLM 节点入口先查）|
 | **L3** | 阶段失败 | 水域失败 / 空域失败 | 水失败 → **降级交付裸 nail（finalized_nail）不退**；空失败 → 记日志跳过（旁路）| —（不重锻）| §5.2 阶段降级 | 阶段失败不撤已 commit 的扣费 |
 | **L4** | infra 崩溃 | worker 进程崩溃 / 重启 | checkpoint 续跑（§2.6）；续不起 → TTL 兜底 | —（续跑透明）| §2.6 checkpointer | `ttl_link_kills_dead_forging`（兜底）|
@@ -636,8 +636,8 @@ choice 路由（§2.3）:
 
 | 配置 | 默认 | 归属 |
 |---|---|---|
-| 全局 token 成本闸（L2 = R4 之 L1 运行累计硬闸）| `FORGE_TOKEN_BUDGET=400000`（✅已裁决，FORGE_DOMAIN_RESOLUTION R4，常量表见下）| 运行配置 |
-| reforge 上界 | `MAX_REFORGE=3`（✅已裁决 R5·站主可改；不变量 `reforge_bounded_3` 取其默认值）| 运行配置 |
+| 全局 token 成本闸（L2 = R4 之 L1 运行累计硬闸）| `FORGE_TOKEN_BUDGET=1000000`（当前代码默认）| 运行配置 |
+| reforge 上界 | `MAX_REFORGE=5`（当前代码默认；站主可调）| 运行配置 |
 | L0 原子重试次数 | 2-3 | 运行配置 |
 | Tier1 shipping gate 严格度 | approved_to_ship / internal_qc_passed | 运行配置（§3.3）|
 | earth 更强模型端点 | TBD（§9 选型）| 运行配置 |
@@ -733,7 +733,7 @@ PoC 目标 = **跑通一颗真 organ_nail 的五域闭环**，重点验证两大
 | ① spec 是什么 | ✅已裁决（R6①/R2）：enqueue 载荷=`{intent_brief, materials_ref?, idempotency_key}`，`forge_spec{organ_nail_id,version,a1_inputs}` 由 wind 在 worker 内产出、客户端永不传；wind 域澄清落点见 §2.5（`a1_inputs` 细化形态随 TBD-A PoC）|
 | ② 流水线深度（9 原子 vs 轻量）| ✅已裁决（R6②）：按 organ_nail call_chain 数据驱动（几步就几步），不另砍轻量线（§4.2）；token 闸常量已裁决（R4，§7.3）|
 | ③ 成功判定 | ✅已裁决（R6③）：`earth.audit_verdict.passed == true` 是 forging→done 唯一门槛（validate=earth 审查，同一判据）——本文 §6.3 门槛正式拍板 |
-| ④ 重试/迭代计费 | ✅已裁决（R6④/R5）：同 forge_id 内部回炼 ≤MAX_REFORGE=3 不另计费；失败 release 不扣；"再炼"=新 forge_id 新计费（§1.4/§5）|
+| ④ 重试/迭代计费 | 同 forge_id 内部回炼 ≤MAX_REFORGE=5 不另计费；失败 release 不扣；"再炼"=新 forge_id 新计费（§1.4/§5）|
 
 ### 9.3 其它残留（技术 · 非阻塞）
 
@@ -761,7 +761,7 @@ PoC 目标 = **跑通一颗真 organ_nail 的五域闭环**，重点验证两大
 |---|---|---|---|
 | `agent_wind.md` | 风·wind | interrupt 人在环对话策略、spec 澄清→a1_inputs 落点、infeasible 判定、Tier1 catalog 选家族 | ForgeState.{messages,forge_spec,escalation}；节点名 wind；phase clarifying；wind_free_before_fire |
 | `agent_fire.md` | 火·fire + 内层引擎 | organ-nail 原子 DAG 解释器实现、critique 注入、parallel_block、L0 容错、token 累加 | §4 AtomEngine 接口；ForgeState.{nail_candidate,reforge_count,token_spent}；节点名 fire；phase forging |
-| `agent_earth.md` | 土·earth | Tier0-T 符合性判据细则、defects 结构、3×3 矩阵审查、audit_error 区分、更强模型 prompt | ForgeState.audit_verdict{passed,defects}；节点名 earth；earth_stronger_model；phase auditing；reforge_bounded_3 |
+| `agent_earth.md` | 土·earth | Tier0-T 符合性判据细则、defects 结构、3×3 矩阵审查、audit_error 区分、更强模型 prompt | ForgeState.audit_verdict{passed,defects}；节点名 earth；earth_stronger_model；phase auditing；reforge_bounded_5 |
 | `agent_water.md` | 水·water | finalized_nail → 用户文档的包装、degraded 降级交付（L3）、护城河（不外溢配方）| ForgeState.{finalized_nail,deliverable}；节点名 water；phase documenting；§3.6 IP 边界 |
 | `agent_void.md` | 空·void | per-account 记忆旁路写入、深编码/衰减遗忘对接、空失败记日志跳过（L3）| ForgeState.{account_id,finalized_nail,deliverable}；节点名 void；旁路不阻断；phase done |
 
@@ -781,7 +781,7 @@ dd_agent_contract:
     - { pr_id: "PR-DD-04..09", severity: advisory, summary: "deferred to v0.3 origin extraction" }
   invariants_must_not_rename:   # 任务强约束（§11.3 全集）
     - reserve_commit_release / ErrResNotHeld / ttl_link_kills_dead_forging / token_cost_gate / first_forge_free / outbox
-    - single_session_single_forge / at_most_one_charge / reforge_bounded_3 / wind_free_before_fire
+    - single_session_single_forge / at_most_one_charge / reforge_bounded_5 / wind_free_before_fire
     - earth_stronger_model / tier0_theory_resident / private_theory_not_shipped
   canonical_names_must_not_drift:   # 5 子文档共享 · 不得改名
     forge_state_fields: [session_id, account_id, messages, forge_spec, nail_candidate, audit_verdict,
@@ -824,7 +824,7 @@ dd_agent_contract:
 
 ### 11.4 不变量全集（§invariants_locked · 任务强约束不改名）
 承自控制面：`reserve_commit_release` · `ErrResNotHeld` · `ttl_link_kills_dead_forging` · `token_cost_gate` · `first_forge_free` · `outbox`
-本文新增：`single_session_single_forge` · `at_most_one_charge` · `reforge_bounded_3` · `wind_free_before_fire` · `earth_stronger_model` · `tier0_theory_resident` · `private_theory_not_shipped`
+本文新增：`single_session_single_forge` · `at_most_one_charge` · `reforge_bounded_5` · `wind_free_before_fire` · `earth_stronger_model` · `tier0_theory_resident` · `private_theory_not_shipped`
 
 ### 11.5 三层上下文锚（§3）
 `ContextLoader.{tier0_theory(认知原子论蒸馏=符号学+认知理论+原子论), tier0_manual(操作手册SOP), tier1_catalog(verdict过滤的shipping nail), tier2_target(选中organ_nail+action_nails), assemble_atom_prompt(每原子 system=Tier0 / user=action prompt+input_mapping)}`；护城河：deliverable 不含 Tier0/theory_formal/materials/nail配方。
