@@ -45,8 +45,12 @@ step_ok()   { echo "OPS_STEP $1 OK ${2:-}"; }
 step_fail() { echo "OPS_STEP $1 FAIL ${2:-}"; echo "OPS_RESULT FAIL"; exit 1; }
 staging_cleanup() {
   [ "$STAGING_ACTIVE" = "1" ] || return 0
-  "${STAGING_COMPOSE[@]}" down
-  STAGING_ACTIVE=0
+  if "${STAGING_COMPOSE[@]}" down; then
+    STAGING_ACTIVE=0
+    return 0
+  fi
+  # Keep the flag set so a normal-path failure is retried by the EXIT trap.
+  return 1
 }
 # A partial `up`, red goldline, remote SSH loss, or workflow cancellation must
 # not leave a second stack competing with production on the 4C8G host.
@@ -153,7 +157,7 @@ EDGE_STATE=$($COMPOSE ps --status running --services 2>/dev/null | awk '$0=="fro
 # process-only Go /healthz endpoint.
 PUBLIC_HOST_VALUE=$(set -a; . ./.env; set +a; printf '%s' "${PUBLIC_HOST:-}")
 [ -n "$PUBLIC_HOST_VALUE" ] || step_fail verify "PUBLIC_HOST missing"
-for path in / /v1/products; do
+for path in / /v1/products/5d4f1a9c-2b87-4f3e-9a61-0c2d8f5e7a01; do
   curl -fsS --max-time 15 \
     --resolve "$PUBLIC_HOST_VALUE:443:127.0.0.1" \
     "https://$PUBLIC_HOST_VALUE$path" >/dev/null \

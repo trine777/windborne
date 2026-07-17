@@ -53,7 +53,7 @@ EDGE_STATE=$($COMPOSE ps --status running --services 2>/dev/null | awk '$0=="fro
 [ "$EDGE_STATE" = "front-proxy" ] || step_fail verify "front-proxy not running after rollback"
 PUBLIC_HOST_VALUE=$(set -a; . ./.env; set +a; printf '%s' "${PUBLIC_HOST:-}")
 [ -n "$PUBLIC_HOST_VALUE" ] || step_fail verify "PUBLIC_HOST missing"
-for path in / /v1/products; do
+for path in / /v1/products/5d4f1a9c-2b87-4f3e-9a61-0c2d8f5e7a01; do
   curl -fsS --max-time 15 \
     --resolve "$PUBLIC_HOST_VALUE:443:127.0.0.1" \
     "https://$PUBLIC_HOST_VALUE$path" >/dev/null \

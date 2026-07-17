@@ -59,7 +59,7 @@ GitHub 不可用时全部等价于生产机 SSH 手跑：预发布 `scripts/rele
    所有退出路径（全绿、失败、取消）均自动 `staging_cleanup`，避免同机资源挤压。**`--staging-only`（预发布按钮）随后停止**：不执行 4-6 步，正式分毫未动。
 4. `set_tag` — `.env` 的 IMAGE_TAG 写为 `<tag>`，旧值存 `.env.image_tag.prev`（回滚读这里）。
 5. `rollout` — `docker compose up -d`（逐容器滚动替换，单服务停机窗秒级）。
-6. `verify` — 应用、web、Postgres、NATS、MinIO 逐服务最多轮询 120s；再通过 origin TLS 实请求 `/` 与 `/v1/products`。可观测组件异常记 WARN 并升级，不触发健康应用的回滚循环。
+6. `verify` — 应用、web、Postgres、NATS、MinIO 逐服务最多轮询 120s；再通过 origin TLS 实请求 `/` 与固定种子商品读取（覆盖 gateway → commerce → PostgreSQL）。可观测组件异常记 WARN 并升级，不触发健康应用的回滚循环。
    FAIL → **立即按 `rollback.md` 执行**（回 `.env.image_tag.prev` 的 tag）。
 
 ## Verify
