@@ -1,8 +1,8 @@
 /**
  * 钱包（UX §3.9 / INTERACTION §3.1 ✅裁决 M8：充值就地完成全流程）：
- * 余额卡 + 自填金额充值（实时折扣预览）+ provider 双卡 + 下单跳收银台 + ledger 无限滚动。
+ * 余额卡 + 自填金额充值（实时折扣预览）+ 微信支付 + 下单跳收银台 + ledger 无限滚动。
  * 钱包轮询：存在未终态订单（placed/paid）时 5s，平时 focus refetch（§0.4）。
- * 折扣/到账积分/USDT 取整一律后端权威（/v1/recharge/preview）；前端不自算（防篡改，PRICING §0/§1/§4）。
+ * 折扣/到账积分一律以后端 /v1/recharge/preview 为准；前端不自算（防篡改，PRICING §0/§1）。
  */
 "use client";
 
@@ -16,7 +16,7 @@ import {
 } from "@tanstack/react-query";
 import { getWallet, listLedger } from "@/lib/api/endpoints/wallet";
 import { createOrder, previewRecharge } from "@/lib/api/endpoints/orders";
-import type { OrderListItem, Page, Provider } from "@/lib/api/types";
+import type { OrderListItem, Page } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
 import { onOrderPlaced } from "@/lib/query/invalidation";
@@ -85,7 +85,6 @@ export default function WalletPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const [amount, setAmount] = useState("");
-  const [provider, setProvider] = useState<Provider>("wechat_vmq"); // 默认微信（§3.1）
 
   const {
     value: validAmount,
@@ -120,7 +119,7 @@ export default function WalletPage() {
   });
 
   const order = useIdempotentMutation(
-    (vars: { product_id: string; provider: Provider; amount: string }, key: string) =>
+    (vars: { product_id: string; provider: "wechat_vmq"; amount: string }, key: string) =>
       createOrder(vars, key),
     {
       onSuccess: (o) => {
@@ -134,7 +133,7 @@ export default function WalletPage() {
     if (!validAmount) return;
     order.mutate({
       product_id: RECHARGE_PRODUCT_ID,
-      provider,
+      provider: "wechat_vmq",
       amount: validAmount,
     });
   };
@@ -244,11 +243,6 @@ export default function WalletPage() {
                 {t("me.walletForgeTimes", { n: quote.forge_times })}
               </span>
             </div>
-            {provider !== "wechat_vmq" ? (
-              <p className="mt-1 text-xs text-[var(--ws-ink-faint)]">
-                {t("me.walletUsdtDue", { amount: quote.usdt_amount })}
-              </p>
-            ) : null}
           </div>
         ) : (
           <div className="mt-3 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] px-4 py-3 text-xs text-[var(--ws-ink-faint)]">
@@ -264,39 +258,10 @@ export default function WalletPage() {
 
         <div className="mt-4 flex items-center gap-3">
           <span className="text-sm text-[var(--ws-ink-soft)]">{t("me.walletPayMethod")}</span>
-          {(
-            [
-              ["wechat_vmq", "me.walletPayWechat"],
-              ["usdt_btcpay", "me.walletPayUsdtTron"],
-              ["usdt_bsc", "me.walletPayUsdtBsc"],
-            ] as const
-          ).map(([p, labelKey]) => (
-            <button
-              key={p}
-              onClick={() => setProvider(p)}
-              aria-pressed={provider === p}
-              className="rounded-[var(--ws-radius-md)] border bg-[var(--ws-paper-2)] px-4 py-2 text-sm transition-colors"
-              style={{
-                borderColor:
-                  provider === p ? "var(--ws-accent)" : "var(--ws-line)",
-              }}
-            >
-              {provider === p ? "● " : "○ "}
-              {t(labelKey)}
-            </button>
-          ))}
+          <span className="rounded-[var(--ws-radius-md)] border border-[var(--ws-accent)] bg-[var(--ws-paper-2)] px-4 py-2 text-sm">
+            ● {t("me.walletPayWechat")}
+          </span>
         </div>
-
-        {provider === "usdt_btcpay" ? (
-          <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
-            {t("me.walletTronHint")}
-          </p>
-        ) : null}
-        {provider === "usdt_bsc" ? (
-          <p className="mt-2 text-xs text-[var(--ws-ink-faint)]">
-            {t("me.walletBscHint")}
-          </p>
-        ) : null}
 
         {view ? (
           <div
@@ -305,7 +270,6 @@ export default function WalletPage() {
           >
             <span>
               {view.message}
-              {reorderable ? t("me.walletErrSwitchMethod") : null}
             </span>
             {reorderable ? (
               <button

@@ -1,16 +1,15 @@
 /**
- * 商品页购买交互（INTERACTION §3.1）：provider 单选（下单时锁定，O5 必传）→
+ * 商品页购买交互（INTERACTION §3.1）：前端固定微信支付（O5 provider 必传）→
  * POST /v1/orders（Idempotency-Key）→ 201 → 跳 /pay/[orderNo]。
  * 未登录点购买：401 → 拦截器轮换失败 → 自动跳 /login?next=（§0.1）。
  */
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useT } from "@/lib/i18n/provider";
 import { createOrder } from "@/lib/api/endpoints/orders";
-import type { Product, Provider } from "@/lib/api/types";
+import type { Product } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
 import { useIdempotentMutation } from "@/lib/query/idempotent";
 import { onOrderPlaced } from "@/lib/query/invalidation";
@@ -26,11 +25,9 @@ export function BuyClient({
   const t = useT();
   const router = useRouter();
   const qc = useQueryClient();
-  const [provider, setProvider] = useState<Provider>("wechat_vmq");
-  const isUsdt = provider !== "wechat_vmq";
 
   const order = useIdempotentMutation(
-    (vars: { product_id: string; provider: Provider }, key: string) =>
+    (vars: { product_id: string; provider: "wechat_vmq" }, key: string) =>
       createOrder(vars, key),
     {
       onSuccess: (o) => {
@@ -52,55 +49,10 @@ export function BuyClient({
       <div>
         <h2 className="mb-2 text-base">{t("catalog.payMethod")}</h2>
         <div className="flex gap-4 text-sm">
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="radio"
-              name="provider"
-              checked={provider === "wechat_vmq"}
-              onChange={() => setProvider("wechat_vmq")}
-            />
-            {t("catalog.payWechat")}
-          </label>
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="radio"
-              name="provider"
-              checked={isUsdt}
-              onChange={() => setProvider("usdt_btcpay")}
-            />
-            {t("catalog.payUsdt")}
-          </label>
+          <span className="rounded-[var(--ws-radius-md)] border border-[var(--ws-accent)] bg-[var(--ws-paper-2)] px-4 py-2">
+            ● {t("catalog.payWechat")}
+          </span>
         </div>
-        {isUsdt ? (
-          <>
-            {/* 链选择(下单时锁定):TRON = BTCPay 托管收银台;BSC = 自建
-                地址直收,MetaMask/币安钱包可在收银台一键直付 */}
-            <div className="mt-3 flex gap-4 text-sm">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name="usdt-chain"
-                  checked={provider === "usdt_btcpay"}
-                  onChange={() => setProvider("usdt_btcpay")}
-                />
-                {t("catalog.chainTron")}
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name="usdt-chain"
-                  checked={provider === "usdt_bsc"}
-                  onChange={() => setProvider("usdt_bsc")}
-                />
-                {t("catalog.chainBsc")}
-              </label>
-            </div>
-            <p className="mt-2 text-xs text-[var(--ws-ink-soft)]">
-              {t("catalog.usdtRateNote")}
-              {provider === "usdt_bsc" ? t("catalog.usdtBscNote") : ""}
-            </p>
-          </>
-        ) : null}
       </div>
 
       {notPurchasable || err?.code === "ProductDelisted" ? (
@@ -111,7 +63,9 @@ export function BuyClient({
         <Button
           variant="primary"
           loading={order.isPending}
-          onClick={() => order.mutate({ product_id: productId, provider })}
+          onClick={() =>
+            order.mutate({ product_id: productId, provider: "wechat_vmq" })
+          }
         >
           {t("catalog.buy")} {product ? `¥${product.price}` : ""}
         </Button>
@@ -128,7 +82,7 @@ export function BuyClient({
               className="shrink-0 underline"
               onClick={() => {
                 order.resetIntent(); // 重新下单 = 新幂等键（§0.3 例外）
-                order.mutate({ product_id: productId, provider });
+                order.mutate({ product_id: productId, provider: "wechat_vmq" });
               }}
             >
               {t("catalog.reorder")}
