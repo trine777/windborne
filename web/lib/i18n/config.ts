@@ -1,15 +1,14 @@
 /**
- * i18n 配置（沙特市场:阿拉伯语优先）。
- * 双语 = ar（默认·RTL）+ en。中文留在代码注释,不进 UI 字典。
+ * 前端语言配置。数组顺序同时决定语言选择器的展示顺序。
  * 切换语言写 cookie `locale`,服务端 layout 读 cookie 设 <html lang dir>（无闪烁）。
  */
-export const locales = ["ar", "en"] as const;
+export const locales = ["zh", "ar", "en"] as const;
 export type Locale = (typeof locales)[number];
 
-/** 阿拉伯语放第一位:既是数组首项,也是默认。 */
-export const defaultLocale: Locale = "ar";
+/** 中文为默认语言。 */
+export const defaultLocale: Locale = "zh";
 
-/** RTL 语言集（阿语 RTL,英语 LTR）。 */
+/** RTL 语言集（阿语 RTL，中文和英语 LTR）。 */
 const rtlLocales: ReadonlyArray<Locale> = ["ar"];
 
 export function isRtl(locale: Locale): boolean {
@@ -22,6 +21,7 @@ export function dir(locale: Locale): "rtl" | "ltr" {
 
 /** 语言切换器里显示的本地化名称。 */
 export const localeNames: Record<Locale, string> = {
+  zh: "中文",
   ar: "العربية",
   en: "English",
 };
@@ -29,5 +29,5 @@ export const localeNames: Record<Locale, string> = {
 export const LOCALE_COOKIE = "locale";
 
 export function normalizeLocale(value: string | undefined | null): Locale {
-  return value === "en" || value === "ar" ? value : defaultLocale;
+  return locales.includes(value as Locale) ? (value as Locale) : defaultLocale;
 }

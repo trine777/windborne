@@ -9,7 +9,7 @@ import {
   LOCALE_COOKIE,
   type Locale,
 } from "@/lib/i18n/config";
-import { ar, en } from "@/lib/i18n/dictionaries";
+import { ar, en, zh } from "@/lib/i18n/dictionaries";
 
 // 阿拉伯语字体（含拉丁子集）。仅当主体字体缺阿语字形时按 fallback 生效（见 globals.css）。
 const cairo = Cairo({
@@ -18,7 +18,7 @@ const cairo = Cairo({
   display: "swap",
 });
 
-const dicts = { ar, en } as const;
+const dicts = { zh, ar, en } as const;
 
 async function readLocale(): Promise<Locale> {
   // cookies() 在 Next 15 为 async；await 对 14 的同步返回也安全。

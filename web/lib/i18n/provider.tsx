@@ -13,7 +13,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ar, en } from "./dictionaries";
+import { ar, en, zh } from "./dictionaries";
 import {
   type Locale,
   defaultLocale,
@@ -22,7 +22,7 @@ import {
   normalizeLocale,
 } from "./config";
 
-const dictionaries = { ar, en } as const;
+const dictionaries = { zh, ar, en } as const;
 
 type TVars = Record<string, string | number>;
 type I18nValue = {

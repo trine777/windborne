@@ -1,20 +1,23 @@
 "use client";
 
-/** 语言切换器（双语 ar⇄en 简单切换）。显示「另一种语言」的名字,点击切换。 */
-import { localeNames } from "@/lib/i18n/config";
+/** 三语切换器。选项顺序由 config.locales 统一维护。 */
+import { localeNames, locales, type Locale } from "@/lib/i18n/config";
 import { useLocale } from "@/lib/i18n/provider";
 
 export function LanguageSwitcher({ className = "" }: { className?: string }) {
   const { locale, setLocale } = useLocale();
-  const other = locale === "ar" ? "en" : "ar";
   return (
-    <button
-      type="button"
-      onClick={() => setLocale(other)}
-      aria-label={`Switch language to ${localeNames[other]}`}
-      className={`inline-flex h-8 items-center rounded-[var(--ws-radius-sm,6px)] px-2 text-sm text-[var(--ws-ink-soft)] transition-colors hover:text-[var(--ws-ink)] ${className}`}
+    <select
+      value={locale}
+      onChange={(event) => setLocale(event.target.value as Locale)}
+      aria-label="语言 / اللغة / Language"
+      className={`h-8 cursor-pointer rounded-[var(--ws-radius-sm,6px)] border-0 bg-transparent px-2 text-sm text-[var(--ws-ink-soft)] outline-none transition-colors hover:text-[var(--ws-ink)] focus-visible:ring-2 focus-visible:ring-[var(--ws-accent)] ${className}`}
     >
-      {localeNames[other]}
-    </button>
+      {locales.map((item) => (
+        <option key={item} value={item}>
+          {localeNames[item]}
+        </option>
+      ))}
+    </select>
   );
 }

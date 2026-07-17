@@ -1,6 +1,6 @@
-/** English dictionary (secondary locale). Canonical shape — `ar` must mirror keys. */
+/** English dictionary. Canonical shape — `zh` and `ar` must mirror keys. */
 export const en = {
-  lang: { label: "Language", ar: "العربية", en: "English" },
+  lang: { label: "Language", zh: "中文", ar: "العربية", en: "English" },
 
   common: {
     appName: "windborne",

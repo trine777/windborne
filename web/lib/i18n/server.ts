@@ -4,7 +4,7 @@
  * 客户端组件请改用 useT()（见 provider.tsx）。
  */
 import { cookies } from "next/headers";
-import { ar, en } from "./dictionaries";
+import { ar, en, zh } from "./dictionaries";
 import {
   type Locale,
   defaultLocale,
@@ -12,7 +12,7 @@ import {
   normalizeLocale,
 } from "./config";
 
-const dicts = { ar, en } as const;
+const dicts = { zh, ar, en } as const;
 
 function getByPath(obj: unknown, path: string): string | undefined {
   let cur: unknown = obj;

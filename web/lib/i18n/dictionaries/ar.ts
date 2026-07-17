@@ -1,8 +1,8 @@
 import type { Dictionary } from "./en";
 
-/** القاموس العربي (اللغة الافتراضية · RTL). يجب أن يطابق مفاتيح en. */
+/** القاموس العربي (RTL). يجب أن يطابق مفاتيح en. */
 export const ar: Dictionary = {
-  lang: { label: "اللغة", ar: "العربية", en: "English" },
+  lang: { label: "اللغة", zh: "中文", ar: "العربية", en: "English" },
 
   common: {
     appName: "windborne",
