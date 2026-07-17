@@ -38,7 +38,7 @@ step_ok set_tag "from=$CUR_TAG to=$TAG"
 $COMPOSE up -d && step_ok rollout || step_fail rollout "compose up failed"
 
 # --- verify -------------------------------------------------------------------
-SERVICES="web gateway account commerce payment entitlement nailforge-control admin forge-worker postgres nats minio prometheus grafana alertmanager"
+SERVICES="web gateway account commerce payment entitlement nailforge-control admin forge-worker postgres nats minio"
 for svc in $SERVICES; do
   ok=0
   DEADLINE=$((SECONDS + 120))
@@ -51,6 +51,18 @@ for svc in $SERVICES; do
 done
 EDGE_STATE=$($COMPOSE ps --status running --services 2>/dev/null | awk '$0=="front-proxy" {print $0}')
 [ "$EDGE_STATE" = "front-proxy" ] || step_fail verify "front-proxy not running after rollback"
-step_ok verify "all gated services healthy; front-proxy running"
+PUBLIC_HOST_VALUE=$(set -a; . ./.env; set +a; printf '%s' "${PUBLIC_HOST:-}")
+[ -n "$PUBLIC_HOST_VALUE" ] || step_fail verify "PUBLIC_HOST missing"
+for path in / /v1/products; do
+  curl -fsS --max-time 15 \
+    --resolve "$PUBLIC_HOST_VALUE:443:127.0.0.1" \
+    "https://$PUBLIC_HOST_VALUE$path" >/dev/null \
+    || step_fail verify "public edge probe failed after rollback: $path"
+done
+for svc in prometheus grafana alertmanager; do
+  HEALTH=$($COMPOSE ps --format '{{.Service}} {{.Health}}' 2>/dev/null | awk -v s="$svc" '$1==s {print $2}')
+  [ "$HEALTH" = "healthy" ] || echo "OPS_STEP observability WARN $svc not healthy after rollback"
+done
+step_ok verify "core services healthy; public web/API edge green"
 
 echo "OPS_RESULT OK tag=$TAG rolled_back_from=$CUR_TAG"

@@ -9,7 +9,7 @@
 ### A. GitHub 按钮(推荐,抗上下文遗忘)—— 一条版本两道闸
 - **预发布按钮**:Actions → **预发布 (pre-release)** → 填 `version`（已通过 PR 合入 `main` 的完整 40 位 commit SHA）→ Run。
   在隔离 staging 上构建该版本 + 跑金线,**正式不动**(`release.sh --staging-only`)。
-  金线成功会自动拆 staging；失败保留现场供诊断。勾 `teardown` = 只拆现有 staging。
+  全绿、失败或取消都会自动拆 staging，避免与同机生产争抢资源。勾 `teardown` = 只拆现有 staging，此时 `version` 可留空。
 - **发布按钮**:Actions → **发布 (release)** → 填 `version`(建议=预发布已验的同一版)+
   `confirm=DEPLOY` → Run。同版本经 staging 金线闸晋级正式。
 - **回滚**:Actions → **cd-rollback** → `confirm=ROLLBACK`(留空 tag=退上一版)。

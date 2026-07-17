@@ -20,7 +20,7 @@ risk: medium
 
 1. `set_tag` — IMAGE_TAG 写回 `<tag>`（当前值先存 `.env.image_tag.prev`，支持回滚的回滚）。
 2. `rollout` — `docker compose up -d`。
-3. `verify` — 应用、web、核心依赖和可观测组件逐服务最多轮询 120s，并确认 front-proxy 正在运行。
+3. `verify` — 应用、web、核心依赖逐服务最多轮询 120s，再通过 origin TLS 实请求 Web 与 API；可观测组件异常仅记 WARN/升级，避免回滚循环。
 
 ## Verify
 

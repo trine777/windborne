@@ -56,10 +56,10 @@ GitHub 不可用时全部等价于生产机 SSH 手跑：预发布 `scripts/rele
 2. `build` — `make release TAG=<tag>`；FAIL → 终止，无副作用。
 3. `staging_gate` — 滚 staging + `scripts/staging_goldline.sh`（GL-1..5）；FAIL → 终止（候选 tag 不准入生产）。
    仅当显式 `--skip-staging` 时跳过（输出 `OPS_STEP staging_gate SKIP`），此时整次发布按 confirm_required 处理。
-   金线全绿后自动 `staging_cleanup`；失败则保留 staging 供诊断。**`--staging-only`（预发布按钮）随后停止**：不执行 4-6 步，正式分毫未动。
+   所有退出路径（全绿、失败、取消）均自动 `staging_cleanup`，避免同机资源挤压。**`--staging-only`（预发布按钮）随后停止**：不执行 4-6 步，正式分毫未动。
 4. `set_tag` — `.env` 的 IMAGE_TAG 写为 `<tag>`，旧值存 `.env.image_tag.prev`（回滚读这里）。
 5. `rollout` — `docker compose up -d`（逐容器滚动替换，单服务停机窗秒级）。
-6. `verify` — 应用、web、Postgres、NATS、MinIO 与可观测组件逐服务最多轮询 120s，并确认 front-proxy 正在运行。
+6. `verify` — 应用、web、Postgres、NATS、MinIO 逐服务最多轮询 120s；再通过 origin TLS 实请求 `/` 与 `/v1/products`。可观测组件异常记 WARN 并升级，不触发健康应用的回滚循环。
    FAIL → **立即按 `rollback.md` 执行**（回 `.env.image_tag.prev` 的 tag）。
 
 ## Verify

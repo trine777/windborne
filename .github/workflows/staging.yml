@@ -11,8 +11,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 版本（main 历史中的完整 40 位 commit SHA）
-        required: true
+        description: 版本（main 历史中的完整 40 位 commit SHA；仅 teardown 时留空）
+        required: false
       teardown:
         description: 勾选 = 只拆 staging（用完即 down），忽略 version
         type: boolean
@@ -41,11 +41,13 @@ jobs:
           }
 
       - uses: actions/checkout@v4
+        if: ${{ !inputs.teardown }}
         with:
           ref: main
           fetch-depth: 0
 
       - name: validate reviewed version and checkout
+        if: ${{ !inputs.teardown }}
         id: ver
         env:
           VERSION: ${{ inputs.version }}
