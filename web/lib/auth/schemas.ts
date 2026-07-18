@@ -14,7 +14,7 @@ const EMAIL_RE = /^\S+@\S+\.\S+$/;
 /**
  * ✅R3（SECURITY_DESIGN S11.1，裁决 2026-06-13「取消手机号登录」）：注册标识仅限邮箱——
  * 标识即找回通道，v0.2 只有邮件通道。前端 zod + 后端 Register ValidationError 双闸；
- * 登录侧不收紧（存量账号可登录）。
+ * 登录与注册均为邮箱标识；格式校验只验证语法，不泄露邮箱是否已注册。
  */
 export const providerUid = z
   .string()
@@ -40,9 +40,14 @@ export const registerSchema = z
   });
 export type RegisterForm = z.infer<typeof registerSchema>;
 
-/** §1.2 登录：只查非空（不做长度/格式细校验——避免向探测者泄露密码策略） */
+/** §1.2 登录：邮箱语法前置校验；存在性仍由后端统一 AuthFailed 防枚举。 */
 export const loginSchema = z.object({
-  provider_uid: z.string().min(1, "auth.validationAccountRequired"),
+  provider_uid: z
+    .string()
+    .trim()
+    .min(1, "auth.validationAccountRequired")
+    .max(254, "auth.validationAccountMax")
+    .refine((v) => EMAIL_RE.test(v), "auth.validationEmailFormat"),
   password: z.string().min(1, "auth.validationPasswordRequired"),
 });
 export type LoginForm = z.infer<typeof loginSchema>;

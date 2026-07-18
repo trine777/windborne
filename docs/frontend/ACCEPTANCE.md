@@ -36,7 +36,7 @@
 
 ## C. lib 核心单测（vitest，子 agent 交付）
 
-- [ ] C1 `refreshOnce` 单飞行：并发 N 请求只发一次轮换、全部重放成功；refresh 401→清 store
+- [ ] C1 `refreshOnce` 单飞行：同标签并发 N 请求只轮换一次；跨标签由 Web Locks 串行且不触发 reuse；全局 SessionBootstrap 在公共页可恢复；refresh 401→清 store，503/网络错保留 token
 - [ ] C2 `ApiError` 解析与 `errorView` 映射：O4 全码覆盖快照
 - [ ] C3 `useIdempotentMutation`：重试同键、`resetIntent` 换键
 - [ ] C4 `useAssetDownload` 状态机：202(Retry-After 指数)→200/403/410/503/timeout/过期重签 七态转移

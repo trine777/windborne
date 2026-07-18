@@ -52,6 +52,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const access = useAuthStore((s) => s.access);
+  const status = useAuthStore((s) => s.status);
   const router = useRouter();
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
@@ -61,20 +62,28 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
       setReady(true);
       return;
     }
+    setReady(false);
+    if (status === "anon") {
+      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+      return;
+    }
     let cancelled = false;
-    void refreshOnce().then((jwt) => {
+    const restore = () => void refreshOnce().then((jwt) => {
       if (cancelled) return;
       if (jwt) {
         setReady(true);
-      } else {
+      } else if (useAuthStore.getState().status === "anon") {
         router.replace(`/login?next=${encodeURIComponent(pathname)}`);
       }
     });
+    restore();
+    window.addEventListener("online", restore);
     return () => {
       cancelled = true;
+      window.removeEventListener("online", restore);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [access]);
+  }, [access, status]);
 
   if (!ready) {
     // 先画布局再填数（UX §4.2）：骨架不闪错

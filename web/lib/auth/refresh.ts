@@ -18,6 +18,19 @@ export function refreshOnce(): Promise<string | null> {
 
 async function doRefresh(): Promise<string | null> {
   if (typeof window === "undefined") return null;
+
+  // localStorage is shared by every tab, while the module-level `inflight`
+  // promise is not. Because refresh tokens rotate exactly once, two tabs
+  // refreshing together would otherwise reuse the same old token and make the
+  // backend revoke the whole family. Web Locks serializes that critical
+  // section across tabs; each waiter re-reads localStorage after acquiring it.
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request("windborne-auth-refresh", doRefreshUnlocked);
+  }
+  return doRefreshUnlocked();
+}
+
+async function doRefreshUnlocked(): Promise<string | null> {
   const refresh = window.localStorage.getItem(WB_REFRESH_KEY);
   if (!refresh) {
     dropSession();
@@ -35,8 +48,9 @@ async function doRefresh(): Promise<string | null> {
     return null;
   }
   if (!res.ok) {
-    // 401 AuthFailed（过期/未知/重用检测整族吊销）→ ①清 store ②删 storage ③ queryClient.clear()
-    dropSession();
+    // Only an authentication rejection proves the persisted session is bad.
+    // A transient 429/5xx must not turn a page refresh into a logout.
+    if (res.status === 401 || res.status === 403) dropSession();
     return null;
   }
   const body = (await res.json()) as { jwt: string; refresh: string };

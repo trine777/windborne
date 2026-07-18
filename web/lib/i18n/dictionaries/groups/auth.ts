@@ -21,7 +21,10 @@ export const en: Record<string, string> = {
   registerLink: "Sign up →",
 
   // 登录页 — 密码错误
-  loginBadCredentials: "Email or password is incorrect",
+  loginBadCredentials:
+    "Email or password is incorrect. If you haven't signed up yet, create an account first",
+  restoringSession: "Restoring session",
+  continueToWorkspace: "Continue to workspace",
   accountSuspended: "This account has been suspended. Please contact support",
 
   // EVM 钱包登录 — 步骤标签
@@ -143,7 +146,9 @@ export const zh: Record<string, string> = {
   forgotPasswordLink: "用重置码找回 →",
   noAccountPrompt: "还没有账号？",
   registerLink: "注册 →",
-  loginBadCredentials: "邮箱或密码不正确",
+  loginBadCredentials: "邮箱或密码不正确；如果尚未注册，请先创建账号",
+  restoringSession: "正在恢复登录状态",
+  continueToWorkspace: "进入工作台",
   accountSuspended: "账号已停用，请联系支持",
   evmDiscovering: "正在检测钱包…",
   evmConnecting: "正在连接钱包…",
@@ -246,7 +251,10 @@ export const ar: Record<string, string> = {
   registerLink: "إنشاء حساب ←",
 
   // 登录页 — 密码错误
-  loginBadCredentials: "البريد الإلكتروني أو كلمة المرور غير صحيحة",
+  loginBadCredentials:
+    "البريد الإلكتروني أو كلمة المرور غير صحيحة. إذا لم تكن مسجلاً، فأنشئ حسابًا أولاً",
+  restoringSession: "جارٍ استعادة الجلسة",
+  continueToWorkspace: "المتابعة إلى مساحة العمل",
   accountSuspended: "تم إيقاف هذا الحساب. يُرجى التواصل مع الدعم",
 
   // EVM 钱包登录 — 步骤标签
