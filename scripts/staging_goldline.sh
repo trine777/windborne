@@ -216,19 +216,22 @@ if skipped GL-4; then record GL-4 SKIP "GL_SKIP"; else
   fi
   if [ -z "$SKILL_ID" ]; then
     for _ in $(seq 1 15); do
-      SKILLS=$(curl -fsS "$BASE/me/skills" -H "Authorization: Bearer $JWT" || true)
+      SKILLS=$(curl -fsS "$BASE/me/skills" -H "Authorization: Bearer $JWT" \
+        -H 'Accept: application/json' || true)
       SKILL_ID=$(echo "$SKILLS" | python3 -c "import sys,json;d=json.load(sys.stdin);i=d.get('items') or [];print(i[0]['id'] if i else '')" 2>/dev/null)
       [ -n "$SKILL_ID" ] && break
       sleep 2
     done
   fi
   if [ -z "$SKILL_ID" ]; then record GL-4 FAIL "无 owner 技能可探下载面（GL-2 未产出？）"; else
-    DL=$(curl -fsS "$BASE/me/skills/$SKILL_ID/download" -H "Authorization: Bearer $JWT" || true)
+    DL=$(curl -fsS "$BASE/me/skills/$SKILL_ID/download" -H "Authorization: Bearer $JWT" \
+      -H 'Accept: application/json' || true)
     SIGNED=$(echo "$DL" | jqr "['signed_url']")
     if [ -z "$SIGNED" ]; then
       # 202 = 还在 grant 收敛窗口，重试一轮
       sleep 10
-      DL=$(curl -fsS "$BASE/me/skills/$SKILL_ID/download" -H "Authorization: Bearer $JWT" || true)
+      DL=$(curl -fsS "$BASE/me/skills/$SKILL_ID/download" -H "Authorization: Bearer $JWT" \
+        -H 'Accept: application/json' || true)
       SIGNED=$(echo "$DL" | jqr "['signed_url']")
     fi
     if [ -z "$SIGNED" ]; then record GL-4 FAIL "拿不到 signed_url: $(echo "$DL" | head -c 120)"; else
@@ -256,7 +259,8 @@ if skipped GL-5; then record GL-5 SKIP "GL_SKIP"; else
     case "$C" in 403|404) ;; *) ISO_FAIL="$ISO_FAIL forge=$C";; esac
   fi
   if [ -n "${SKILL_ID:-}" ]; then
-    C=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/me/skills/$SKILL_ID/download" -H "Authorization: Bearer $JWT_B")
+    C=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/me/skills/$SKILL_ID/download" \
+      -H "Authorization: Bearer $JWT_B" -H 'Accept: application/json')
     case "$C" in 403|404) ;; *) ISO_FAIL="$ISO_FAIL download=$C";; esac
   fi
   if [ -z "$ISO_FAIL" ]; then record GL-5 PASS "订单/炉次/下载三面 B 户全拒"
