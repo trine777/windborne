@@ -49,17 +49,83 @@ function buildRows(job: ForgeJob): StepRow[] {
   const createdAt = parseAt(job.created_at);
   let prevAt = createdAt;
   let lastStartedConsumed = false;
+  let confirmRowIndex: number | null = null;
+  let confirmBaselineAt: number | null = null;
 
   const steps = job.steps ?? [];
   steps.forEach((s: ForgeStep, i: number) => {
+    const node = typeof s.node === "string" ? s.node : undefined;
     const view = stepNodeView(
-      typeof s.node === "string" ? s.node : undefined,
+      node,
       typeof s.phase === "string" ? s.phase : undefined,
     );
     if (!view) return;
     const { label, brief } = view;
     const at = parseAt(typeof s.at === "string" ? s.at : undefined);
     const isLast = i === steps.length - 1;
+
+    // confirm may run more than once when the backend widens material recall.
+    // That is one logical user-facing scope check, not multiple confirmations.
+    // Fold its retry trace into the original row and hide the material refresh
+    // nested inside it; the raw attempts remain available in backend traces.
+    if (confirmRowIndex !== null && (node === "confirm" || node === "materials")) {
+      const current = rows[confirmRowIndex];
+      if (!current) return;
+
+      if (node === "materials") {
+        if (s.state === "error") {
+          rows[confirmRowIndex] = {
+            ...current,
+            state: "error",
+            clock: stepClock(typeof s.at === "string" ? s.at : undefined),
+            duration:
+              at !== null && confirmBaselineAt !== null
+                ? stepDuration(at - confirmBaselineAt)
+                : null,
+            liveSince: undefined,
+          };
+          if (at !== null) prevAt = at;
+        } else if (isLast && !TERMINAL_STATUSES.has(job.status)) {
+          rows[confirmRowIndex] = {
+            ...current,
+            state: "live",
+            clock: null,
+            duration: null,
+            liveSince: at ?? prevAt ?? Date.now(),
+          };
+          lastStartedConsumed = true;
+        }
+        return;
+      }
+
+      if (s.state === "started") {
+        if (isLast && !TERMINAL_STATUSES.has(job.status)) {
+          rows[confirmRowIndex] = {
+            ...current,
+            state: "live",
+            clock: null,
+            duration: null,
+            liveSince: at ?? prevAt ?? Date.now(),
+          };
+          lastStartedConsumed = true;
+        }
+        return;
+      }
+      if (s.state !== "ok" && s.state !== "error") return;
+      rows[confirmRowIndex] = {
+        ...current,
+        state: s.state,
+        clock: stepClock(typeof s.at === "string" ? s.at : undefined),
+        duration:
+          at !== null && confirmBaselineAt !== null
+            ? stepDuration(at - confirmBaselineAt)
+            : null,
+        liveSince: undefined,
+      };
+      if (at !== null) prevAt = at;
+      return;
+    }
+
     if (s.state === "started") {
       // 真 wire 的进行中步：仅末尾行升级为 live 跳动行，其余跳过（历史噪音）
       if (isLast && !TERMINAL_STATUSES.has(job.status)) {
@@ -86,6 +152,10 @@ function buildRows(job: ForgeJob): StepRow[] {
       duration:
         at !== null && prevAt !== null ? stepDuration(at - prevAt) : null,
     });
+    if (node === "confirm") {
+      confirmRowIndex = rows.length - 1;
+      confirmBaselineAt = prevAt;
+    }
     if (at !== null) prevAt = at;
   });
 

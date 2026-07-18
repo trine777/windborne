@@ -346,7 +346,7 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 
 - **核心元素**：
   - **PhaseTimeline**（`components/forge/PhaseTimeline`）：**六节点**对应 §1.5 映射（K5 单色态射，✅裁决 M1 语义不变）。已完成节点 = `--ws-navy` 实心 + navy hairline 连线；当前节点 = `--ws-accent` 实心 + **opacity 脉动**（辉光体系退役 K4）+ 活跃段 accent hairline 流动连线（全页唯一动效）；未到节点 = `--ws-line` 空心 + line 连线；节点名 mono kicker。phase 取自 `GET /v1/forge/:id` 轮询（2s 起，30s 后退 5s，终态停，FRONTEND_TECH_DESIGN §6）。
-  - **StepLog 步骤流水**（✅R2-4 · nail `interaction_design_orchestrator`，GitHub Actions job steps 模式）：时间轴下方独立流水卡——逐行状态符（✓ navy / ✕ error / ● accent）+ 节点名 + 步间耗时 + mono 时戳；进行中行秒级跳动计时（K4 不破：跳动数字非动画源）；头部右侧总计时（进行中「已进行 mm:ss」跳动 / 终态「共 mm:ss」静止）。细则见 INTERACTION §2.3。
+  - **StepLog 步骤流水**（✅R2-4 · nail `interaction_design_orchestrator`，GitHub Actions job steps 模式）：时间轴下方独立流水卡——逐行状态符（✓ navy / ✕ error / ● accent）+ 节点名 + 步间耗时 + mono 时戳；进行中行秒级跳动计时（K4 不破：跳动数字非动画源）；头部右侧总计时（进行中「已进行 mm:ss」跳动 / 终态「共 mm:ss」静止）。自动补料产生的 `confirm → materials → confirm` 内部重试折叠为一条「确认范围」，不伪装成第二个人机门；「检查需求完整性」只有判定缺信息时才展开澄清面板。细则见 INTERACTION §2.3。
   - **炉次短码复制**：头部炉次号 = 短码按钮（GitHub copy-SHA 模式），点击复制完整 id，「✓ 已复制」2s 反馈。
   - **标签页 title 随状态**：「锻造中… / 已锻成 · 炉次 ab12cd34 · windborne」——挂后台也能感知进度（「可以离开此页」承诺补完）。
   - 当前 phase 文案（enum6 → 展示名映射见 §1.5 表 + 一句进行说明）；`estimated_wait` 有值才显示，无值显示时长预期句。
