@@ -132,6 +132,21 @@ jobs:
              ln -sfn '$APP_BASE/shared/data' '$APP_BASE/releases/$RELEASE_SHA/data'
              ln -sfn '/srv/windborne-backups' '$APP_BASE/releases/$RELEASE_SHA/backups'"
 
+      - name: validate release environment contract
+        env:
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
+          RELEASE_SHA: ${{ steps.ver.outputs.sha }}
+        run: |
+          PROD_FLAGS=""
+          [ "${{ inputs.first_deploy }}" = "true" ] && PROD_FLAGS="--first-deploy"
+          ssh windborne-gcp \
+            "set -euo pipefail
+             cd '$APP_BASE/releases/$RELEASE_SHA'
+             scripts/release_env_check.sh --mode=production --env-file=.env $PROD_FLAGS
+             if [ '${{ inputs.skip_staging }}' != 'true' ]; then
+               scripts/release_env_check.sh --mode=staging --env-file=.env.staging
+             fi"
+
       - name: release on production host
         env:
           APP_BASE: ${{ secrets.PROD_APP_DIR }}

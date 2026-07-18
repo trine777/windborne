@@ -123,6 +123,17 @@ jobs:
              ln -sfn '/srv/windborne-backups' '$APP_BASE/releases/$RELEASE_SHA/backups'
              ln -sfn '$APP_BASE/releases/$RELEASE_SHA' '$APP_BASE/staging-current'"
 
+      - name: validate staging environment contract
+        if: ${{ !inputs.teardown }}
+        env:
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
+          RELEASE_SHA: ${{ steps.ver.outputs.sha }}
+        run: |
+          ssh windborne-gcp \
+            "set -euo pipefail
+             cd '$APP_BASE/releases/$RELEASE_SHA'
+             scripts/release_env_check.sh --mode=staging --env-file=.env.staging"
+
       - name: pre-release on staging (goldline, prod untouched)
         if: ${{ !inputs.teardown }}
         env:

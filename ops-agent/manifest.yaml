@@ -1,0 +1,32 @@
+name: windborne-ops
+version: 0.3.0
+entry: SKILL.md
+agent_context: AGENTS.md
+command: bin/ops
+inventory: inventory/targets.yaml
+active_gcp_profile: inventory/active-gcp.env
+active_gcp_audit: inventory/gcp-instance-20260716-audit.yaml
+release_readiness: inventory/release-readiness-20260718.yaml
+modules:
+  server_selection: modules/server-selection.md
+  google_cloud: modules/google-cloud.md
+  host_bootstrap: modules/host-bootstrap.md
+  deployment: modules/deployment.md
+  backup_recovery: modules/backup-recovery.md
+  observability: modules/observability.md
+canonical_sources:
+  compose:
+    - ../deploy/docker-compose.yml
+    - ../deploy/compose.prod.yml
+    - ../deploy/compose.staging.yml
+  scripts:
+    - ../scripts/ops_context.sh
+    - ../scripts/release.sh
+    - ../scripts/release_env_check.sh
+    - ../scripts/rollback.sh
+    - ../scripts/backup_pg.sh
+    - ../scripts/backup_minio.sh
+    - ../scripts/restore_pg.sh
+  runbooks: ../docs/ops/runbooks
+state_directory: state
+secrets_policy: external_only

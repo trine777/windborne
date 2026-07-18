@@ -43,17 +43,16 @@ GitHub 不可用时全部等价于生产机 SSH 手跑：预发布 `scripts/rele
 
 | 检查 | 命令 | 通过判据 |
 |---|---|---|
-| 工作树干净 | `git -C /Users/trine/windborne status --porcelain` | 输出为空（脏树发布 = tag 与代码不对应；可 `--allow-dirty` 显式越过，记录原因） |
-| `.env` 存在且有 IMAGE_TAG 行 | `grep -q '^IMAGE_TAG=' .env` | exit 0 |
+| 发布源不可变 | `ops-agent/bin/ops release-source <完整 SHA>` | SHA 已经 PR 合入 `origin/main` |
+| 生产环境契约 | `ops-agent/bin/ops env-check [--first-deploy]` | `OPS_RESULT OK`；0600、真实 LLM/微信、邮件、告警、HTTPS 与首发资产均通过 |
+| 预发布环境契约 | `ops-agent/bin/ops staging-env-check` | `OPS_RESULT OK`；真实 LLM 与官方微信七键通过，不允许 mock/test price |
 | 生产栈在跑 | `docker compose --env-file .env -f deploy/docker-compose.yml ps --status running -q` | 输出非空（首次部署用 `--first-deploy` 越过） |
 | ci 绿 | release.sh 步骤 1 内置 `make ci` | exit 0 |
-| secret 文件权限正确 | `test "$(stat -c '%a %U:%G' /home/ops/windborne/.env)" = "600 ops:ops"` | exit 0；若非生产机路径，先切到 production_launch §2 修正 |
 | 真实 secret 未入仓 | `git status --porcelain -- .env .env.example && git diff -- .env.example` | `.env` 不应被 Git 跟踪；`.env.example` 只允许键名/空值/注释，不得有真实 token/key/私钥 |
-| 发布前凭证清单复核 | `grep -nE '^(WECHATPAY_|BTCPAY_|SMTP_|DISCORD_WEBHOOK_URL|BSC_)' .env \| sed 's/=.*/=<redacted>/'` | 只做 presence 复核，不把值复制到日志/issue/PR；未取得的通道保持休眠，不填假值 |
 
-**secret 闸（硬规则）**：发布只移动代码和镜像 tag，不把真实 secret 写入 Git、`.env.example`、PR 描述、GitHub workflow 日志或数据库普通表。若 `git diff` 中出现真实 `WECHATPAY_*`、`BTCPAY_*`、`SMTP_PASS`、`DISCORD_WEBHOOK_URL`、`BSC_*` 地址私钥/密钥材料，立即停止发布，先移回生产机 `/home/ops/windborne/.env` 并重跑 secret scan。
+**secret 闸（硬规则）**：发布只移动代码和镜像 tag，不把真实 secret 写入 Git、`.env.example`、PR 描述、GitHub workflow 日志或数据库普通表。若 `git diff` 中出现真实 `WECHATPAY_*`、`BTCPAY_*`、`SMTP_PASS`、`DISCORD_WEBHOOK_URL`、`BSC_*` 地址私钥/密钥材料，立即停止发布，先移回生产机 `/srv/windborne/shared/.env` 并重跑 secret scan。
 
-当前 CD 不负责把 `ENV` 强切到 `prod`；支付、邮件、告警、BSC 等通道按 production_launch §2.1 在凭证齐备后逐个启用。
+CD 不替操作者生成或复制 secret，但会在构建前强制生产 `ENV=prod`、真实 DeepSeek、官方微信七键、SMTP 与 Discord；BTCPay/BSC 维持显式 `false` 暂停。任一不满足即无副作用退出。
 
 ## Steps（release.sh 内部序，OPS_STEP 名一致）
 

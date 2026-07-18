@@ -11,6 +11,17 @@ permissions:
   contents: read
 
 jobs:
+  release_contract:
+    name: release environment contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: shell syntax and contract cases
+        run: |
+          bash -n scripts/release_env_check.sh scripts/release_env_check_test.sh ops-agent/bin/ops
+          scripts/release_env_check_test.sh
+
   go:
     name: go build/vet/test
     runs-on: ubuntu-latest
