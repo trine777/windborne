@@ -38,7 +38,7 @@ func TestTheorySemanticLintReportsA2A3A5Together(t *testing.T) {
 		t.Fatal("invalid chain unexpectedly passed")
 	}
 	critique := got.Critique()
-	for _, want := range []string{"A2", "A3", "A5", "terminal sink", "final output"} {
+	for _, want := range []string{"A2", "A3", "A5", "terminal sink", "final output", "insert a separate state-changing 變 bridge", "A3 chain remains continuous"} {
 		if !strings.Contains(critique, want) {
 			t.Fatalf("critique missing %q: %s", want, critique)
 		}

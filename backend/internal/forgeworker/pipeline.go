@@ -585,7 +585,7 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		// interactive channel, so escalate degrades to abort. Surface the
 		// last rejection critique (forge_order_loop_spec §A-2) so the owner sees
 		// why the forge was rejected, not a bare "needs manual arbitration".
-		r.failDetail = clip(strings.TrimSpace(critique), 800)
+		r.failDetail = clip(latestCritique(critiqueHistory, critique), 800)
 		escalateSummary := map[string]any{"resolution": "abort", "reason": escalateReason}
 		if r.failDetail != "" {
 			escalateSummary["last_critique"] = r.failDetail
@@ -662,6 +662,13 @@ func appendCritiqueHistory(history []string, critique string) []string {
 		}
 	}
 	return append(history, trimmed)
+}
+
+func latestCritique(history []string, fallback string) string {
+	if len(history) > 0 {
+		return strings.TrimSpace(history[len(history)-1])
+	}
+	return strings.TrimSpace(fallback)
 }
 
 func critiqueFingerprint(critique string) string {
