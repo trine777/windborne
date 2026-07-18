@@ -114,6 +114,62 @@ describe("R2-4 StepLog 步骤流水", () => {
     expect(screen.getByText(en.forge.stepMaterialsBrief)).toBeTruthy();
   });
 
+  it("自动补料重试折叠为一次用户可见的范围确认", () => {
+    const job: ForgeJob = {
+      id: "j8",
+      status: "forging",
+      phase: "forging",
+      created_at: T0,
+      steps: [
+        { node: "wind", state: "ok", at: at(5) },
+        { node: "materials", state: "ok", at: at(9) },
+        { node: "clarify", state: "ok", at: at(14) },
+        { node: "confirm", state: "ok", at: at(30) },
+        // confirm 判料不足后的内部自动补料 + 重判，不是第二个人机确认门。
+        { node: "materials", state: "ok", at: at(35) },
+        { node: "confirm", state: "ok", at: at(50) },
+        { node: "reserve", state: "ok", at: at(51) },
+        { node: "fire", state: "started", at: at(52) },
+      ],
+    };
+    const { container } = renderL(<StepLog job={job} />);
+    const labels = Array.from(container.querySelectorAll("li")).map(
+      (li) => li.querySelector("span.truncate")?.textContent ?? "",
+    );
+
+    expect(
+      labels.filter((label) => label.startsWith(en.forge.stepMaterialsLabel)),
+    ).toHaveLength(1);
+    expect(
+      labels.filter((label) => label.startsWith(en.forge.stepConfirmLabel)),
+    ).toHaveLength(1);
+    // 单一确认行覆盖从首次进入确认到最终放行的整个内部调整耗时：50s - 14s。
+    expect(screen.getByText("36s")).toBeTruthy();
+  });
+
+  it("自动补料后的再次确认进行中仍复用同一 live 行", () => {
+    const job: ForgeJob = {
+      id: "j9",
+      status: "forging",
+      phase: "clarifying",
+      created_at: T0,
+      steps: [
+        { node: "materials", state: "ok", at: at(9) },
+        { node: "clarify", state: "ok", at: at(14) },
+        { node: "confirm", state: "ok", at: at(30) },
+        { node: "materials", state: "ok", at: at(35) },
+        { node: "confirm", state: "started", at: at(36) },
+      ],
+    };
+    const { container } = renderL(<StepLog job={job} />);
+    const confirmRows = Array.from(container.querySelectorAll("li")).filter((li) =>
+      li.textContent?.includes(en.forge.stepConfirmLabel),
+    );
+
+    expect(confirmRows).toHaveLength(1);
+    expect(confirmRows[0]?.textContent).toContain(en.forge.stepStateLive);
+  });
+
   it("未知 node/phase 跳过（M7）；steps 空且无 created_at → null", () => {
     const job: ForgeJob = {
       id: "j5",

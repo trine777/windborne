@@ -320,6 +320,7 @@ pending ──▶ queued ──▶ forging[clarifying → forging → auditing �
 
 - `steps[]` 不再是节点下挂裸文本行，升级为时间轴下方独立流水卡（hairline 边框 + 行分隔）。
 - 每行 = 状态符（`ok`→`✓` navy / `error`→`✕` error / 进行中→`●` accent）+ 节点中文 label（timeline.ts 单源映射，未知 node/phase 行跳过——M7 同律）+ mono 本地时戳 `HH:mm:ss` + **步间耗时**（`steps[i].at - steps[i-1].at`，首行基准 = `created_at`；紧凑形 `42s`/`3m12s`/`1h02m`，工具 `stepDuration` 单源）。
+- `confirm` 因缺料触发自动扩大检索时，后台会产生 `confirm → materials → confirm` 内循环；StepLog 将其折叠为**一条**「确认范围」逻辑行（最终状态/总耗时），并隐藏嵌套补料 trace，避免让用户误以为存在两个人机确认门。原始尝试仍保留在后端 trace。`clarify` 的常态文案为「检查需求完整性 / 无关键信息缺失时自动继续」；只有 `pending_clarify` 存在时才出现澄清问答面板。
 - 进行中行：wire 末尾 `state=started` 行升级为 live 行；wire 未给则按 `activeNodeIndex` 合成（label = 节点 activeText）。live 行 = accent 实心点 + **秒级跳动计时**（`elapsedClock`，起点 = 上一步 `at` ?? `created_at`）。**K4 动效纪律不破**：跳动数字非动画源，页面唯一动画源仍是 PhaseTimeline 脉动/流动。
 - 头部右侧总计时：进行中 = `已进行 mm:ss`（now − `created_at` 跳动）；终态 = `共 mm:ss`（末步 at − `created_at` 静止）；`created_at` 缺失（旧 mock 历史兜底）→ 不显示。
 - `ForgeJob.created_at`（JobView wire 实有）补入前端类型，为计时基准。
