@@ -248,6 +248,7 @@ func TestCreateOrderRejectsCustomAmountOnNailPack(t *testing.T) {
 func TestCreateOrderNailPackTestPriceOverride(t *testing.T) {
 	svc, _ := newTestService(t, &fakePayments{})
 	// Test hook: charge the nail pack ¥5 for an end-to-end payment walkthrough.
+	t.Setenv("ENV", "dev")
 	t.Setenv("PAYMENT_TEST_NAILPACK_PRICE_RMB", "5.00")
 	order, err := svc.CreateOrder(context.Background(), CreateOrderInput{
 		AccountID: "acct-1",
@@ -266,6 +267,31 @@ func TestCreateOrderNailPackTestPriceOverride(t *testing.T) {
 	// Grant is unaffected: the snapshot keeps the full ¥5000 nail pack product.
 	if order.Snapshot.Price != "5000.00" {
 		t.Fatalf("snapshot price = %q, want 5000.00 (grant unchanged)", order.Snapshot.Price)
+	}
+}
+
+func TestCreateOrderNailPackTestPriceOverrideFailsClosedOutsideDev(t *testing.T) {
+	for _, env := range []string{"prod", "", "production"} {
+		t.Run("env="+env, func(t *testing.T) {
+			svc, _ := newTestService(t, &fakePayments{})
+			t.Setenv("ENV", env)
+			t.Setenv("PAYMENT_TEST_NAILPACK_PRICE_RMB", "5.00")
+
+			order, err := svc.CreateOrder(context.Background(), CreateOrderInput{
+				AccountID: "acct-1",
+				ProductID: SeedNailPackID,
+				Provider:  domain.ProviderWechatVMQ,
+			})
+			if err != nil {
+				t.Fatalf("CreateOrder: %v", err)
+			}
+			if order.Amount != "5000.00" {
+				t.Fatalf("order.Amount = %q, want 5000.00 outside dev", order.Amount)
+			}
+			if order.PayInfo == nil || order.PayInfo.PayAmount != "5000.00" {
+				t.Fatalf("pay_info = %#v, want pay_amount 5000.00 outside dev", order.PayInfo)
+			}
+		})
 	}
 }
 

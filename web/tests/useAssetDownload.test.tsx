@@ -125,11 +125,18 @@ describe("C4 useAssetDownload 七态状态机", () => {
   });
 
   it("410 AssetGone → gone（终态，重入仍可走 trigger 重置）", async () => {
-    queue = [{ status: 410, code: "AssetGone" }];
+    queue = [{ status: 410, code: "AssetGone" }, { status: 200 }];
     const { result } = renderHook(() => useAssetDownload("asset_d"), { wrapper });
     act(() => result.current.trigger());
     await flush();
     expect(result.current.state).toEqual({ phase: "gone" });
+
+    // Support may restore the object after the terminal 410. Manual retry
+    // must re-enter the request path without requiring a page reload.
+    act(() => result.current.trigger());
+    await flush();
+    expect(result.current.state.phase).toBe("done");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("503 ObjectStoreUnavailable → unavailable 退避 → 200 done", async () => {

@@ -127,8 +127,11 @@ func (s *Service) CreateOrder(ctx context.Context, input CreateOrderInput) (doma
 	// for an end-to-end payment walkthrough without touching the catalogue
 	// price or the grant (Snapshot keeps the full product, so the buyer still
 	// receives the real pack). Inert unless PAYMENT_TEST_NAILPACK_PRICE_RMB is
-	// set (e.g. "5.00"); unset = real ¥5000 price. Only the nail_pack SKU.
-	if product.Kind == domain.ProductKindNailPack {
+	// set (e.g. "5.00"); unset = real ¥5000 price. Only the nail_pack SKU,
+	// and only in the explicit dev environment. Unknown or misspelled
+	// environments fail closed at the catalogue price.
+	if product.Kind == domain.ProductKindNailPack &&
+		strings.EqualFold(strings.TrimSpace(os.Getenv("ENV")), "dev") {
 		if tp := strings.TrimSpace(os.Getenv("PAYMENT_TEST_NAILPACK_PRICE_RMB")); tp != "" {
 			amount = domain.NormalizeAmount(tp)
 		}
