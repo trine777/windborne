@@ -121,4 +121,13 @@ fi
 rm -f .env.staging
 echo "ok - staging-only does not require production env"
 
+# The staging Discord hook is optional. An empty value must render a valid
+# no-op Alertmanager config instead of leaving an empty webhook_url and
+# crash-looping the observability container during the release gate.
+grep -Fq 'if [ -n "$$STAGING_DISCORD_WEBHOOK_URL" ]; then' deploy/compose.staging.yml \
+  || { echo "not ok - staging alertmanager has no empty-hook guard"; exit 1; }
+grep -Fq "receiver: noop" deploy/compose.staging.yml \
+  || { echo "not ok - staging alertmanager has no empty-hook fallback"; exit 1; }
+echo "ok - staging alertmanager tolerates an unset Discord hook"
+
 echo "OPS_RESULT OK release-env-check-tests"
