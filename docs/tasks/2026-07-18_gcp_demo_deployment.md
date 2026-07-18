@@ -17,7 +17,8 @@
 - [x] GitHub Actions 改为 OIDC/WIF 鉴权，经 IAP 隧道发布到 GCP。
 - [x] 采用 `/srv/windborne/releases/<commit>` + `current` 的不可变 release 布局。
 - [x] 修复 staging goldline 的邮箱验证码注册流程。
-- [ ] 将 GitHub `production` Environment variables/secrets 切换为 GCP。
+- [x] 将 GitHub `production` Environment variables/secrets 切换为 GCP。
+- [ ] 运行 `平台链路验收 (GCP IAP)` 并取得 `PLATFORM_CONNECTIVITY_OK`。
 - [ ] 从不可变远端 commit 部署 staging 并跑通 goldline。
 - [ ] 生成全新的 Demo secrets；不得复用旧 Vultr 运行态数据。
 - [ ] 配置 Cloudflare 80/443 回源规则；继续禁止公网 SSH。
