@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"; rm -f .env.staging' EXIT
 checker="$PWD/scripts/release_env_check.sh"
 deepseek_fixture="sk-$(printf '%020d' 0)"
 
@@ -98,5 +98,27 @@ expect_ok "first deploy archive" "$checker" --mode=production --env-file="$tmp/f
 
 sed 's/^NAIL_PACK_SHA256=.*/NAIL_PACK_SHA256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/' "$tmp/first" >"$tmp/mismatch"; chmod 600 "$tmp/mismatch"
 expect_fail "first deploy SHA mismatch" 'source_sha_mismatch' "$checker" --mode=production --env-file="$tmp/mismatch" --first-deploy
+
+# A greenfield host has no production .env yet. Staging-only must pass its own
+# environment preconditions and reach build without consulting production.
+[ ! -e .env.staging ] || { echo "not ok - test requires no existing .env.staging"; exit 1; }
+cp "$tmp/staging-loopback" .env.staging
+chmod 600 .env.staging
+mkdir "$tmp/fakebin"
+cat >"$tmp/fakebin/make" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$tmp/fakebin/make"
+if PATH="$tmp/fakebin:$PATH" scripts/release.sh candidate --staging-only --skip-ci --allow-dirty >"$tmp/release-out" 2>&1; then
+  echo "not ok - staging-only fake build unexpectedly passed"; exit 1
+fi
+grep -q 'OPS_STEP build FAIL' "$tmp/release-out" \
+  || { echo "not ok - staging-only did not reach build"; cat "$tmp/release-out"; exit 1; }
+if grep -q '.env missing IMAGE_TAG' "$tmp/release-out"; then
+  echo "not ok - staging-only consulted production env"; exit 1
+fi
+rm -f .env.staging
+echo "ok - staging-only does not require production env"
 
 echo "OPS_RESULT OK release-env-check-tests"
