@@ -44,6 +44,7 @@ function RegisterInner() {
 
   const { register, handleSubmit, formState, getValues } = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
+    defaultValues: { accept_terms: false },
   });
 
   useEffect(() => {
@@ -162,7 +163,7 @@ function RegisterInner() {
           />
           {formState.errors.provider_uid ? (
             <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-              {formState.errors.provider_uid.message}
+              {t(formState.errors.provider_uid.message ?? "")}
             </p>
           ) : null}
           <label htmlFor="reg_credential" className="text-xs text-[var(--ws-ink-soft)]">
@@ -177,7 +178,7 @@ function RegisterInner() {
           />
           {formState.errors.credential ? (
             <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-              {formState.errors.credential.message}
+              {t(formState.errors.credential.message ?? "")}
             </p>
           ) : null}
           <label htmlFor="reg_confirm" className="text-xs text-[var(--ws-ink-soft)]">
@@ -192,7 +193,7 @@ function RegisterInner() {
           />
           {formState.errors.confirm ? (
             <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-              {formState.errors.confirm.message}
+              {t(formState.errors.confirm.message ?? "")}
             </p>
           ) : null}
           <div className="mt-1 grid gap-2 sm:grid-cols-[1fr_auto]">
@@ -226,7 +227,7 @@ function RegisterInner() {
           </div>
           {formState.errors.email_verification_code ? (
             <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-              {formState.errors.email_verification_code.message}
+              {t(formState.errors.email_verification_code.message ?? "")}
             </p>
           ) : null}
           {sentHint ? (
@@ -238,6 +239,28 @@ function RegisterInner() {
               {t("auth.emailVerifyHint")}
             </p>
           )}
+          <label className="flex min-h-11 items-start gap-2 text-xs leading-5 text-[var(--ws-ink-soft)]">
+            <input
+              type="checkbox"
+              className="mt-1 h-4 w-4 shrink-0"
+              {...register("accept_terms")}
+            />
+            <span>
+              {t("auth.acceptTermsPre")}{" "}
+              <Link href="/legal#terms" target="_blank" className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
+                {t("legal.termsLink")}
+              </Link>
+              {t("auth.acceptTermsJoin")}
+              <Link href="/legal#privacy" target="_blank" className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
+                {t("legal.privacyLink")}
+              </Link>
+            </span>
+          </label>
+          {formState.errors.accept_terms ? (
+            <p className="text-xs" style={{ color: "var(--ws-error)" }}>
+              {t(formState.errors.accept_terms.message ?? "")}
+            </p>
+          ) : null}
           <Button
             type="submit"
             variant="primary"

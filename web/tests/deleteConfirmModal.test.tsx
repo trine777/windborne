@@ -1,6 +1,6 @@
 /**
  * DeleteConfirmModal「输入删除确认」摩擦设计 + 软删端点（决策1/2）。
- * - 确认按钮在 input ≠「删除」时禁用，精确等于「删除」后启用、可触发 onConfirm。
+ * - 确认按钮按当前语言的确认词解锁。
  * - deleteSkill / removeLibraryAsset 命中正确端点（DELETE，204→void），并从内存 store 移除。
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import { setupServer } from "msw/node";
 import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
-import { en } from "@/lib/i18n/dictionaries";
+import { ar, en } from "@/lib/i18n/dictionaries";
 import { renderL } from "./i18nRender";
 import { handlers } from "@/mocks/handlers";
 import { resetScenario } from "@/mocks/scenarios";
@@ -22,7 +22,7 @@ import { removeLibraryAsset, listLibrary } from "@/lib/api/endpoints/assets";
 describe("DeleteConfirmModal 输入删除确认", () => {
   afterEach(() => cleanup());
 
-  it("input 非「删除」时确认按钮禁用，等于「删除」后可确认", () => {
+  it("input 不匹配当前语言确认词时禁用，匹配后可确认", () => {
     const onConfirm = vi.fn();
     renderL(
       <DeleteConfirmModal
@@ -40,9 +40,9 @@ describe("DeleteConfirmModal 输入删除确认", () => {
     // 初始空输入 → 禁用
     expect(confirm.disabled).toBe(true);
 
-    // 输入框 aria-label 来自字典；confirmWord 默认仍是中文「删除」
+    // 输入框 aria-label 与确认词均随当前英语 locale 本地化。
     const input = screen.getByLabelText(
-      en.misc.deleteConfirmTypeAria.replace("{word}", "删除"),
+      en.misc.deleteConfirmTypeAria.replace("{word}", en.misc.deleteConfirmWord),
     );
     // 错字 → 仍禁用
     fireEvent.change(input, { target: { value: "删" } });
@@ -50,15 +50,15 @@ describe("DeleteConfirmModal 输入删除确认", () => {
     fireEvent.change(input, { target: { value: "删除技能" } });
     expect(confirm.disabled).toBe(true);
 
-    // 精确「删除」（含前后空格 trim 后相等）→ 启用
-    fireEvent.change(input, { target: { value: " 删除 " } });
+    // 精确输入本地化确认词（含前后空格 trim 后相等）→ 启用
+    fireEvent.change(input, { target: { value: ` ${en.misc.deleteConfirmWord} ` } });
     expect(confirm.disabled).toBe(false);
 
     fireEvent.click(confirm);
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it("input 非「删除」时点击确认不触发 onConfirm（提交也被门禁拦住）", () => {
+  it("input 不匹配当前语言确认词时不触发 onConfirm", () => {
     const onConfirm = vi.fn();
     renderL(
       <DeleteConfirmModal
@@ -69,12 +69,33 @@ describe("DeleteConfirmModal 输入删除确认", () => {
       />,
     );
     const input = screen.getByLabelText(
-      en.misc.deleteConfirmTypeAria.replace("{word}", "删除"),
+      en.misc.deleteConfirmTypeAria.replace("{word}", en.misc.deleteConfirmWord),
     );
     fireEvent.change(input, { target: { value: "xxx" } });
     // 直接提交表单（回车）也不应触发
     fireEvent.submit(input.closest("form")!);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("阿拉伯语使用本地化确认词解锁", () => {
+    const onConfirm = vi.fn();
+    renderL(
+      <DeleteConfirmModal
+        title="حذف المهارة"
+        itemLabel="محلل"
+        onConfirm={onConfirm}
+        onClose={() => {}}
+      />,
+      "ar",
+    );
+    const input = screen.getByLabelText(
+      ar.misc.deleteConfirmTypeAria.replace("{word}", ar.misc.deleteConfirmWord),
+    );
+    fireEvent.change(input, { target: { value: ar.misc.deleteConfirmWord } });
+    fireEvent.click(
+      screen.getByRole("button", { name: ar.misc.deleteConfirmButton }),
+    );
+    expect(onConfirm).toHaveBeenCalledOnce();
   });
 
   it("付费资产 warning 文案展示", () => {

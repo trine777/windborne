@@ -56,20 +56,20 @@ function shortSha(sha: string): string {
   return sha.length > 20 ? `${sha.slice(0, 12)}…${sha.slice(-6)}` : sha;
 }
 
-function setupCommand(p: McpReleasePlatform | null): string {
+function setupCommand(t: (key: string) => string, p: McpReleasePlatform | null): string {
   const name = p?.filename ?? "windborne-mcp_<os>_<arch>";
   if (p?.os === "windows") {
     return [
-      "# Windows：把下载的 .exe 放到固定目录，例如",
+      t("me.dlSetupWindowsMove"),
       "#   C:\\Users\\you\\bin\\windborne-mcp.exe",
-      "# 然后在下面 mcp.json 的 command 字段填它的绝对路径。",
+      t("me.dlSetupWindowsCommand"),
     ].join("\n");
   }
   return [
     `chmod +x ~/Downloads/${name}`,
-    "# macOS 首次运行被 Gatekeeper 拦截时，去掉隔离属性：",
+    t("me.dlSetupMacGatekeeper"),
     `xattr -d com.apple.quarantine ~/Downloads/${name} 2>/dev/null || true`,
-    "# 建议移到固定路径，mcp.json 的 command 填它的绝对路径：",
+    t("me.dlSetupMoveFixed"),
     `mkdir -p ~/bin && mv ~/Downloads/${name} ~/bin/windborne-mcp`,
   ].join("\n");
 }
@@ -219,7 +219,7 @@ export function DownloadPanel() {
           <span className="ws-mono">command</span>
           {t("me.dlSetupHintAfter")}
         </p>
-        <CopyBlock code={setupCommand(recommended)} label={t("me.dlSetupLabel")} language="bash" />
+        <CopyBlock code={setupCommand(t, recommended)} label={t("me.dlSetupLabel")} language="bash" />
       </div>
     </div>
   );

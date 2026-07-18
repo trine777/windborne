@@ -1,6 +1,6 @@
 /**
- * 链上钱包卡（/me/wallet）：EIP-1193 钱包（MetaMask / 币安 Web3 钱包）
- * 连接 + 签名绑定地址到当前账号。绑定后该地址可在登录页直接钱包签名登录。
+ * 钱包签名登录设置（/me/settings）：EIP-1193 钱包（MetaMask / OKX Wallet）
+ * 连接 + 签名绑定地址到当前账号。只用于认证，不提供付款、充值或收款。
  *
  * 时序（与登录页钱包 tab 同族,INTERACTION §1.3）：
  * 发现 provider →（多枚时选择）→ eth_requestAccounts → challenge →
@@ -141,7 +141,7 @@ export function OnchainWalletCard() {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={w.icon} alt="" className="h-4 w-4" />
                 ) : null}
-                {w.name}
+                {t(w.name)}
               </button>
             ))}
           </div>

@@ -30,7 +30,7 @@ import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { Modal } from "@/components/ui/Modal";
 import { ListSkeleton } from "@/components/ui/Skeleton";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 /** t 函数类型（传入 ownerButton 取按钮态文案） */
 type TFn = (path: string, vars?: Record<string, string | number>) => string;
@@ -125,6 +125,7 @@ function ownerButton(state: OwnerDownloadState, t: TFn): {
 
 function SkillRow({ skill }: { skill: Skill }) {
   const t = useT();
+  const { locale } = useLocale();
   const { state, trigger } = useOwnerSkillDownload(skill.id);
   const btn = ownerButton(state, t);
   const [renaming, setRenaming] = React.useState(false);
@@ -152,7 +153,7 @@ function SkillRow({ skill }: { skill: Skill }) {
           </span>
         </span>
         <span className="text-xs text-[var(--ws-ink-faint)]">
-          {t("me.skillsForgedAt", { date: formatDate(skill.created_at) })}
+          {t("me.skillsForgedAt", { date: formatDate(skill.created_at, locale) })}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-2">

@@ -26,12 +26,14 @@ import {
   RECHARGE_MIN_YUAN,
   RECHARGE_MAX_YUAN,
   RECHARGE_DISCOUNT_LADDER,
+  rechargeDiscountLabelKey,
 } from "@/lib/catalog";
 import {
   creditsToYuan,
   formatCredits,
   formatDateTime,
   formatDelta,
+  formatDeltaYuan,
   ledgerReasonText,
   truncateRef,
 } from "@/lib/format";
@@ -58,7 +60,7 @@ function validateAmount(raw: string): {
   if (n > RECHARGE_MAX_YUAN)
     return {
       errorKey: "me.walletAmountErrMax",
-      errorVars: { max: RECHARGE_MAX_YUAN.toLocaleString("en-US") },
+      errorVars: { max: RECHARGE_MAX_YUAN },
     };
   return { value: t };
 }
@@ -77,11 +79,11 @@ import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
-import { OnchainWalletCard } from "@/components/wallet/OnchainWalletCard";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 export default function WalletPage() {
   const t = useT();
+  const { locale } = useLocale();
   const router = useRouter();
   const qc = useQueryClient();
   const [amount, setAmount] = useState("");
@@ -154,7 +156,7 @@ export default function WalletPage() {
     <div className="ws-fade-up flex flex-col gap-8">
       <h1 className="text-2xl">{t("me.walletTitle")}</h1>
 
-      {/* 余额卡：主数 = available 等宽大数；reserved 次要 + tooltip */}
+      {/* 余额卡：人民币为主数；credits 仅作为可核对的辅助记账单位。 */}
       <Card>
         {wallet.isLoading ? (
           <Skeleton className="h-10 w-48" />
@@ -162,18 +164,21 @@ export default function WalletPage() {
           <div className="flex flex-wrap items-baseline gap-6">
             <div>
               <span className="text-sm text-[var(--ws-ink-soft)]">{t("me.walletAvailable")} </span>
-              <span className="ws-mono text-[32px] leading-[1.2]">
-                {formatCredits(wallet.data.available)}
+              <span
+                className="ws-mono text-[32px] leading-[1.2]"
+                title={formatCredits(wallet.data.available, locale)}
+              >
+                {creditsToYuan(wallet.data.available)}
               </span>
               <p className="mt-1 text-xs text-[var(--ws-ink-faint)]">
-                ≈ {creditsToYuan(wallet.data.available)}
+                {t("me.walletInternalCredits", { credits: formatCredits(wallet.data.available, locale) })}
               </p>
             </div>
             <span
               className="text-sm text-[var(--ws-ink-soft)]"
               title={t("me.walletReservedHint")}
             >
-              {t("me.walletReserved")} <span className="ws-mono">{formatCredits(wallet.data.reserved)}</span>
+              {t("me.walletReserved")} <span className="ws-mono">{creditsToYuan(wallet.data.reserved)}</span>
             </span>
             {wallet.data.free_forge_quota > 0 ? (
               <Chip tone="info">{t("me.walletFreeForge", { n: wallet.data.free_forge_quota })}</Chip>
@@ -234,10 +239,12 @@ export default function WalletPage() {
             <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
               <span>
                 <span className="text-sm text-[var(--ws-ink-soft)]">{t("me.walletCredited")} </span>
-                <span className="ws-mono text-xl">{formatCredits(quote.credits)}</span>
+                <span className="ws-mono text-xl" title={formatCredits(quote.credits, locale)}>
+                  {creditsToYuan(quote.credits)}
+                </span>
               </span>
               <span className="text-sm text-[var(--ws-ink-soft)]">
-                {t("me.walletDiscount")} <span className="text-[var(--ws-ink)]">{quote.discount_label}</span>
+                {t("me.walletDiscount")} <span className="text-[var(--ws-ink)]">{t(rechargeDiscountLabelKey(quote.discount_label))}</span>
               </span>
               <span className="text-sm text-[var(--ws-ink-soft)]">
                 {t("me.walletForgeTimes", { n: quote.forge_times })}
@@ -297,9 +304,6 @@ export default function WalletPage() {
         </div>
       </section>
 
-      {/* 链上钱包（MetaMask / 币安 Web3 钱包连接 + 地址绑定） */}
-      <OnchainWalletCard />
-
       {/* 流水（账本词系；金额中性色 + 等宽右对齐） */}
       <section>
         <h2 className="mb-3 text-lg">{t("me.walletLedgerTitle")}</h2>
@@ -325,8 +329,11 @@ export default function WalletPage() {
                 key={`${e.ref_no}-${i}`}
                 className="flex items-center gap-4 border-b border-[var(--ws-line)] px-4 py-2.5 text-sm last:border-b-0"
               >
-                <span className="ws-mono w-24 shrink-0 text-end">
-                  {formatDelta(e.delta)}
+                <span
+                  className="ws-mono w-24 shrink-0 text-end"
+                  title={formatDelta(e.delta, locale)}
+                >
+                  {formatDeltaYuan(e.delta)}
                 </span>
                 <span className="w-24 shrink-0 text-[var(--ws-ink-soft)]">
                   {t(ledgerReasonText(e.reason))}
@@ -335,7 +342,7 @@ export default function WalletPage() {
                   {truncateRef(e.ref_no)}
                 </span>
                 <span className="ws-mono shrink-0 text-xs text-[var(--ws-ink-faint)]">
-                  {formatDateTime(e.at)}
+                  {formatDateTime(e.at, locale)}
                 </span>
               </div>
             ))}

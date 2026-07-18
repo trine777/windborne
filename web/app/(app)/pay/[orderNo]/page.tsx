@@ -11,7 +11,6 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
 import { useT } from "@/lib/i18n/provider";
 import { getOrder } from "@/lib/api/endpoints/orders";
 import { ApiError } from "@/lib/api/client";
@@ -22,10 +21,10 @@ import { onOrderExpired, onOrderFulfilled } from "@/lib/query/invalidation";
 import { NAIL_PACK_PRODUCT_ID } from "@/lib/catalog";
 import { SITE_CONTACT_MAILTO } from "@/lib/site";
 import { QrPanel } from "@/components/pay/QrPanel";
-import { BscPayPanel } from "@/components/pay/BscPayPanel";
 import { AmountNotice } from "@/components/pay/AmountNotice";
+import { LegalLinks } from "@/components/LegalLinks";
 import { CountdownTimer } from "@/components/ui/CountdownTimer";
-import { Button, buttonClasses } from "@/components/ui/Button";
+import { buttonClasses } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 
 const PAID_CAP_MS = 600_000; // paid 起 10min 封顶（§3.2）
@@ -190,8 +189,11 @@ export default function PayPage() {
   }
 
   const payInfo = order.pay_info;
-  const isBsc = payInfo?.chain === "bsc"; // usdt_bsc 自建轨:地址直收
-  const isUsdt = Boolean(payInfo?.checkout_link); // usdt_btcpay 轨:托管收银台
+  // 历史链上订单只读兼容：链上收款已退役，不能继续暴露不可逆的转账入口。
+  // checkout_link 在当前 wire 中只属于旧 BTCPay 轨；未来如增加人民币跳转型渠道，
+  // 必须先给 pay_info 增加 method_id 判别字段，不能复用此启发式。
+  const isLegacyOnchain =
+    payInfo?.chain === "bsc" || Boolean(payInfo?.checkout_link);
   const isPaid = order.status === "paid";
 
   return (
@@ -210,40 +212,20 @@ export default function PayPage() {
 
       {/* 支付面板：paid 后收起（§3.2） */}
       {!isPaid && payInfo ? (
-        isBsc ? (
-          <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
-            <AmountNotice payInfo={payInfo} listAmount={order.amount} currency="USDT" />
-            <BscPayPanel payInfo={payInfo} masked={masked} />
-          </div>
-        ) : isUsdt ? (
-          <div className="relative flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
-            <AmountNotice payInfo={payInfo} listAmount={order.amount} currency="USDT" />
-            <Button
-              variant="primary"
-              disabled={masked}
-              onClick={() =>
-                window.open(payInfo.checkout_link, "_blank", "noopener")
-              }
+        isLegacyOnchain ? (
+          <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-warning)] bg-[var(--ws-paper-2)] p-6">
+            <div>
+              <h1 className="text-lg">{t("catalog.legacyPaymentRetiredTitle")}</h1>
+              <p className="mt-2 text-sm leading-6 text-[var(--ws-ink-soft)]">
+                {t("catalog.legacyPaymentRetiredBody")}
+              </p>
+            </div>
+            <Link
+              href={kind === "nail_pack" ? `/buy/${NAIL_PACK_PRODUCT_ID}` : "/me/wallet"}
+              className={buttonClasses("primary")}
             >
-              {t("catalog.goPayBtcpay")}
-              <ExternalLink size={14} aria-hidden />
-            </Button>
-            <p className="text-center text-xs text-[var(--ws-ink-soft)]">
-              {t("catalog.btcpayNote")}
-            </p>
-            {masked ? (
-              <div className="absolute inset-0 flex items-center justify-center rounded-[var(--ws-radius-md)] bg-[var(--ws-paper)]/90 p-4">
-                <p className="text-center text-sm text-[var(--ws-ink-soft)]">
-                  {t("catalog.payWindowEnded")}
-                  <a
-                    href={SITE_CONTACT_MAILTO}
-                    className="text-[var(--ws-accent)] underline hover:text-[var(--ws-accent-d)]"
-                  >
-                    {t("catalog.contactOwnerShort")}
-                  </a>
-                </p>
-              </div>
-            ) : null}
+              {t("catalog.legacyPaymentRetiredCta")}
+            </Link>
           </div>
         ) : (
           <div className="flex flex-col gap-4 rounded-[var(--ws-radius-md)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] p-6">
@@ -286,6 +268,7 @@ export default function PayPage() {
           <span className="text-[var(--ws-ink-soft)]">{t("catalog.waitingPayment")}</span>
         )}
       </div>
+      <LegalLinks className="text-xs text-[var(--ws-ink-faint)]" />
     </div>
   );
 }

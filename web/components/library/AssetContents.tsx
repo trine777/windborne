@@ -13,10 +13,11 @@ import type { AssetFile } from "@/lib/api/types";
 import { assetContents, type LibraryItemView } from "@/lib/catalog";
 import { formatBytes, shortHash } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 function FileRow({ file }: { file: AssetFile }) {
   const t = useT();
+  const { locale } = useLocale();
   const [copied, setCopied] = useState(false);
   const canCopy = file.sha256.length > 0;
 
@@ -40,7 +41,7 @@ function FileRow({ file }: { file: AssetFile }) {
         <span className="text-xs text-[var(--ws-ink-faint)]">{file.role}</span>
       ) : null}
       <span className="ws-mono shrink-0 text-xs tabular-nums text-[var(--ws-ink-soft)]">
-        {formatBytes(file.bytes)}
+        {formatBytes(file.bytes, locale)}
       </span>
       {canCopy ? (
         <button

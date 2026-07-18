@@ -29,7 +29,26 @@ async function readLocale(): Promise<Locale> {
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await readLocale();
   const d = dicts[locale].landing;
-  return { title: d.metaTitle, description: d.metaDescription };
+  return {
+    title: d.metaTitle,
+    description: d.metaDescription,
+    icons: {
+      icon: [
+        {
+          url: "/brand/windborne-mark-64.png",
+          type: "image/png",
+          sizes: "64x64",
+        },
+      ],
+      apple: [
+        {
+          url: "/brand/windborne-mark-192.png",
+          type: "image/png",
+          sizes: "192x192",
+        },
+      ],
+    },
+  };
 }
 
 export default async function RootLayout({

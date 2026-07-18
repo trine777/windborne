@@ -9,7 +9,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 import { listLibrary, removeLibraryAsset } from "@/lib/api/endpoints/assets";
 import type { LibraryItem } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
@@ -136,6 +136,7 @@ function downloadButton(
 
 function LibraryRow({ item }: { item: LibraryItem }) {
   const t = useT();
+  const { locale } = useLocale();
   const { state, trigger } = useAssetDownload(item.asset_ref);
   const btn = downloadButton(state, t);
   // ✅R3-UX1：友好标题主行。资产化条目优先用 asset_details.title/summary，
@@ -187,7 +188,7 @@ function LibraryRow({ item }: { item: LibraryItem }) {
           {item.asset_ref}
         </span>
         <span className="flex items-center gap-3 text-xs text-[var(--ws-ink-faint)]">
-          {t("catalog.grantedAt", { date: formatDate(item.granted_at) })}
+          {t("catalog.grantedAt", { date: formatDate(item.granted_at, locale) })}
           <Link href={detailHref} className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
             {t("catalog.viewDetail")}
           </Link>

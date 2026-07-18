@@ -8,13 +8,13 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { getDashboard, getWallet } from "@/lib/api/endpoints/wallet";
 import { qk } from "@/lib/query/keys";
-import { formatCredits, relativeTime, shortId, truncateRef } from "@/lib/format";
+import { creditsToYuan, formatCredits, relativeTime, shortId, truncateRef } from "@/lib/format";
 import { statusChip } from "@/lib/forge/timeline";
 import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { buttonClasses } from "@/components/ui/Button";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 /** 订单状态 → 字典 key（M6：enum 仅 wire，展示走 t()） */
 const ORDER_STATUS_KEY: Record<string, string> = {
@@ -33,6 +33,7 @@ function Degraded() {
 
 export default function DashboardPage() {
   const t = useT();
+  const { locale } = useLocale();
   const q = useQuery({ queryKey: qk.dashboard, queryFn: getDashboard });
   const wallet = useQuery({ queryKey: qk.wallet, queryFn: getWallet });
   const d = q.data;
@@ -48,8 +49,11 @@ export default function DashboardPage() {
             <Skeleton className="h-8 w-32" />
           ) : d?.wallet ? (
             <>
-              <p className="ws-mono text-[32px] leading-[1.2]">
-                {formatCredits(d.wallet.available)}
+              <p
+                className="ws-mono text-[32px] leading-[1.2]"
+                title={formatCredits(d.wallet.available, locale)}
+              >
+                {creditsToYuan(d.wallet.available)}
               </p>
               {wallet.data && wallet.data.free_forge_quota > 0 ? (
                 <p className="mt-1 text-xs" style={{ color: "var(--ws-info)" }}>
@@ -95,7 +99,7 @@ export default function DashboardPage() {
                         </Chip>
                       </span>
                       <span className="text-xs text-[var(--ws-ink-faint)]">
-                        {relativeTime(job.created_at, t)}
+                        {relativeTime(job.created_at, t, locale)}
                       </span>
                     </Link>
                   );

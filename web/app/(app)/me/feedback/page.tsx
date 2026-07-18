@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/Button";
 import { Chip, type ChipTone } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 /** category → 字典 key（M6：enum 仅 wire，展示走 t()） */
 const CATEGORY_KEY: Record<FeedbackCategory, string> = {
@@ -121,6 +121,7 @@ export default function FeedbackPage() {
 
 function FeedbackRow({ fb, onOpen }: { fb: FeedbackItem; onOpen: () => void }) {
   const t = useT();
+  const { locale } = useLocale();
   const chip = STATUS_CHIP[fb.status];
   return (
     <button
@@ -144,7 +145,7 @@ function FeedbackRow({ fb, onOpen }: { fb: FeedbackItem; onOpen: () => void }) {
             {t(chip.labelKey)}
           </Chip>
           <span className="ws-mono text-[var(--ws-ink-faint)]">
-            {formatDateTime(fb.created_at)}
+            {formatDateTime(fb.created_at, locale)}
           </span>
         </span>
       </span>
@@ -161,6 +162,7 @@ function FeedbackDetailDialog({
   onClose: () => void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const q = useQuery({
     queryKey: qk.feedbackItem(id ?? "_"),
     queryFn: () => getMyFeedback(id as string),
@@ -218,11 +220,11 @@ function FeedbackDetailDialog({
               )}
               <p className="text-xs text-[var(--ws-ink-faint)]">
                 {t("me.feedbackSubmittedAt")}
-                <span className="ws-mono">{formatDateTime(fb.created_at)}</span>
+                <span className="ws-mono">{formatDateTime(fb.created_at, locale)}</span>
                 {fb.updated_at !== fb.created_at ? (
                   <>
                     {t("me.feedbackUpdatedAt")}
-                    <span className="ws-mono">{formatDateTime(fb.updated_at)}</span>
+                    <span className="ws-mono">{formatDateTime(fb.updated_at, locale)}</span>
                   </>
                 ) : null}
               </p>

@@ -8,7 +8,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 import { getAssetDetail } from "@/lib/api/endpoints/assets";
 import {
   ASSET_CATEGORY_LABELS,
@@ -75,6 +75,7 @@ function downloadButton(
 
 export default function AssetDetailPage() {
   const t = useT();
+  const { locale } = useLocale();
   const params = useParams<{ ref: string }>();
   const assetRef = decodeURIComponent(
     Array.isArray(params.ref) ? params.ref[0] : params.ref,
@@ -191,7 +192,7 @@ export default function AssetDetailPage() {
             {detail?.granted_at ? (
               <div className="flex flex-col gap-1">
                 <dt className="text-[var(--ws-ink-faint)]">{t("catalog.addedAt")}</dt>
-                <dd className="text-[var(--ws-ink-soft)]">{formatDate(detail.granted_at)}</dd>
+                <dd className="text-[var(--ws-ink-soft)]">{formatDate(detail.granted_at, locale)}</dd>
               </div>
             ) : null}
           </dl>

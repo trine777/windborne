@@ -9,6 +9,7 @@ import {
   formatDate,
   formatDateTime,
   formatDelta,
+  formatDeltaYuan,
   ledgerReasonText,
   relativeTime,
   shortId,
@@ -21,6 +22,7 @@ import {
   RECHARGE_TIERS,
   assetContents,
   libraryItemView,
+  rechargeDiscountLabelKey,
 } from "@/lib/catalog";
 
 /** 测试用恒等取词：返回 key 路径本身（带 vars 渲染），文案校验归 i18n 字典 */
@@ -95,9 +97,26 @@ describe("C6 format 纯函数", () => {
     expect(formatDelta(-500)).toBe("−500c");
     expect(formatDelta(0)).toBe("+0c");
   });
+
+  it("formatDeltaYuan：人民币作为 credits 变动的主显示单位", () => {
+    expect(formatDeltaYuan(500)).toBe("+¥5.00");
+    expect(formatDeltaYuan(-125)).toBe("−¥1.25");
+  });
+
+  it("阿拉伯语数字使用本地数字字形", () => {
+    expect(formatCredits(12_000, "ar")).toContain("١٢");
+    expect(formatDelta(-500, "ar")).toContain("٥٠٠");
+  });
 });
 
 describe("C6 catalog 构建时商品配置", () => {
+  it("后端折扣展示值先映射为三语字典 key", () => {
+    expect(rechargeDiscountLabelKey("原价")).toBe("catalog.discountLabelFull");
+    expect(rechargeDiscountLabelKey("8折")).toBe("catalog.discountLabel80");
+    expect(rechargeDiscountLabelKey("6.5折")).toBe("catalog.discountLabel65");
+    expect(rechargeDiscountLabelKey("future-code")).toBe("future-code");
+  });
+
   it("nail_pack 商品 id 固定（= 后端 seed UUID）", () => {
     expect(NAIL_PACK_PRODUCT_ID).toBe("9e7b3c61-84d5-4a2f-b1c8-6f0a4d9e2b02");
   });

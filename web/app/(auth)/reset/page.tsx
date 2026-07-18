@@ -124,7 +124,7 @@ function RequestStep() {
       />
       {formState.errors.provider_uid ? (
         <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-          {formState.errors.provider_uid.message}
+          {t(formState.errors.provider_uid.message ?? "")}
         </p>
       ) : null}
       <Button
@@ -206,7 +206,7 @@ function RedeemStep() {
       />
       {formState.errors.one_time_token ? (
         <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-          {formState.errors.one_time_token.message}
+          {t(formState.errors.one_time_token.message ?? "")}
         </p>
       ) : null}
       <label htmlFor="reset_new_password" className="text-xs text-[var(--ws-ink-soft)]">
@@ -221,7 +221,7 @@ function RedeemStep() {
       />
       {formState.errors.new_password ? (
         <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-          {formState.errors.new_password.message}
+          {t(formState.errors.new_password.message ?? "")}
         </p>
       ) : null}
       <Button

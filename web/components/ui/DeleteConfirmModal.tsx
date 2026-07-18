@@ -1,6 +1,6 @@
 /**
  * 破坏性删除确认弹窗（站主裁决「输入删除确认」）：行内「删除」按钮 → 打开本弹窗 →
- * 用户必须在输入框手输 confirmWord（默认「删除」）才解锁确认按钮（input.trim() 精确
+ * 用户必须在输入框手输 confirmWord（默认取当前语言的确认词）才解锁确认按钮（input.trim() 精确
  * 等于 confirmWord 才 enable，否则禁用）。这是破坏性操作的摩擦设计。
  *
  * 软删·可恢复（决策1/2）：删除只从列表移除，对象存储/权益记录保留，误删可联系站主恢复。
@@ -18,7 +18,7 @@ export interface DeleteConfirmModalProps {
   title: string;
   /** 被删对象名（高亮展示，提示用户删的是什么） */
   itemLabel: string;
-  /** 解锁确认按钮所需手输词，默认「删除」 */
+  /** 解锁确认按钮所需手输词；缺省时使用当前语言的 misc.deleteConfirmWord */
   confirmWord?: string;
   /** 付费资产等额外提示文案（如「这是你购买的资产，移除后权益仍保留」） */
   warning?: string;
@@ -35,16 +35,17 @@ const inputClass =
 export function DeleteConfirmModal({
   title,
   itemLabel,
-  confirmWord = "删除",
+  confirmWord,
   warning,
   onConfirm,
   onClose,
   busy = false,
 }: DeleteConfirmModalProps) {
   const t = useT();
+  const requiredWord = confirmWord ?? t("misc.deleteConfirmWord");
   const [typed, setTyped] = React.useState("");
-  // 精确匹配：input.trim() === confirmWord 才解锁（站主原话）。
-  const unlocked = typed.trim() === confirmWord;
+  // 精确匹配：input.trim() === 当前语言确认词才解锁。
+  const unlocked = typed.trim() === requiredWord;
   // 问句模板含 {item} 占位：用哨兵 token 在占位处切开，让对象名以 font-medium 高亮渲染。
   const ITEM_SENTINEL = "\u0000";
   const [questionBefore, questionAfter = ""] = t("misc.deleteConfirmQuestion", {
@@ -81,15 +82,15 @@ export function DeleteConfirmModal({
         ) : null}
         <label className="flex flex-col gap-1">
           <span className="text-xs text-[var(--ws-ink-soft)]">
-            {t("misc.deleteConfirmTypePrompt", { word: confirmWord })}
+            {t("misc.deleteConfirmTypePrompt", { word: requiredWord })}
           </span>
           <input
             className={inputClass}
             value={typed}
             autoFocus
             onChange={(e) => setTyped(e.target.value)}
-            placeholder={confirmWord}
-            aria-label={t("misc.deleteConfirmTypeAria", { word: confirmWord })}
+            placeholder={requiredWord}
+            aria-label={t("misc.deleteConfirmTypeAria", { word: requiredWord })}
             disabled={busy}
           />
         </label>
@@ -97,7 +98,7 @@ export function DeleteConfirmModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             {t("common.cancel")}
           </Button>
-          {/* 危险色确认按钮：input 非 confirmWord 时禁用（摩擦设计核心） */}
+          {/* 危险色确认按钮：input 非当前确认词时禁用（摩擦设计核心） */}
           <Button type="submit" variant="danger" loading={busy} disabled={!unlocked}>
             {t("misc.deleteConfirmButton")}
           </Button>

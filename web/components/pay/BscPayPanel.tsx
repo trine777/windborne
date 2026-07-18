@@ -80,7 +80,7 @@ export function BscPayPanel({
               onClick={() => void pay(w)}
             >
               <Wallet size={14} aria-hidden />
-              {step ? t(STEP_KEY[step]) : t("catalog.bscPayWith", { wallet: w.name })}
+              {step ? t(STEP_KEY[step]) : t("catalog.bscPayWith", { wallet: t(w.name) })}
             </Button>
           ))}
           <p className="text-center text-xs text-[var(--ws-ink-soft)]">

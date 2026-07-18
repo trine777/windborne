@@ -2,9 +2,9 @@
 export const en: Record<string, string> = {
   // —— 资产库列表 library/page.tsx ——
   libraryTitle: "Asset library",
-  emptyHint: "Your library is empty — items appear here after you forge or buy",
-  goForge: "Go forge",
-  viewPack: "Browse the pack",
+  emptyHint: "Your library is empty. Skills you forge or items you buy will appear here",
+  goForge: "Start a forge",
+  viewPack: "View document bundle",
   backToLibrary: "← Back to library",
   grantedAt: "Added on {date}",
   viewDetail: "View details →",
@@ -12,31 +12,31 @@ export const en: Record<string, string> = {
   delete: "Delete",
   removeFromLibrary: "Remove from library",
   removePaidWarning:
-    "This is an asset you purchased; removing it keeps your entitlement, and the site owner can restore it later.",
-  toastDeleted: "Deleted",
+    "This purchased asset will disappear from your library, but your entitlement will remain. Contact support to restore it later.",
+  toastDeleted: "Removed from library",
 
   // —— 下载按钮 7 态（library 列表 + 详情共用） ——
   download: "Download",
   downloadStarted: "Download started",
   downloadPreparing: "Preparing…",
-  downloadDenied: "This account has no download entitlement for this file",
+  downloadDenied: "You don't have permission to download this file",
   downloadGone: "Delisted — download stopped",
   downloadUnavailable: "Temporarily unavailable, retrying in {sec}s",
   downloadTimeout: "Preparation timed out, tap to retry",
   downloadStoppedGone:
-    "Download stopped — this file is no longer available; your entitlement remains, please contact the owner to restore it",
+    "This file is no longer available. Your entitlement remains; contact support to restore access",
 
   // —— 资产详情 library/[ref]/page.tsx ——
-  positioning: "Positioning",
+  positioning: "Overview",
   assetRef: "Asset ID",
   category: "Category",
   addedAt: "Added on",
 
   // —— 商品页 buy/[productId]/page.tsx ——
   back: "← Back",
-  packTitle: "Bundled nail-pack file",
-  packPending: "Bundle · details soon",
-  buyTerms: "One-time purchase · re-downloadable forever · non-refundable (refunds handled manually by email)",
+  packTitle: "Cognitive atomism document bundle",
+  packPending: "Document bundle · details coming soon",
+  buyTerms: "One-time purchase · download anytime · non-refundable; exceptional cases are handled by support",
   contentsTitle: "Contents",
   manifestPreview: "▸ manifest preview",
 
@@ -59,11 +59,11 @@ export const en: Record<string, string> = {
   orderExpired: "Order expired, the QR code is no longer valid",
   reorder2: "Reorder",
   expiredPaidNote: "If you paid after it expired, your payment is not lost — please email",
-  contactOwner: "contact the owner",
+  contactOwner: "contact support",
   expiredPaidNoteTail: " for a manual check",
   done: "Done",
-  doneNailPack: "Added — your files are ready in the library",
-  doneCredits: "Credited — credits added to your wallet",
+  doneNailPack: "Payment complete. Your files are ready in the library",
+  doneCredits: "Payment complete. Credits have been added to your wallet",
   ctaGoLibrary: "Go to library to download",
   ctaViewWallet: "View wallet balance",
   orderNo: "Order {orderNo}",
@@ -71,11 +71,15 @@ export const en: Record<string, string> = {
   goPayBtcpay: "Pay now (BTCPay checkout)",
   btcpayNote: "The checkout opens in a new window; please transfer the exact amount shown (TRON network); on-chain confirmation takes about 36 seconds",
   payWindowEnded: "The payment window has ended, please do not pay again; if you already paid, please",
-  contactOwnerShort: "contact the owner",
-  paidStalled: "Crediting is delayed; you can stay on this page or check the order page later",
+  contactOwnerShort: "contact support",
+  paidStalled: "Crediting is taking longer than expected. Stay here or check your order again later",
   manualRefresh: "Manual refresh",
   paidCrediting: "Payment received, crediting…",
   waitingPayment: "◌ Waiting for payment…",
+  legacyPaymentRetiredTitle: "This payment method has been retired",
+  legacyPaymentRetiredBody:
+    "On-chain payment is no longer accepted. Do not transfer to the old address or checkout. Create a new order and pay in CNY instead.",
+  legacyPaymentRetiredCta: "Create a new CNY order",
 
   // —— BSC 收银面板 components/pay/BscPayPanel.tsx ——
   bscStepConnecting: "Connecting wallet…",
@@ -102,7 +106,7 @@ export const en: Record<string, string> = {
   amountCopy: "Copy",
   amountCopiedAmount: "Amount due copied",
   amountDiffersNote:
-    "The actual amount may differ from the list price (¥{amount}) by a few cents (max about ±0.09 under concurrency), which is a normal order-matching trailing difference — please pay the amount above exactly as shown; your entitlement is granted at the list price (discount tiers are based on the business amount; the trailing difference does not affect it)",
+    "The payable amount may differ from the list price (¥{amount}) by up to about ¥0.09. The unique ending identifies your order; pay the amount above exactly. It doesn't affect your entitlement or discount tier",
   amountExactNote:
     "Please pay this exact amount — the actual amount may differ from the list price by a few cents to identify your order; overpaying or underpaying cannot be auto-credited",
   amountManualInputNote:
@@ -146,15 +150,15 @@ export const en: Record<string, string> = {
 
   // 锻成钉标准化内容物（NAIL_STANDARD_CONTENTS）
   nailStandardContents1:
-    "SKILL.md — the task contract (this nail's capability spec / agent-skills entry, required)",
+    "SKILL.md — task contract and agent-skills entry (required)",
   nailStandardContents2:
-    "AGENTS.md — the executing agent's ops context (environment probing / situational routing / acceptance self-check, required)",
+    "AGENTS.md — execution context, workflow guidance, and acceptance checks (required)",
   nailStandardContents3: "README.md — human-readable usage guide",
   nailStandardContents4:
     "manifest.json — file manifest and licensing notes (name / version / forge_id / files[] / spec)",
 
   // 资产库友好标题（libraryItemView，购买成套包）
-  libraryNailPackTitle: "Bundled nail-pack file",
+  libraryNailPackTitle: "Cognitive atomism document bundle",
 
   // 折扣阶梯展示表（RECHARGE_DISCOUNT_LADDER；range 为数值标签不动，label 为折扣说明）
   discountLabelFull: "List price",
@@ -165,33 +169,33 @@ export const en: Record<string, string> = {
 export const zh: Record<string, string> = {
   ...en,
   libraryTitle: "资产库",
-  emptyHint: "资产库还是空的——锻造或购买后会出现在这里",
-  goForge: "去锻造",
-  viewPack: "看看成套包",
+  emptyHint: "资产库还是空的。锻造出的技能和购买的内容会保存在这里",
+  goForge: "开始锻造",
+  viewPack: "查看文档成套包",
   backToLibrary: "← 返回资产库",
   grantedAt: "入库于 {date}",
   viewDetail: "查看详情 →",
   buyEntry: "购买入口 →",
   delete: "删除",
   removeFromLibrary: "从资产库移除",
-  removePaidWarning: "这是你购买的资产，移除后权益仍保留，日后可由站主恢复显示。",
-  toastDeleted: "已删除",
+  removePaidWarning: "移除后，该付费资产将不再显示，但购买权益仍会保留。需要恢复时请联系支持。",
+  toastDeleted: "已从资产库移除",
   download: "下载",
   downloadStarted: "已开始下载",
   downloadPreparing: "准备中…",
-  downloadDenied: "当前账号没有这个文件的下载权益",
+  downloadDenied: "当前账号无权下载该文件",
   downloadGone: "已下架，下载已停止",
   downloadUnavailable: "暂不可用，{sec}s 后自动重试",
   downloadTimeout: "准备超时，点击重试",
-  downloadStoppedGone: "下载已停止——该文件已不可用，你的权益仍在，请联系站主恢复",
-  positioning: "定位说明",
+  downloadStoppedGone: "文件已不可用，但下载权益仍保留；请联系支持恢复",
+  positioning: "内容简介",
   assetRef: "资产标识",
   category: "分类",
   addedAt: "入库时间",
   back: "← 返回",
-  packTitle: "成套钉装文件包",
-  packPending: "成套包 · 详情稍后",
-  buyTerms: "一次买断 · 永久可重下 · 不退款（退款走邮件人工）",
+  packTitle: "认知原子理论文档成套包",
+  packPending: "文档成套包 · 详情即将上线",
+  buyTerms: "一次购买 · 随时重新下载 · 数字商品不支持退款；特殊情况请联系支持",
   contentsTitle: "内容物清单",
   manifestPreview: "▸ manifest 预览",
   payMethod: "支付方式",
@@ -210,11 +214,11 @@ export const zh: Record<string, string> = {
   orderExpired: "订单已过期，二维码已失效",
   reorder2: "重新下单",
   expiredPaidNote: "如果你已在过期后付款，款项不会丢失——请邮件",
-  contactOwner: "联系站主",
+  contactOwner: "联系支持",
   expiredPaidNoteTail: "人工核对",
   done: "已完成",
-  doneNailPack: "已入库——文件可在资产库下载",
-  doneCredits: "已入账——额度已加入钱包",
+  doneNailPack: "支付完成，文件已加入资产库",
+  doneCredits: "支付完成，额度已加入钱包",
   ctaGoLibrary: "去资产库下载",
   ctaViewWallet: "查看钱包余额",
   orderNo: "订单 {orderNo}",
@@ -222,11 +226,14 @@ export const zh: Record<string, string> = {
   goPayBtcpay: "立即支付（BTCPay 收银台）",
   btcpayNote: "收银台将在新窗口打开；请按显示金额精确转账（TRON 网络），链上确认约需 36 秒",
   payWindowEnded: "支付窗口已结束，请勿再次付款；如已付款请",
-  contactOwnerShort: "联系站主",
-  paidStalled: "入账延迟，可留在本页等待或稍后在订单页查看",
+  contactOwnerShort: "联系支持",
+  paidStalled: "入账时间超出预期，可留在本页等待或稍后查看订单",
   manualRefresh: "手动刷新",
   paidCrediting: "已收到付款，正在入账…",
   waitingPayment: "◌ 等待支付中…",
+  legacyPaymentRetiredTitle: "该支付方式已退役",
+  legacyPaymentRetiredBody: "链上收款已停止，请勿向旧地址或旧收银台转账。请重新创建订单并使用人民币支付。",
+  legacyPaymentRetiredCta: "重新创建人民币订单",
   bscStepConnecting: "正在连接钱包…",
   bscStepSwitching: "正在切换到 BNB Smart Chain…",
   bscStepSending: "请在钱包中确认转账…",
@@ -246,7 +253,7 @@ export const zh: Record<string, string> = {
   amountPayUsdt: "应付金额",
   amountCopy: "复制",
   amountCopiedAmount: "已复制应付金额",
-  amountDiffersNote: "实际金额可能与标价（¥{amount}）相差几分钱（并发时最多约 ±0.09），这是订单匹配尾差；请严格按上方金额支付。",
+  amountDiffersNote: "应付金额可能与标价（¥{amount}）相差不超过约 ¥0.09。尾数用于匹配订单，请严格按上方金额支付，不影响权益和折扣档位。",
   amountExactNote: "请严格按上方金额支付，系统会通过尾数自动匹配订单。",
   amountManualInputNote: "转账时请手动输入完整金额，不要四舍五入。",
   amountWechatNote: "请使用微信扫描二维码，并按上方金额完成支付。",
@@ -264,14 +271,14 @@ export const zh: Record<string, string> = {
   categoryOther: "其他",
   marketStatusLabel: "市场状态",
   marketStatusNote: "当前为私有资产，仅你可见",
-  nailPackPositioning: "可直接用于 AI 编程工具的完整钉装包",
-  nailPackContents1: "完整技能说明与执行规则",
-  nailPackContents2: "配套示例、检查项与资源文件",
-  nailStandardContents1: "SKILL.md 技能入口",
-  nailStandardContents2: "references/ 参考资料",
-  nailStandardContents3: "scripts/ 可执行脚本",
-  nailStandardContents4: "assets/ 配套资源",
-  libraryNailPackTitle: "认知原子理论成套包",
+  nailPackPositioning: "独立工坊理论文档集；一次购买，可加载到自己的 Agent 中反复使用",
+  nailPackContents1: "认知原子理论文档集（36 个 .md 文件，涵盖公理基础、推演基线、扎根理论、过程报告与压力测试）",
+  nailPackContents2: "manifest.json（文件清单与许可说明）",
+  nailStandardContents1: "SKILL.md — 任务契约与技能入口（必需）",
+  nailStandardContents2: "AGENTS.md — 执行 Agent 的环境、流程与验收说明（必需）",
+  nailStandardContents3: "README.md — 面向使用者的操作指南",
+  nailStandardContents4: "manifest.json — 文件清单、版本与许可说明",
+  libraryNailPackTitle: "认知原子理论文档成套包",
   discountLabelFull: "原价",
   discountLabel80: "8 折",
   discountLabel65: "65 折",
@@ -280,41 +287,41 @@ export const zh: Record<string, string> = {
 export const ar: Record<string, string> = {
   // —— 资产库列表 library/page.tsx ——
   libraryTitle: "مكتبة الأصول",
-  emptyHint: "مكتبتك فارغة — ستظهر العناصر هنا بعد الصياغة أو الشراء",
-  goForge: "ابدأ الصياغة",
-  viewPack: "تصفّح الحزمة",
-  backToLibrary: "← العودة إلى المكتبة",
+  emptyHint: "مكتبتك فارغة. ستظهر هنا المهارات التي تصوغها والمحتويات التي تشتريها",
+  goForge: "بدء صياغة",
+  viewPack: "عرض حزمة الوثائق",
+  backToLibrary: "العودة إلى المكتبة →",
   grantedAt: "أُضيف في {date}",
   viewDetail: "عرض التفاصيل ←",
   buyEntry: "الشراء من هنا ←",
   delete: "حذف",
   removeFromLibrary: "إزالة من المكتبة",
   removePaidWarning:
-    "هذا أصل قمت بشرائه، وإزالته تُبقي على استحقاقك، ويمكن لمالك الموقع إعادته لاحقًا.",
-  toastDeleted: "تم الحذف",
+    "سيختفي هذا الأصل المدفوع من مكتبتك، لكن استحقاقك سيبقى محفوظًا. تواصل مع الدعم لاستعادته لاحقًا.",
+  toastDeleted: "تمت الإزالة من المكتبة",
 
   // —— 下载按钮 7 态（library 列表 + 详情共用） ——
   download: "تنزيل",
   downloadStarted: "بدأ التنزيل",
   downloadPreparing: "جارٍ التحضير…",
-  downloadDenied: "لا يملك هذا الحساب استحقاق تنزيل لهذا الملف",
+  downloadDenied: "لا تملك صلاحية تنزيل هذا الملف",
   downloadGone: "تمت إزالته — توقّف التنزيل",
   downloadUnavailable: "غير متاح مؤقتًا، ستُعاد المحاولة بعد {sec} ثانية",
   downloadTimeout: "انتهت مهلة التحضير، اضغط لإعادة المحاولة",
   downloadStoppedGone:
-    "توقّف التنزيل — لم يعد هذا الملف متاحًا؛ استحقاقك لا يزال قائمًا، يُرجى التواصل مع المالك لاستعادته",
+    "لم يعد الملف متاحًا، لكن استحقاقك محفوظ. تواصل مع الدعم لاستعادة الوصول",
 
   // —— 资产详情 library/[ref]/page.tsx ——
-  positioning: "بيان التموضع",
+  positioning: "نبذة",
   assetRef: "معرّف الأصل",
   category: "التصنيف",
   addedAt: "وقت الإضافة",
 
   // —— 商品页 buy/[productId]/page.tsx ——
-  back: "← رجوع",
-  packTitle: "حزمة ملفات المسامير المجمّعة",
-  packPending: "حزمة · التفاصيل قريبًا",
-  buyTerms: "شراء لمرة واحدة · قابل لإعادة التنزيل دائمًا · غير قابل للاسترداد (يُعالَج الاسترداد يدويًا عبر البريد)",
+  back: "رجوع →",
+  packTitle: "حزمة وثائق نظرية الذرّة المعرفية",
+  packPending: "حزمة وثائق · التفاصيل قريبًا",
+  buyTerms: "شراء لمرة واحدة · تنزيل في أي وقت · غير قابل للاسترداد؛ يتولى الدعم الحالات الاستثنائية",
   contentsTitle: "قائمة المحتويات",
   manifestPreview: "▸ معاينة الـ manifest",
 
@@ -337,11 +344,11 @@ export const ar: Record<string, string> = {
   orderExpired: "انتهت صلاحية الطلب، ولم يعد رمز QR صالحًا",
   reorder2: "إعادة الطلب",
   expiredPaidNote: "إذا دفعت بعد انتهاء الصلاحية، فلن تضيع أموالك — يُرجى مراسلة",
-  contactOwner: "التواصل مع المالك",
+  contactOwner: "التواصل مع الدعم",
   expiredPaidNoteTail: " للتحقق اليدوي",
   done: "اكتمل",
-  doneNailPack: "تمت الإضافة — ملفاتك جاهزة في المكتبة",
-  doneCredits: "تمّ الإيداع — أُضيفت الأرصدة إلى محفظتك",
+  doneNailPack: "اكتمل الدفع. ملفاتك جاهزة في المكتبة",
+  doneCredits: "اكتمل الدفع. أُضيف الرصيد إلى محفظتك",
   ctaGoLibrary: "اذهب إلى المكتبة للتنزيل",
   ctaViewWallet: "عرض رصيد المحفظة",
   orderNo: "الطلب {orderNo}",
@@ -349,11 +356,15 @@ export const ar: Record<string, string> = {
   goPayBtcpay: "ادفع الآن (صفحة دفع BTCPay)",
   btcpayNote: "ستُفتح صفحة الدفع في نافذة جديدة؛ يُرجى تحويل المبلغ المعروض بدقّة (شبكة TRON)؛ يستغرق التأكيد على السلسلة نحو 36 ثانية",
   payWindowEnded: "انتهت نافذة الدفع، يُرجى عدم الدفع مرة أخرى؛ وإذا كنت قد دفعت بالفعل فيُرجى",
-  contactOwnerShort: "التواصل مع المالك",
-  paidStalled: "تأخّر الإيداع؛ يمكنك البقاء في هذه الصفحة أو التحقّق من صفحة الطلب لاحقًا",
+  contactOwnerShort: "التواصل مع الدعم",
+  paidStalled: "يستغرق الإيداع وقتًا أطول من المتوقع. ابقَ هنا أو راجع الطلب لاحقًا",
   manualRefresh: "تحديث يدوي",
   paidCrediting: "تمّ استلام الدفعة، جارٍ الإيداع…",
   waitingPayment: "◌ في انتظار الدفع…",
+  legacyPaymentRetiredTitle: "تم إيقاف طريقة الدفع هذه",
+  legacyPaymentRetiredBody:
+    "لم يعد الدفع على السلسلة مقبولًا. لا تحوّل إلى العنوان أو صفحة الدفع القديمة؛ أنشئ طلبًا جديدًا وادفع باليوان الصيني.",
+  legacyPaymentRetiredCta: "إنشاء طلب جديد باليوان الصيني",
 
   // —— BSC 收银面板 components/pay/BscPayPanel.tsx ——
   bscStepConnecting: "جارٍ الاتصال بالمحفظة…",
@@ -380,7 +391,7 @@ export const ar: Record<string, string> = {
   amountCopy: "نسخ",
   amountCopiedAmount: "تم نسخ المبلغ المستحق",
   amountDiffersNote:
-    "قد يختلف المبلغ الفعلي عن السعر المعلن (¥{amount}) ببضعة سنتات (بحد أقصى نحو ±0.09 عند التزامن)، وهو فرق تذييل طبيعي لمطابقة الطلب — يُرجى دفع المبلغ أعلاه تمامًا كما هو معروض؛ يُمنح استحقاقك بالسعر المعلن (تُحتسب فئات الخصم على المبلغ التجاري، ولا يؤثّر فرق التذييل عليها)",
+    "قد يختلف المبلغ المستحق عن السعر المعلن (¥{amount}) بما لا يتجاوز نحو ¥0.09. تحدد الأرقام الأخيرة طلبك؛ ادفع المبلغ أعلاه بدقة. لا يؤثر ذلك في استحقاقك أو فئة الخصم",
   amountExactNote:
     "يُرجى دفع هذا المبلغ بالضبط — قد يختلف المبلغ الفعلي عن السعر المعلن ببضعة سنتات لتحديد طلبك؛ الزيادة أو النقصان لا يمكن إيداعهما تلقائيًا",
   amountManualInputNote:
@@ -424,15 +435,15 @@ export const ar: Record<string, string> = {
 
   // 锻成钉标准化内容物
   nailStandardContents1:
-    "SKILL.md — عقد المهمّة (مواصفات قدرة هذه المسمار / مدخل agent-skills، إلزامي)",
+    "SKILL.md — عقد المهمّة ومدخل agent-skills (مطلوب)",
   nailStandardContents2:
-    "AGENTS.md — سياق تشغيل الوكيل المنفِّذ (استكشاف البيئة / التوجيه السياقي / الفحص الذاتي للقبول، إلزامي)",
+    "AGENTS.md — سياق التنفيذ وإرشادات سير العمل وفحوص القبول (مطلوب)",
   nailStandardContents3: "README.md — دليل استخدام مقروء للبشر",
   nailStandardContents4:
     "manifest.json — قائمة الملفّات وبيان الترخيص (name / version / forge_id / files[] / spec)",
 
   // 资产库友好标题
-  libraryNailPackTitle: "حزمة ملفّات المسامير المجمّعة",
+  libraryNailPackTitle: "حزمة وثائق نظرية الذرّة المعرفية",
 
   // 折扣阶梯展示表
   discountLabelFull: "السعر الكامل",

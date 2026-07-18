@@ -16,6 +16,7 @@ import { errorView } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { OnchainWalletCard } from "@/components/wallet/OnchainWalletCard";
 import { useT } from "@/lib/i18n/provider";
 
 export default function SettingsPage() {
@@ -67,7 +68,7 @@ export default function SettingsPage() {
           />
           {formState.errors.old_password ? (
             <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-              {formState.errors.old_password.message}
+              {t(formState.errors.old_password.message ?? "")}
             </p>
           ) : null}
           <label htmlFor="new_password" className="text-xs text-[var(--ws-ink-soft)]">
@@ -82,7 +83,7 @@ export default function SettingsPage() {
           />
           {formState.errors.new_password ? (
             <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-              {formState.errors.new_password.message}
+              {t(formState.errors.new_password.message ?? "")}
             </p>
           ) : null}
           <label htmlFor="confirm_password" className="text-xs text-[var(--ws-ink-soft)]">
@@ -97,7 +98,7 @@ export default function SettingsPage() {
           />
           {formState.errors.confirm ? (
             <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-              {formState.errors.confirm.message}
+              {t(formState.errors.confirm.message ?? "")}
             </p>
           ) : null}
           <div className="mt-2 flex items-center gap-3">
@@ -111,6 +112,9 @@ export default function SettingsPage() {
           </p>
         </form>
       </Card>
+
+      {/* 钱包只作为登录方式，不属于充值/收款；统一放在账号安全设置。 */}
+      <OnchainWalletCard />
 
       <Card>
         <h2 className="mb-4 text-base">{t("me.settingsLogoutTitle")}</h2>

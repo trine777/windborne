@@ -35,7 +35,7 @@ import {
   failReasonText,
   statusChip,
 } from "@/lib/forge/timeline";
-import { shortId } from "@/lib/format";
+import { creditsToYuan, shortId } from "@/lib/format";
 import { errorView, forgeFailedNotice } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import { qk } from "@/lib/query/keys";
@@ -552,7 +552,10 @@ function DecompositionGatePanel({
       if (e instanceof ApiError && e.code === "ErrInsufficient") {
         toast(
           "error",
-          t("forge.decompInsufficientToast", { unitCredits, perUnit }),
+          t("forge.decompInsufficientToast", {
+            unitPrice: creditsToYuan(unitCredits),
+            perUnit,
+          }),
           {
             action: {
               label: t("forge.goTopUp"),
@@ -588,10 +591,10 @@ function DecompositionGatePanel({
       <p className="text-xs text-[var(--ws-ink-faint)]">
         {t("forge.decompPricing", {
           perUnit,
-          unitCredits,
+          unitPrice: creditsToYuan(unitCredits),
           maxPackages,
           maxUnits,
-          maxCredits: maxUnits * unitCredits,
+          maxPrice: creditsToYuan(maxUnits * unitCredits),
         })}
       </p>
 
@@ -644,7 +647,7 @@ function DecompositionGatePanel({
             ? t("forge.decompKeepAtLeastOne")
             : t("forge.decompTierSummary", {
                 units: subsetTier.units,
-                credits: subsetTier.credits,
+                price: creditsToYuan(subsetTier.credits),
               })}
       </div>
 
@@ -658,7 +661,7 @@ function DecompositionGatePanel({
           {t("forge.decompSubsetButton", {
             kept: keepCount,
             units: subsetTier.units,
-            credits: subsetTier.credits,
+            price: creditsToYuan(subsetTier.credits),
           })}
         </Button>
         <Button
@@ -671,7 +674,7 @@ function DecompositionGatePanel({
             ? t("forge.decompContinueBlocked", { max: maxPackages })
             : t("forge.decompContinueButton", {
                 units: gate.current_tier.units,
-                credits: gate.current_tier.credits,
+                price: creditsToYuan(gate.current_tier.credits),
               })}
         </Button>
       </div>
