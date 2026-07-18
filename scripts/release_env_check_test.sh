@@ -147,4 +147,13 @@ grep -Fq 'for _ in $(seq 1 15)' scripts/staging_goldline.sh \
   || { echo "not ok - GL-4 has no bounded skill-list fallback"; exit 1; }
 echo "ok - GL-4 uses accepted forge skill_id with bounded fallback"
 
+# Caddy splits /me/* API calls from browser page requests by Accept header.
+# Every goldline /me probe must opt into JSON or the edge correctly serves the
+# web route and the test observes a misleading Next.js 404.
+me_calls=$(grep -c '"$BASE/me/' scripts/staging_goldline.sh)
+json_accepts=$(grep -c "Accept: application/json" scripts/staging_goldline.sh)
+[ "$me_calls" -gt 0 ] && [ "$me_calls" -eq "$json_accepts" ] \
+  || { echo "not ok - staging /me probes do not all request JSON"; exit 1; }
+echo "ok - staging /me probes select the JSON API route"
+
 echo "OPS_RESULT OK release-env-check-tests"
