@@ -110,7 +110,7 @@ describe("C2 errorView O4 全码映射", () => {
   it("网络层错 / 500 / 未知码 → #15 兜底 retry", () => {
     expect(errorView(new TypeError("fetch failed"), t)).toEqual({
       message: NETWORK_ERROR_MESSAGE_KEY,
-      action: { kind: "retry", label: "重试" },
+      action: { kind: "retry", labelKey: "common.retry" },
     });
     expect(errorView(new ApiError("NetworkError", 0, "network error"), t).message).toBe(
       NETWORK_ERROR_MESSAGE_KEY,

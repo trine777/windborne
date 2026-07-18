@@ -101,7 +101,13 @@ describe("LibraryInlineContents 列表行内清单", () => {
     fireEvent.click(screen.getByText(en.catalog.contentsListTitle));
 
     await waitFor(() => {
-      expect(screen.getByText(/SKILL\.md — the task contract/)).toBeTruthy();
+      expect(
+        screen.getByText(
+          (_, element) =>
+            element?.tagName === "LI" &&
+            Boolean(element.textContent?.includes(en.catalog.nailStandardContents1)),
+        ),
+      ).toBeTruthy();
     });
     // 不应出现成套包（认知原子论 = Cognitive-atom theory）文案
     expect(screen.queryByText(/Cognitive-atom theory/)).toBeNull();

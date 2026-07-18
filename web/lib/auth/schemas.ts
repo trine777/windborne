@@ -6,8 +6,8 @@ import { z } from "zod";
 /** SECURITY_DESIGN：最小 10 / 最长 256，NIST 风格无复杂度规则 */
 export const password = z
   .string()
-  .min(10, "密码至少 10 个字符")
-  .max(256, "密码最长 256 字符");
+  .min(10, "auth.validationPasswordMin")
+  .max(256, "auth.validationPasswordMax");
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
@@ -19,8 +19,8 @@ const EMAIL_RE = /^\S+@\S+\.\S+$/;
 export const providerUid = z
   .string()
   .trim()
-  .max(254, "账号最长 254 字符")
-  .refine((v) => EMAIL_RE.test(v), "邮箱格式不正确");
+  .max(254, "auth.validationAccountMax")
+  .refine((v) => EMAIL_RE.test(v), "auth.validationEmailFormat");
 
 /** §1.1 注册 */
 export const registerSchema = z
@@ -31,35 +31,36 @@ export const registerSchema = z
     email_verification_code: z
       .string()
       .trim()
-      .regex(/^\d{6}$/, "请输入 6 位验证码"),
+      .regex(/^\d{6}$/, "auth.validationCodeSixDigits"),
+    accept_terms: z.boolean().refine(Boolean, "auth.validationTermsRequired"),
   })
   .refine((v) => v.confirm === v.credential, {
     path: ["confirm"],
-    message: "两次输入不一致",
+    message: "auth.validationPasswordsMismatch",
   });
 export type RegisterForm = z.infer<typeof registerSchema>;
 
 /** §1.2 登录：只查非空（不做长度/格式细校验——避免向探测者泄露密码策略） */
 export const loginSchema = z.object({
-  provider_uid: z.string().min(1, "请输入账号"),
-  password: z.string().min(1, "请输入密码"),
+  provider_uid: z.string().min(1, "auth.validationAccountRequired"),
+  password: z.string().min(1, "auth.validationPasswordRequired"),
 });
 export type LoginForm = z.infer<typeof loginSchema>;
 
 /** §1.5 改密 */
 export const changePasswordSchema = z
   .object({
-    old_password: z.string().min(1, "请输入当前密码"),
+    old_password: z.string().min(1, "auth.validationCurrentPasswordRequired"),
     new_password: password,
     confirm: z.string(),
   })
   .refine((v) => v.confirm === v.new_password, {
     path: ["confirm"],
-    message: "两次输入不一致",
+    message: "auth.validationPasswordsMismatch",
   })
   .refine((v) => v.new_password !== v.old_password, {
     path: ["new_password"],
-    message: "新密码不能与当前密码相同",
+    message: "auth.validationNewPasswordDifferent",
   });
 export type ChangePasswordForm = z.infer<typeof changePasswordSchema>;
 
@@ -68,14 +69,14 @@ export const forgotSchema = z.object({
   provider_uid: z
     .string()
     .trim()
-    .min(1, "请输入注册邮箱")
-    .refine((v) => EMAIL_RE.test(v), "请输入有效邮箱"),
+    .min(1, "auth.validationRegisteredEmailRequired")
+    .refine((v) => EMAIL_RE.test(v), "auth.validationValidEmailRequired"),
 });
 export type ForgotForm = z.infer<typeof forgotSchema>;
 
 /** §1.6 第二步：重置码兑换（✅裁决 M5） */
 export const resetSchema = z.object({
-  one_time_token: z.string().trim().min(1, "请输入重置码"),
+  one_time_token: z.string().trim().min(1, "auth.validationResetCodeRequired"),
   new_password: password,
 });
 export type ResetForm = z.infer<typeof resetSchema>;

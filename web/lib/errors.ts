@@ -10,11 +10,11 @@ import { SITE_CONTACT_MAILTO } from "@/lib/site";
 
 export type Action =
   | { kind: "none" }
-  | { kind: "retry"; label: "重试" } // 复用原 mutation（同幂等键）
-  | { kind: "reorder"; label: "重新下单" } // reset 后新幂等键（INTERACTION §3.2 例外分支）
-  | { kind: "recharge"; label: "去充值"; href: "/me/wallet" }
-  | { kind: "login"; label: "去登录"; href: "/login" }
-  | { kind: "contact"; label: "联系站主"; href: string } // H1：mailto 真链接（lib/site.ts 单源）
+  | { kind: "retry"; labelKey: "common.retry" } // 复用原 mutation（同幂等键）
+  | { kind: "reorder"; labelKey: "catalog.reorder" } // reset 后新幂等键（INTERACTION §3.2 例外分支）
+  | { kind: "recharge"; labelKey: "me.walletTopUp"; href: "/me/wallet" }
+  | { kind: "login"; labelKey: "auth.goLogin"; href: "/login" }
+  | { kind: "contact"; labelKey: "auth.contactOwner"; href: string } // H1：mailto 真链接（lib/site.ts 单源）
   | { kind: "field"; field: string }; // 就地表单错，不出 toast
 
 export interface ErrorViewResult {
@@ -39,7 +39,7 @@ const ERROR_TABLE: Record<string, { messageKey: string; action: Action }> = {
   // #1
   ErrInsufficient: {
     messageKey: "errors.ErrInsufficient",
-    action: { kind: "recharge", label: "去充值", href: "/me/wallet" },
+    action: { kind: "recharge", labelKey: "me.walletTopUp", href: "/me/wallet" },
   },
   // #2
   ErrTokenBudgetExceeded: {
@@ -54,7 +54,7 @@ const ERROR_TABLE: Record<string, { messageKey: string; action: Action }> = {
   // #5（同幂等键重放）
   ForgeQueueSaturated: {
     messageKey: "errors.ForgeQueueSaturated",
-    action: { kind: "retry", label: "重试" },
+    action: { kind: "retry", labelKey: "common.retry" },
   },
   // #6（统一文案：不泄露账号存在性；423 锁定同此，S6。触发面分支由表单内联处理）
   AuthFailed: {
@@ -64,11 +64,11 @@ const ERROR_TABLE: Record<string, { messageKey: string; action: Action }> = {
   // #7
   IdentityConflict: {
     messageKey: "errors.IdentityConflict",
-    action: { kind: "login", label: "去登录", href: "/login" },
+    action: { kind: "login", labelKey: "auth.goLogin", href: "/login" },
   },
   EmailUnavailable: {
     messageKey: "errors.EmailUnavailable",
-    action: { kind: "contact", label: "联系站主", href: SITE_CONTACT_MAILTO },
+    action: { kind: "contact", labelKey: "auth.contactOwner", href: SITE_CONTACT_MAILTO },
   },
   EmailVerificationRequired: {
     messageKey: "errors.EmailVerificationRequired",
@@ -95,17 +95,17 @@ const ERROR_TABLE: Record<string, { messageKey: string; action: Action }> = {
   // #10（✅裁决 M7：采纳 INTERACTION 措辞）
   AssetGone: {
     messageKey: "errors.AssetGone",
-    action: { kind: "contact", label: "联系站主", href: SITE_CONTACT_MAILTO },
+    action: { kind: "contact", labelKey: "auth.contactOwner", href: SITE_CONTACT_MAILTO },
   },
   // #11
   ProviderUnavailable: {
     messageKey: "errors.ProviderUnavailable",
-    action: { kind: "reorder", label: "重新下单" },
+    action: { kind: "reorder", labelKey: "catalog.reorder" },
   },
   // #12
   ErrAmountSlotExhausted: {
     messageKey: "errors.ErrAmountSlotExhausted",
-    action: { kind: "reorder", label: "重新下单" },
+    action: { kind: "reorder", labelKey: "catalog.reorder" },
   },
   // #13（无子码默认；子码细化见 VALIDATION_SUB_TABLE）
   ValidationError: {
@@ -116,17 +116,17 @@ const ERROR_TABLE: Record<string, { messageKey: string; action: Action }> = {
   // INTERACTION §0.1-5
   AccountSuspended: {
     messageKey: "errors.AccountSuspended",
-    action: { kind: "contact", label: "联系站主", href: SITE_CONTACT_MAILTO },
+    action: { kind: "contact", labelKey: "auth.contactOwner", href: SITE_CONTACT_MAILTO },
   },
   // UX §3.2（§1.3 自动重挑战一次，正常不触达 UI）
   NonceExpired: {
     messageKey: "errors.NonceExpired",
-    action: { kind: "retry", label: "重试" },
+    action: { kind: "retry", labelKey: "common.retry" },
   },
   // INTERACTION §1.3
   NonceReplay: {
     messageKey: "errors.NonceReplay",
-    action: { kind: "retry", label: "重试" },
+    action: { kind: "retry", labelKey: "common.retry" },
   },
   // UX §3.5
   ProductDelisted: {
@@ -146,7 +146,7 @@ const ERROR_TABLE: Record<string, { messageKey: string; action: Action }> = {
   // 正常 UI 不可达，出现即工程面（INTERACTION §0.2）
   SkillNotOwned: {
     messageKey: "errors.SkillNotOwned",
-    action: { kind: "retry", label: "重试" },
+    action: { kind: "retry", labelKey: "common.retry" },
   },
   // 资产化前置：技能未锻成（无 artifact_ref），无法入库
   SkillNotForged: {
@@ -191,7 +191,7 @@ export function validationSubCode(e: ApiError): ValidationSubCode | null {
 /** 分发函数（INTERACTION §0.2）：UI 统一经此取展示物。t = i18n 取词函数（错误文案进 errors 命名空间） */
 export function errorView(e: unknown, t: TFunc): ErrorViewResult {
   if (!(e instanceof ApiError)) {
-    return { message: t(NETWORK_ERROR_MESSAGE_KEY), action: { kind: "retry", label: "重试" } };
+    return { message: t(NETWORK_ERROR_MESSAGE_KEY), action: { kind: "retry", labelKey: "common.retry" } };
   }
   if (e.code === "ValidationError") {
     const sub = validationSubCode(e);
@@ -214,7 +214,7 @@ export function errorView(e: unknown, t: TFunc): ErrorViewResult {
   const hit = ERROR_TABLE[e.code];
   if (hit) return { message: t(hit.messageKey), action: hit.action };
   // NetworkError / InternalError / 未知码 → #15（message 不透出内部细节）
-  return { message: t(NETWORK_ERROR_MESSAGE_KEY), action: { kind: "retry", label: "重试" } };
+  return { message: t(NETWORK_ERROR_MESSAGE_KEY), action: { kind: "retry", labelKey: "common.retry" } };
 }
 
 // ---------------------------------------------------------------------------

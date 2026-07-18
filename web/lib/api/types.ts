@@ -253,7 +253,10 @@ export interface ForgeJobListItem {
 // Commerce / Payment（api_spec §2；pay_info 统一形 ✅裁决 B1）
 // ---------------------------------------------------------------------------
 
-export type Provider = "wechat_vmq" | "usdt_btcpay" | "usdt_bsc";
+/** 新订单只允许人民币支付轨；历史链上 provider 只存在于服务端旧数据中。 */
+export type Provider = "wechat_vmq";
+/** @deprecated 仅用于旧订单读取、迁移 fixture 与退役提示。 */
+export type LegacyProvider = "usdt_btcpay" | "usdt_bsc";
 export type ProductKind = "credits_pack" | "nail_pack";
 export type Currency = "CNY" | "USDT";
 export type OrderStatus = "placed" | "paid" | "fulfilled" | "expired";
@@ -268,8 +271,9 @@ export interface PayInfo {
   checkout_link?: string;
   is_auto?: 0 | 1;
   expires_at: string;
-  /** 自建链上轨（usdt_bsc）：静态池收款地址 + 链标记（"bsc"） */
+  /** @deprecated 历史链上订单只读兼容；新订单不得生成。 */
   address?: string;
+  /** @deprecated 历史链上订单只读兼容；新订单不得生成。 */
   chain?: string;
 }
 

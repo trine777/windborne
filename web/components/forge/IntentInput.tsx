@@ -7,7 +7,8 @@
 "use client";
 
 import { z } from "zod";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
+import { localeTags } from "@/lib/i18n/config";
 
 export const INTENT_MAX_CHARS = 4000;
 export const INTENT_WARN_THRESHOLD = 3600;
@@ -41,6 +42,7 @@ export function IntentInput({
   error?: string | null;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const n = intentLength(value);
   const over = n > INTENT_MAX_CHARS;
   const warn = !over && n > INTENT_WARN_THRESHOLD;
@@ -63,10 +65,10 @@ export function IntentInput({
         aria-describedby={error ? "intent-brief-error" : undefined}
       />
       <span
-        className="ws-mono pointer-events-none absolute bottom-3 right-3 text-xs"
+        className="ws-mono pointer-events-none absolute bottom-3 end-3 text-xs"
         style={{ color: counterColor }}
       >
-        {n.toLocaleString("en-US")}/{INTENT_MAX_CHARS.toLocaleString("en-US")}
+        {n.toLocaleString(localeTags[locale])}/{INTENT_MAX_CHARS.toLocaleString(localeTags[locale])}
       </span>
       {error ? (
         <p

@@ -61,7 +61,7 @@ function legacyName(p: Eip1193Provider): string {
   if (p.isMetaMask) return "MetaMask";
   if (p.isOkxWallet || p.isOKExWallet) return "OKX Wallet";
   if (p.isBinance) return "Binance Wallet";
-  return "浏览器钱包";
+  return "auth.evmGenericWallet";
 }
 
 /**

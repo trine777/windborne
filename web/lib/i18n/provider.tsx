@@ -13,16 +13,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ar, en, zh } from "./dictionaries";
 import {
   type Locale,
-  defaultLocale,
   dir,
   LOCALE_COOKIE,
   normalizeLocale,
 } from "./config";
-
-const dictionaries = { zh, ar, en } as const;
+import { translate } from "./translate";
 
 type TVars = Record<string, string | number>;
 type I18nValue = {
@@ -32,15 +29,6 @@ type I18nValue = {
 };
 
 const I18nContext = createContext<I18nValue | null>(null);
-
-function getByPath(obj: unknown, path: string): string | undefined {
-  let cur: unknown = obj;
-  for (const key of path.split(".")) {
-    if (cur == null || typeof cur !== "object") return undefined;
-    cur = (cur as Record<string, unknown>)[key];
-  }
-  return typeof cur === "string" ? cur : undefined;
-}
 
 export function LocaleProvider({
   initialLocale,
@@ -62,18 +50,7 @@ export function LocaleProvider({
   }, []);
 
   const t = useCallback(
-    (path: string, vars?: TVars) => {
-      let s =
-        getByPath(dictionaries[locale], path) ??
-        getByPath(dictionaries[defaultLocale], path) ??
-        path;
-      if (vars) {
-        for (const [k, v] of Object.entries(vars)) {
-          s = s.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
-        }
-      }
-      return s;
-    },
+    (path: string, vars?: TVars) => translate(locale, path, vars),
     [locale],
   );
 

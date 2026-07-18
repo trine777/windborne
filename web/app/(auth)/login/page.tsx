@@ -183,7 +183,7 @@ function PasswordLogin({
       />
       {formState.errors.provider_uid ? (
         <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-          {formState.errors.provider_uid.message}
+          {t(formState.errors.provider_uid.message ?? "")}
         </p>
       ) : null}
       <label htmlFor="login_password" className="text-xs text-[var(--ws-ink-soft)]">
@@ -198,7 +198,7 @@ function PasswordLogin({
       />
       {formState.errors.password ? (
         <p className="text-xs" style={{ color: "var(--ws-error)" }}>
-          {formState.errors.password.message}
+          {t(formState.errors.password.message ?? "")}
         </p>
       ) : null}
       <Button
@@ -322,7 +322,7 @@ function EvmWalletLogin({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={w.icon} alt="" className="h-4 w-4" />
               ) : null}
-              {w.name}
+              {t(w.name)}
             </button>
           ))}
         </div>

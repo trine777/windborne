@@ -14,6 +14,7 @@ import {
   refreshOnce,
 } from "@/lib/auth/refresh";
 import { toast } from "@/lib/toast";
+import { translateDocument } from "@/lib/i18n/translate";
 import type { ApiErrorBody } from "./types";
 
 /** 同源（SECURITY_DESIGN S5）：客户端永远走相对路径；dev 由 next.config rewrites 代理到 gateway */
@@ -166,7 +167,7 @@ export async function apiFetch<T>(
 
   // §0.1-5 全局兜底：任意响应出现 AccountSuspended → toast + 登出清理 → 跳 /
   if (err.code === "AccountSuspended") {
-    toast("error", "账号已停用，请联系站主");
+    toast("error", translateDocument("errors.AccountSuspended"));
     const hasSession =
       useAuthStore.getState().access !== null ||
       (typeof window !== "undefined" &&

@@ -9,11 +9,15 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { Card } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { CopyBlock } from "@/components/mcp/CopyBlock";
 import { DownloadPanel } from "@/components/mcp/DownloadPanel";
 import { useT } from "@/lib/i18n/provider";
+import { refreshOnce } from "@/lib/auth/refresh";
+import { toast } from "@/lib/toast";
 
 const BUILD_CMD = `cd backend && go build -o ~/bin/windborne-mcp ./cmd/windborne-mcp`;
 
@@ -23,8 +27,7 @@ const CURSOR_JSON = `{
       "command": "/Users/you/bin/windborne-mcp",
       "env": {
         "WINDBORNE_BASE_URL": "https://windborneos.com",
-        "WINDBORNE_PROVIDER_UID": "you@example.com",
-        "WINDBORNE_PASSWORD": "your-password"
+        "WINDBORNE_JWT": "paste-a-fresh-token-from-step-3"
       }
     }
   }
@@ -32,17 +35,19 @@ const CURSOR_JSON = `{
 
 const CLAUDE_JSON = CURSOR_JSON;
 
-const JWT_JSON = `{
+function jwtConfig(token: string): string {
+  return `{
   "mcpServers": {
     "windborne": {
       "command": "/Users/you/bin/windborne-mcp",
       "env": {
         "WINDBORNE_BASE_URL": "https://windborneos.com",
-        "WINDBORNE_JWT": "eyJhbGci..."
+        "WINDBORNE_JWT": "${token}"
       }
     }
   }
 }`;
+}
 
 /** 工具清单：desc/params 存字典 key，渲染时 t()（name/参数枚举为 wire，不译） */
 const TOOLS: ReadonlyArray<{
@@ -67,6 +72,20 @@ function StepNum({ n }: { n: number }) {
 
 export default function McpAccessPage() {
   const t = useT();
+  const [temporaryToken, setTemporaryToken] = useState<string | null>(null);
+  const [generatingToken, setGeneratingToken] = useState(false);
+
+  async function generateTemporaryToken() {
+    setGeneratingToken(true);
+    const token = await refreshOnce();
+    setGeneratingToken(false);
+    if (!token) {
+      toast("error", t("me.mcpTokenFailed"));
+      return;
+    }
+    setTemporaryToken(token);
+    toast("success", t("me.mcpTokenReady"));
+  }
   return (
     <div className="ws-fade-up flex flex-col gap-8">
       <header className="flex flex-col gap-3">
@@ -150,34 +169,43 @@ export default function McpAccessPage() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Card>
             <div className="mb-2 flex items-center gap-2">
-              <h3 className="text-sm font-medium">{t("me.mcpAuthEmailTitle")}</h3>
+              <h3 className="text-sm font-medium">{t("me.mcpAuthJwtTitle")}</h3>
               <Chip tone="success" dot={false}>
                 {t("me.mcpAuthRecommended")}
+              </Chip>
+            </div>
+            <p className="text-sm text-[var(--ws-ink-soft)]">
+              {t("me.mcpAuthJwtDesc1")}<span className="ws-mono">WINDBORNE_JWT</span>{t("me.mcpAuthJwtDesc2")}
+            </p>
+            <Button
+              variant="secondary"
+              className="mt-3"
+              loading={generatingToken}
+              onClick={() => void generateTemporaryToken()}
+            >
+              {t("me.mcpGenerateToken")}
+            </Button>
+            {temporaryToken ? (
+              <div className="mt-3">
+                <CopyBlock
+                  code={jwtConfig(temporaryToken)}
+                  label={t("me.mcpAuthJwtLabel")}
+                  language="json"
+                />
+              </div>
+            ) : null}
+          </Card>
+          <Card>
+            <div className="mb-2 flex items-center gap-2">
+              <h3 className="text-sm font-medium">{t("me.mcpAuthEmailTitle")}</h3>
+              <Chip tone="warning" dot={false}>
+                {t("me.mcpAuthLegacy")}
               </Chip>
             </div>
             <p className="text-sm text-[var(--ws-ink-soft)]">
               {t("me.mcpAuthEmailDesc1")}<span className="ws-mono">WINDBORNE_PROVIDER_UID</span>{t("me.mcpAuthEmailDesc2")}
               <span className="ws-mono">WINDBORNE_PASSWORD</span>{t("me.mcpAuthEmailDesc3")}
             </p>
-          </Card>
-          <Card>
-            <div className="mb-2 flex items-center gap-2">
-              <h3 className="text-sm font-medium">{t("me.mcpAuthJwtTitle")}</h3>
-              <Chip tone="neutral" dot={false}>
-                {t("me.mcpAuthShortSession")}
-              </Chip>
-            </div>
-            <p className="text-sm text-[var(--ws-ink-soft)]">
-              {t("me.mcpAuthJwtDesc1")}<span className="ws-mono">WINDBORNE_JWT</span>{t("me.mcpAuthJwtDesc2")}
-            </p>
-            <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]">
-                {t("me.mcpAuthJwtToggle")}
-              </summary>
-              <div className="mt-2">
-                <CopyBlock code={JWT_JSON} label={t("me.mcpAuthJwtLabel")} language="json" />
-              </div>
-            </details>
           </Card>
         </div>
         <div
@@ -239,7 +267,7 @@ export default function McpAccessPage() {
         <Card>
           <ul className="flex flex-col gap-2 text-sm text-[var(--ws-ink-soft)]">
             <li>
-              {t("me.mcpBilling1Pre")}<span className="ws-mono">500 credits</span>
+              {t("me.mcpBilling1Pre")}<span className="ws-mono" title="500 credits">¥5</span>
               {t("me.mcpBilling1Post")}
             </li>
             <li>{t("me.mcpBilling2")}</li>

@@ -12,15 +12,16 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Menu, X } from "lucide-react";
+import { Menu, User, X } from "lucide-react";
 import { useAuthStore } from "@/lib/auth/store";
 import { refreshOnce, logout } from "@/lib/auth/refresh";
 import { getWallet } from "@/lib/api/endpoints/wallet";
 import { qk } from "@/lib/query/keys";
 import { formatCredits, creditsToYuan } from "@/lib/format";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { BrandLogo } from "@/components/BrandLogo";
 
 /** 头像菜单/抽屉共用账户项：[字典 key, href]（UX §2.1） */
 const ACCOUNT_ITEMS: ReadonlyArray<readonly [string, string]> = [
@@ -89,6 +90,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
 function AppHeader() {
   const t = useT();
+  const { locale } = useLocale();
   const pathname = usePathname();
   const wallet = useQuery({ queryKey: qk.wallet, queryFn: getWallet });
 
@@ -104,7 +106,7 @@ function AppHeader() {
       <div className="mx-auto flex h-14 max-w-[1080px] items-center justify-between px-4 md:px-12">
         <div className="flex items-center gap-8">
           <Link href="/" className="whitespace-nowrap text-base font-medium">
-            ◆ windborne
+            <BrandLogo />
           </Link>
           {/* 桌面导航（<768px 收进抽屉，UX §2.2） */}
           <nav className="hidden gap-6 md:flex">
@@ -122,13 +124,11 @@ function AppHeader() {
         </div>
         <div className="flex items-center gap-4">
           <LanguageSwitcher className="hidden md:inline-flex" />
-          {/* 钱包余额徽章：等宽数字展示可用 credits，hover 换算 ¥；quota>0 → info 圆点 */}
+          {/* 钱包余额徽章：人民币为用户主单位；credits 仅在 tooltip 辅助展示。 */}
           <Link
             href="/me/wallet"
             className="flex items-center gap-2 rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] px-3 py-1"
-            title={
-              wallet.data ? `≈ ${creditsToYuan(wallet.data.available)}` : undefined
-            }
+            title={wallet.data ? formatCredits(wallet.data.available, locale) : undefined}
           >
             {wallet.data && wallet.data.free_forge_quota > 0 ? (
               <>
@@ -144,11 +144,11 @@ function AppHeader() {
             ) : null}
             {wallet.data ? (
               <span className="ws-mono text-sm">
-                ⬡ {formatCredits(wallet.data.available)}
+                {creditsToYuan(wallet.data.available)}
                 {/* M2：hover ¥换算对读屏可达 */}
                 <span className="sr-only">
                   {t("shell.walletApproxSr", {
-                    amount: creditsToYuan(wallet.data.available),
+                    amount: formatCredits(wallet.data.available, locale),
                   })}
                 </span>
               </span>
@@ -160,10 +160,11 @@ function AppHeader() {
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button
-                className="hidden h-8 w-8 items-center justify-center rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] text-xs text-[var(--ws-ink-soft)] md:flex"
+                className="hidden h-8 w-8 items-center justify-center rounded-[var(--ws-radius-sm)] border border-[var(--ws-line)] bg-[var(--ws-paper-2)] text-[var(--ws-ink-soft)] transition-colors hover:border-[var(--ws-ink-soft)] hover:text-[var(--ws-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ws-accent)] md:flex"
                 aria-label={t("shell.accountMenu")}
+                title={t("shell.accountMenu")}
               >
-                {t("shell.avatar")}
+                <User size={18} strokeWidth={1.75} aria-hidden />
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>

@@ -12,6 +12,7 @@ import * as me from "./groups/me";
 import * as catalog from "./groups/catalog";
 import * as misc from "./groups/misc";
 import * as errors from "./groups/errors";
+import * as legal from "./groups/legal";
 
 export const en = {
   ...enCore,
@@ -21,6 +22,7 @@ export const en = {
   catalog: catalog.en,
   misc: misc.en,
   errors: errors.en,
+  legal: legal.en,
 };
 
 export const ar = {
@@ -31,6 +33,7 @@ export const ar = {
   catalog: catalog.ar,
   misc: misc.ar,
   errors: errors.ar,
+  legal: legal.ar,
 };
 
 export const zh = {
@@ -41,6 +44,7 @@ export const zh = {
   catalog: catalog.zh,
   misc: misc.zh,
   errors: errors.zh,
+  legal: legal.zh,
 };
 
 export type Dictionary = typeof en;

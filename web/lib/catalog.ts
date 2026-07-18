@@ -148,32 +148,43 @@ export const RECHARGE_DISCOUNT_LADDER: ReadonlyArray<{
 }> = [
   { range: "¥5 – ¥599", label: "catalog.discountLabelFull" },
   { range: "¥600 – ¥999", label: "catalog.discountLabel80" },
-  { range: "¥1000 及以上", label: "catalog.discountLabel65" },
+  { range: "¥1000+", label: "catalog.discountLabel65" },
 ] as const;
+
+/** 后端当前返回中文展示标签；在 API 提供稳定 code 前先收敛为字典 key。 */
+const RECHARGE_DISCOUNT_LABEL_KEYS: Readonly<Record<string, string>> = {
+  原价: "catalog.discountLabelFull",
+  "8折": "catalog.discountLabel80",
+  "6.5折": "catalog.discountLabel65",
+};
+
+export function rechargeDiscountLabelKey(label: string): string {
+  return RECHARGE_DISCOUNT_LABEL_KEYS[label] ?? label;
+}
 
 export const RECHARGE_TIERS: readonly RechargeTier[] = [
   {
     product_id: "3c8e5b2a-1f64-4d7e-8b93-5a1c7e4f9d03",
     price_yuan: 100,
     credits: 10_000,
-    discount_label: "原价",
-    unit_label: "¥5/锻",
+    discount_label: "catalog.discountLabelFull",
+    unit_label: "¥5/forge",
     forge_times: 20,
   },
   {
     product_id: "5d4f1a9c-2b87-4f3e-9a61-0c2d8f5e7a01",
     price_yuan: 600,
     credits: 75_000,
-    discount_label: "8折",
-    unit_label: "¥4/锻",
+    discount_label: "catalog.discountLabel80",
+    unit_label: "¥4/forge",
     forge_times: 150,
   },
   {
     product_id: "7f2a9d4e-6c31-48b5-a2e7-9b0d3f6c8e04",
     price_yuan: 1000,
     credits: 153_846,
-    discount_label: "6.5折",
-    unit_label: "¥3.25/锻",
+    discount_label: "catalog.discountLabel65",
+    unit_label: "¥3.25/forge",
     forge_times: 307,
   },
 ] as const;

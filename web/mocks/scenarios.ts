@@ -34,6 +34,7 @@ import type {
   LibraryItem,
   OrderListItem,
   PayInfo,
+  LegacyProvider,
   Provider,
   Skill,
   SkillDetail,
@@ -193,7 +194,7 @@ export interface MockOrder {
   order_no: string;
   product_id: string;
   kind: "credits_pack" | "nail_pack";
-  provider: Provider;
+  provider: Provider | LegacyProvider;
   amount: string;
   currency: "CNY" | "USDT";
   placed_at: number;

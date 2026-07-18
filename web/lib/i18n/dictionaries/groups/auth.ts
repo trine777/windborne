@@ -4,7 +4,7 @@
  */
 export const en: Record<string, string> = {
   // 共享锚点词（withContactLink 切分用同一 key 的值）
-  contactOwner: "contact the owner",
+  contactOwner: "contact support",
 
   // 登录页 tabs
   tabPassword: "Password",
@@ -21,8 +21,8 @@ export const en: Record<string, string> = {
   registerLink: "Sign up →",
 
   // 登录页 — 密码错误
-  loginBadCredentials: "Incorrect account or password",
-  accountSuspended: "This account has been suspended, please contact the owner",
+  loginBadCredentials: "Email or password is incorrect",
+  accountSuspended: "This account has been suspended. Please contact support",
 
   // EVM 钱包登录 — 步骤标签
   evmDiscovering: "Detecting wallet…",
@@ -30,22 +30,23 @@ export const en: Record<string, string> = {
   evmSigning: "Waiting for wallet signature…",
   evmVerifying: "Verifying signature…",
   evmLoginButton: "Log in with MetaMask / OKX Wallet",
-  evmPickPrompt: "Multiple wallets detected, please choose:",
-  evmConfirmInWallet: "Please confirm the signature in your wallet popup",
+  evmPickPrompt: "Multiple wallets detected. Choose one to continue:",
+  evmGenericWallet: "Browser wallet",
+  evmConfirmInWallet: "Confirm the signature request in your wallet",
   evmFirstUseHint:
-    "First time? Sign up and log in first, then bind your address on the “Wallet” page to enable wallet-signature login",
+    "New to wallet login? Sign up with email first, then bind your address on the Wallet page",
 
   // EVM 钱包登录 — 错误
   evmAuthFailed:
-    "Signature verification failed, or this address is not bound to an account. Please log in with a password first, bind the address on the “Wallet” page, then use wallet login",
+    "This address isn't bound to an account, or the signature couldn't be verified. Log in with your password, bind the address on the Wallet page, and try again",
   signatureExpiredRetry: "The signature has expired, please try again",
   signatureInvalidRetry: "The signature request is no longer valid, please try again",
   walletAddressInvalid: "Invalid wallet address format",
   evmNotDetected:
-    "No EVM injected wallet detected. Please install the MetaMask or OKX Wallet extension first",
+    "No compatible browser wallet detected. Install MetaMask or OKX Wallet, then try again",
 
   // TronLink 钱包登录
-  tronMissingPrompt: "TronLink wallet extension not detected. Please install it first:",
+  tronMissingPrompt: "TronLink wasn't detected. Install the extension, then try again:",
   tronWebsite: "TronLink website ↗",
   tronLoginButton: "Log in with TronLink",
   tronConnecting: "Connecting wallet…",
@@ -77,12 +78,14 @@ export const en: Record<string, string> = {
   registerButton: "Sign up",
   hasAccountPrompt: "Already have an account?",
   loginLink: "Log in →",
-  registerBonus: "⬡ Get 1 free forge on sign-up — take a look at the flames first",
+  registerBonus: "⬡ Create an account and get your first forge free",
+  acceptTermsPre: "I have read and agree to the",
+  acceptTermsJoin: " and ",
 
   // 注册页 — 错误
   enterValidEmailFirst: "Please enter a valid email before sending the code",
   emailUnavailableSend:
-    "Email service is not yet available, so the code can't be sent. Please try again later or contact the owner",
+    "We couldn't send the verification code. Try again later or contact support",
   rateLimited: "Sending too frequently, please try again shortly",
   emailFormatInvalid: "Invalid email format",
   registerValidation:
@@ -91,29 +94,45 @@ export const en: Record<string, string> = {
   emailCodeInvalid: "Incorrect code, please check and try again",
   emailCodeExpired: "The code has expired, please resend it",
   emailUnavailableRegister:
-    "Email service is not yet available, so registration verification can't be completed",
+    "Email verification is temporarily unavailable. Please try again later",
 
   // 找回密码页
   resetTitle: "Recover password",
-  resetContactPrompt: "Didn't receive the email or having other issues? Please",
+  resetContactPrompt: "Didn't receive the email or need help?",
   requestEmailLabel: "① Registered email",
   sendResetCode: "Send reset code",
   resendResetCode: "Resend reset code",
   resetCodeSentHint:
-    "⬡ If this email is registered, a reset code has been sent (valid for 30 minutes); please check your inbox",
+    "If an account uses this email, we'll send a reset code valid for 30 minutes. Check your inbox and spam folder",
   haveResetCodeHint: "Already have a reset code? Fill in the form below directly",
   resetCodeLabel: "② Reset code",
   newPasswordLabel: "New password",
   resetButton: "Reset password",
   resetSuccess: "Password reset, please log in with your new password",
   resetCodeInvalid:
-    "The reset code is invalid or has expired, please resend it or contact the owner",
+    "This reset code is invalid or has expired. Request a new code or contact support",
   requestInvalid: "The request content is invalid",
+
+  // 本地表单校验（Zod message 保存这些 key，页面再经 t() 解析）
+  validationPasswordMin: "Password must be at least 10 characters",
+  validationPasswordMax: "Password must be no more than 256 characters",
+  validationAccountMax: "Email must be no more than 254 characters",
+  validationEmailFormat: "Invalid email format",
+  validationCodeSixDigits: "Enter the 6-digit verification code",
+  validationTermsRequired: "Read and accept the terms and privacy policy to continue",
+  validationPasswordsMismatch: "The two passwords do not match",
+  validationAccountRequired: "Enter your email",
+  validationPasswordRequired: "Enter your password",
+  validationCurrentPasswordRequired: "Enter your current password",
+  validationNewPasswordDifferent: "The new password must differ from the current password",
+  validationRegisteredEmailRequired: "Enter your registered email",
+  validationValidEmailRequired: "Enter a valid email",
+  validationResetCodeRequired: "Enter the reset code",
 };
 
 export const zh: Record<string, string> = {
   ...en,
-  contactOwner: "联系站主",
+  contactOwner: "联系支持",
   tabPassword: "密码",
   tabWallet: "钱包签名",
   or: "或",
@@ -124,22 +143,23 @@ export const zh: Record<string, string> = {
   forgotPasswordLink: "用重置码找回 →",
   noAccountPrompt: "还没有账号？",
   registerLink: "注册 →",
-  loginBadCredentials: "账号或密码错误",
-  accountSuspended: "账号已停用，请联系站主",
+  loginBadCredentials: "邮箱或密码不正确",
+  accountSuspended: "账号已停用，请联系支持",
   evmDiscovering: "正在检测钱包…",
   evmConnecting: "正在连接钱包…",
   evmSigning: "等待钱包签名…",
   evmVerifying: "正在验证签名…",
   evmLoginButton: "使用 MetaMask / OKX Wallet 登录",
-  evmPickPrompt: "检测到多个钱包，请选择：",
-  evmConfirmInWallet: "请在钱包弹窗中确认签名",
-  evmFirstUseHint: "首次使用？请先注册并登录，再到“钱包”页绑定地址，即可使用钱包签名登录",
-  evmAuthFailed: "签名验证失败或该地址未绑定账号。请先用密码登录，在“钱包”页绑定地址后再使用钱包登录",
+  evmPickPrompt: "检测到多个钱包，请选择一个继续：",
+  evmGenericWallet: "浏览器钱包",
+  evmConfirmInWallet: "请在钱包中确认签名请求",
+  evmFirstUseHint: "首次使用钱包登录？请先用邮箱注册，再到“钱包”页绑定地址",
+  evmAuthFailed: "该地址尚未绑定账号，或签名验证失败。请先用密码登录，在“钱包”页绑定地址后重试",
   signatureExpiredRetry: "签名已过期，请重试",
   signatureInvalidRetry: "签名请求已失效，请重试",
   walletAddressInvalid: "钱包地址格式异常",
-  evmNotDetected: "未检测到 EVM 钱包，请先安装 MetaMask 或 OKX Wallet 扩展",
-  tronMissingPrompt: "未检测到 TronLink 钱包扩展，请先安装：",
+  evmNotDetected: "未检测到兼容的钱包。请安装 MetaMask 或 OKX Wallet 后重试",
+  tronMissingPrompt: "未检测到 TronLink，请安装扩展后重试：",
   tronWebsite: "TronLink 官网 ↗",
   tronLoginButton: "使用 TronLink 登录",
   tronConnecting: "正在连接钱包…",
@@ -166,34 +186,50 @@ export const zh: Record<string, string> = {
   registerButton: "注册",
   hasAccountPrompt: "已有账号？",
   loginLink: "登录 →",
-  registerBonus: "⬡ 注册即得 1 次免费锻造——先看看炉火",
+  registerBonus: "⬡ 注册即享首次锻造免费",
+  acceptTermsPre: "我已阅读并同意",
+  acceptTermsJoin: "和",
   enterValidEmailFirst: "请先填写有效邮箱，再发送验证码",
-  emailUnavailableSend: "邮件服务暂未开通，暂时无法发送验证码。请稍后再试或联系站主",
+  emailUnavailableSend: "验证码发送失败，请稍后重试或联系支持",
   rateLimited: "发送太频繁了，请稍候再试",
   emailFormatInvalid: "邮箱格式不正确",
   registerValidation: "邮箱格式不正确，或密码不符合要求（至少 10 个字符）",
   emailVerificationRequired: "请先获取邮箱验证码",
   emailCodeInvalid: "验证码错误，请检查后重试",
   emailCodeExpired: "验证码已过期，请重新发送",
-  emailUnavailableRegister: "邮件服务暂未开通，暂时无法完成注册验证",
+  emailUnavailableRegister: "邮箱验证暂不可用，请稍后重试",
   resetTitle: "找回密码",
-  resetContactPrompt: "没有收到邮件或遇到其他问题？请",
+  resetContactPrompt: "没有收到邮件或需要帮助？",
   requestEmailLabel: "① 注册邮箱",
   sendResetCode: "发送重置码",
   resendResetCode: "重新发送重置码",
-  resetCodeSentHint: "⬡ 如果该邮箱已注册，重置码已发送（30 分钟内有效），请查收邮件",
+  resetCodeSentHint: "如果该邮箱已注册，我们会发送 30 分钟内有效的重置码。请检查收件箱和垃圾邮件",
   haveResetCodeHint: "已有重置码？直接填写下方表单",
   resetCodeLabel: "② 重置码",
   newPasswordLabel: "新密码",
   resetButton: "重置密码",
   resetSuccess: "密码已重置，请使用新密码登录",
-  resetCodeInvalid: "重置码无效或已过期，请重新发送或联系站主",
+  resetCodeInvalid: "重置码无效或已过期，请重新获取或联系支持",
   requestInvalid: "请求内容无效",
+  validationPasswordMin: "密码至少 10 个字符",
+  validationPasswordMax: "密码最长 256 个字符",
+  validationAccountMax: "邮箱最长 254 个字符",
+  validationEmailFormat: "邮箱格式不正确",
+  validationCodeSixDigits: "请输入 6 位验证码",
+  validationTermsRequired: "请先阅读并同意服务条款和隐私政策",
+  validationPasswordsMismatch: "两次输入不一致",
+  validationAccountRequired: "请输入邮箱",
+  validationPasswordRequired: "请输入密码",
+  validationCurrentPasswordRequired: "请输入当前密码",
+  validationNewPasswordDifferent: "新密码不能与当前密码相同",
+  validationRegisteredEmailRequired: "请输入注册邮箱",
+  validationValidEmailRequired: "请输入有效邮箱",
+  validationResetCodeRequired: "请输入重置码",
 };
 
 export const ar: Record<string, string> = {
   // 共享锚点词（withContactLink 切分用同一 key 的值）
-  contactOwner: "التواصل مع المالك",
+  contactOwner: "التواصل مع الدعم",
 
   // 登录页 tabs
   tabPassword: "كلمة المرور",
@@ -210,8 +246,8 @@ export const ar: Record<string, string> = {
   registerLink: "إنشاء حساب ←",
 
   // 登录页 — 密码错误
-  loginBadCredentials: "الحساب أو كلمة المرور غير صحيحة",
-  accountSuspended: "تم إيقاف هذا الحساب، يُرجى التواصل مع المالك",
+  loginBadCredentials: "البريد الإلكتروني أو كلمة المرور غير صحيحة",
+  accountSuspended: "تم إيقاف هذا الحساب. يُرجى التواصل مع الدعم",
 
   // EVM 钱包登录 — 步骤标签
   evmDiscovering: "جارٍ الكشف عن المحفظة…",
@@ -219,22 +255,23 @@ export const ar: Record<string, string> = {
   evmSigning: "في انتظار توقيع المحفظة…",
   evmVerifying: "جارٍ التحقق من التوقيع…",
   evmLoginButton: "تسجيل الدخول عبر MetaMask / محفظة OKX",
-  evmPickPrompt: "تم اكتشاف عدة محافظ، يُرجى الاختيار:",
-  evmConfirmInWallet: "يُرجى تأكيد التوقيع في نافذة المحفظة المنبثقة",
+  evmPickPrompt: "تم اكتشاف عدة محافظ. اختر واحدة للمتابعة:",
+  evmGenericWallet: "محفظة المتصفح",
+  evmConfirmInWallet: "أكّد طلب التوقيع في محفظتك",
   evmFirstUseHint:
-    "أول مرة؟ أنشئ حسابًا وسجّل الدخول أولًا، ثم اربط عنوانك في صفحة «المحفظة» لتفعيل تسجيل الدخول بتوقيع المحفظة",
+    "جديد في تسجيل الدخول بالمحفظة؟ أنشئ حسابًا بالبريد أولًا، ثم اربط عنوانك في صفحة «المحفظة»",
 
   // EVM 钱包登录 — 错误
   evmAuthFailed:
-    "فشل التحقق من التوقيع، أو أن هذا العنوان غير مرتبط بحساب. يُرجى تسجيل الدخول بكلمة المرور أولًا، ثم ربط العنوان في صفحة «المحفظة»، وبعدها استخدم تسجيل الدخول بالمحفظة",
+    "هذا العنوان غير مرتبط بحساب، أو تعذّر التحقق من التوقيع. سجّل الدخول بكلمة المرور، واربط العنوان في صفحة «المحفظة»، ثم حاول مجددًا",
   signatureExpiredRetry: "انتهت صلاحية التوقيع، يُرجى المحاولة مرة أخرى",
   signatureInvalidRetry: "لم يعد طلب التوقيع صالحًا، يُرجى المحاولة مرة أخرى",
   walletAddressInvalid: "تنسيق عنوان المحفظة غير صحيح",
   evmNotDetected:
-    "لم يتم اكتشاف محفظة EVM مُضمَّنة. يُرجى تثبيت إضافة MetaMask أو محفظة OKX أولًا",
+    "لم تُكتشف محفظة متصفح متوافقة. ثبّت MetaMask أو محفظة OKX ثم حاول مجددًا",
 
   // TronLink 钱包登录
-  tronMissingPrompt: "لم يتم اكتشاف إضافة محفظة TronLink. يُرجى تثبيتها أولًا:",
+  tronMissingPrompt: "لم يُكتشف TronLink. ثبّت الإضافة ثم حاول مجددًا:",
   tronWebsite: "الموقع الرسمي لـ TronLink ↗",
   tronLoginButton: "تسجيل الدخول عبر TronLink",
   tronConnecting: "جارٍ الاتصال بالمحفظة…",
@@ -266,12 +303,14 @@ export const ar: Record<string, string> = {
   registerButton: "إنشاء حساب",
   hasAccountPrompt: "هل لديك حساب بالفعل؟",
   loginLink: "تسجيل الدخول ←",
-  registerBonus: "⬡ احصل على عملية صهر مجانية واحدة عند التسجيل — ألقِ نظرة على اللهب أولًا",
+  registerBonus: "⬡ أنشئ حسابًا واحصل على صياغتك الأولى مجانًا",
+  acceptTermsPre: "قرأت وأوافق على",
+  acceptTermsJoin: " و",
 
   // 注册页 — 错误
   enterValidEmailFirst: "يُرجى إدخال بريد إلكتروني صالح قبل إرسال الرمز",
   emailUnavailableSend:
-    "خدمة البريد الإلكتروني غير متاحة حاليًا، لذا تعذّر إرسال الرمز. يُرجى المحاولة لاحقًا أو التواصل مع المالك",
+    "تعذّر إرسال رمز التحقق. حاول لاحقًا أو تواصل مع الدعم",
   rateLimited: "الإرسال متكرر جدًا، يُرجى المحاولة بعد قليل",
   emailFormatInvalid: "تنسيق البريد الإلكتروني غير صحيح",
   registerValidation:
@@ -280,22 +319,36 @@ export const ar: Record<string, string> = {
   emailCodeInvalid: "الرمز غير صحيح، يُرجى التحقق والمحاولة مرة أخرى",
   emailCodeExpired: "انتهت صلاحية الرمز، يُرجى إعادة الإرسال",
   emailUnavailableRegister:
-    "خدمة البريد الإلكتروني غير متاحة حاليًا، لذا تعذّر إكمال التحقق للتسجيل",
+    "التحقق عبر البريد غير متاح مؤقتًا. حاول لاحقًا",
 
   // 找回密码页
   resetTitle: "استرداد كلمة المرور",
-  resetContactPrompt: "لم تستلم البريد الإلكتروني أو واجهت مشكلات أخرى؟ يُرجى",
+  resetContactPrompt: "لم تستلم الرسالة أو تحتاج إلى مساعدة؟",
   requestEmailLabel: "① البريد الإلكتروني المسجَّل",
   sendResetCode: "إرسال رمز إعادة التعيين",
   resendResetCode: "إعادة إرسال رمز إعادة التعيين",
   resetCodeSentHint:
-    "⬡ إذا كان هذا البريد الإلكتروني مسجَّلًا، فقد تم إرسال رمز إعادة التعيين (صالح لمدة ٣٠ دقيقة)؛ يُرجى التحقق من بريدك",
+    "إذا كان هذا البريد مرتبطًا بحساب، فسنرسل رمزًا صالحًا لمدة ٣٠ دقيقة. تحقّق من صندوق الوارد والبريد غير المرغوب فيه",
   haveResetCodeHint: "هل لديك رمز إعادة تعيين بالفعل؟ املأ النموذج أدناه مباشرة",
   resetCodeLabel: "② رمز إعادة التعيين",
   newPasswordLabel: "كلمة المرور الجديدة",
   resetButton: "إعادة تعيين كلمة المرور",
   resetSuccess: "تمت إعادة تعيين كلمة المرور، يُرجى تسجيل الدخول بكلمة المرور الجديدة",
   resetCodeInvalid:
-    "رمز إعادة التعيين غير صالح أو منتهي الصلاحية، يُرجى إعادة الإرسال أو التواصل مع المالك",
+    "رمز إعادة التعيين غير صالح أو منتهي الصلاحية. اطلب رمزًا جديدًا أو تواصل مع الدعم",
   requestInvalid: "محتوى الطلب غير صالح",
+  validationPasswordMin: "يجب ألا تقل كلمة المرور عن ١٠ أحرف",
+  validationPasswordMax: "يجب ألا تزيد كلمة المرور على ٢٥٦ حرفًا",
+  validationAccountMax: "يجب ألا يزيد البريد الإلكتروني على ٢٥٤ حرفًا",
+  validationEmailFormat: "تنسيق البريد الإلكتروني غير صحيح",
+  validationCodeSixDigits: "أدخل رمز التحقق المكوّن من ٦ أرقام",
+  validationTermsRequired: "اقرأ الشروط وسياسة الخصوصية ووافق عليهما للمتابعة",
+  validationPasswordsMismatch: "كلمتا المرور غير متطابقتين",
+  validationAccountRequired: "أدخل بريدك الإلكتروني",
+  validationPasswordRequired: "أدخل كلمة المرور",
+  validationCurrentPasswordRequired: "أدخل كلمة المرور الحالية",
+  validationNewPasswordDifferent: "يجب أن تختلف كلمة المرور الجديدة عن الحالية",
+  validationRegisteredEmailRequired: "أدخل بريدك الإلكتروني المسجّل",
+  validationValidEmailRequired: "أدخل بريدًا إلكترونيًا صالحًا",
+  validationResetCodeRequired: "أدخل رمز إعادة التعيين",
 };

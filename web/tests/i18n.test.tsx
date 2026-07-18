@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import {
@@ -9,6 +9,13 @@ import {
 } from "@/lib/i18n/config";
 import { ar, en, zh } from "@/lib/i18n/dictionaries";
 import { LocaleProvider } from "@/lib/i18n/provider";
+import { translate, translateDocument } from "@/lib/i18n/translate";
+import { loginSchema } from "@/lib/auth/schemas";
+
+const { refreshMock } = vi.hoisted(() => ({ refreshMock: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: refreshMock }),
+}));
 
 function flatten(
   value: unknown,
@@ -30,7 +37,10 @@ function placeholders(value: string): string[] {
 }
 
 describe("三语配置", () => {
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    refreshMock.mockClear();
+  });
 
   it("按中文、阿拉伯语、英语排序，并以中文为默认语言", () => {
     expect(locales).toEqual(["zh", "ar", "en"]);
@@ -86,5 +96,26 @@ describe("三语配置", () => {
     expect(document.documentElement.lang).toBe("ar");
     expect(document.documentElement.dir).toBe("rtl");
     expect(document.cookie).toContain("locale=ar");
+    expect(refreshMock).toHaveBeenCalledOnce();
+  });
+
+  it("数字插值按当前语言格式化", () => {
+    expect(translate("zh", "me.walletFreeForge", { n: 12 })).toContain("12");
+    expect(translate("en", "me.walletFreeForge", { n: 12 })).toContain("12");
+    expect(translate("ar", "me.walletFreeForge", { n: 12 })).toContain("١٢");
+  });
+
+  it("认证校验与 Provider 外错误均按当前语言取词", () => {
+    const result = loginSchema.safeParse({ provider_uid: "", password: "" });
+    expect(result.success).toBe(false);
+    const key = result.error?.issues[0]?.message ?? "";
+    expect(key).toBe("auth.validationAccountRequired");
+    expect(translate("en", key)).toBe(en.auth.validationAccountRequired);
+    expect(translate("ar", key)).toBe(ar.auth.validationAccountRequired);
+
+    document.documentElement.lang = "ar";
+    expect(translateDocument("errors.AccountSuspended")).toBe(
+      ar.errors.AccountSuspended,
+    );
   });
 });
