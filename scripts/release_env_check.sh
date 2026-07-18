@@ -104,10 +104,24 @@ if [ "$MODE" = production ]; then
   [ -z "$(value_of BSC_ENABLED)" ] || [ "$(value_of BSC_ENABLED)" = false ] || fail "paused_rail_enabled key=BSC_ENABLED"
 fi
 
+is_staging_edge_url() {
+  case "$1" in
+    https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*|http://storage.localhost|http://storage.localhost:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 public_base=$(value_of PUBLIC_BASE_URL)
-[ -z "$public_base" ] || case "$public_base" in https://*) ;; *) fail "invalid_url key=PUBLIC_BASE_URL expected=https" ;; esac
 minio_public=$(value_of MINIO_PUBLIC_ENDPOINT)
-[ -z "$minio_public" ] || case "$minio_public" in https://*) ;; *) fail "invalid_url key=MINIO_PUBLIC_ENDPOINT expected=https" ;; esac
+if [ "$MODE" = production ]; then
+  [ -z "$public_base" ] || case "$public_base" in https://*) ;; *) fail "invalid_url key=PUBLIC_BASE_URL expected=https" ;; esac
+  [ -z "$minio_public" ] || case "$minio_public" in https://*) ;; *) fail "invalid_url key=MINIO_PUBLIC_ENDPOINT expected=https" ;; esac
+else
+  [ -z "$public_base" ] || is_staging_edge_url "$public_base" \
+    || fail "invalid_url key=PUBLIC_BASE_URL expected=https_or_loopback_http"
+  [ -z "$minio_public" ] || is_staging_edge_url "$minio_public" \
+    || fail "invalid_url key=MINIO_PUBLIC_ENDPOINT expected=https_or_loopback_http"
+fi
 wechat_appid=$(value_of WECHATPAY_APPID)
 [ -z "$wechat_appid" ] || [[ "$wechat_appid" =~ ^wx[0-9A-Za-z]{16}$ ]] \
   || fail "invalid_value key=WECHATPAY_APPID expected=wx_plus_16_chars"
