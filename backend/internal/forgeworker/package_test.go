@@ -156,6 +156,82 @@ func TestValidateAgentContractRequiresEverySituationRoute(t *testing.T) {
 	}
 }
 
+func TestNormalizeAgentAcceptanceSelfCheckRepairsOnlyMissingSection(t *testing.T) {
+	missing := strings.Replace(validAgentContext,
+		"## Acceptance Self-Check\nRun the acceptance probes from SKILL.md and record every observed result.\n\n", "", 1)
+	pkg := newNailPackage()
+	pkg.add(PackageAgentContext, missing)
+
+	if got := normalizeAgentAcceptanceSelfCheck(pkg); got != 1 {
+		t.Fatalf("repairs=%d, want 1", got)
+	}
+	repaired, _ := pkg.get(PackageAgentContext)
+	if !strings.Contains(repaired, "## Acceptance Self-Check") {
+		t.Fatalf("missing canonical repaired heading: %s", repaired)
+	}
+	if violations := validateAgentContract(repaired); len(violations) != 0 {
+		t.Fatalf("repaired AGENTS.md invalid: %v", violations)
+	}
+	if got := normalizeAgentAcceptanceSelfCheck(pkg); got != 0 {
+		t.Fatalf("second pass repairs=%d, normalizer must be idempotent", got)
+	}
+
+	// Existing-but-shallow author content remains a hard-gate violation. The
+	// protocol repair only supplies a wholly omitted scaffold and never masks
+	// a malformed section by overwriting model output.
+	shallow := strings.Replace(validAgentContext,
+		"Run the acceptance probes from SKILL.md and record every observed result.", "x", 1)
+	pkg = newNailPackage()
+	pkg.add(PackageAgentContext, shallow)
+	if got := normalizeAgentAcceptanceSelfCheck(pkg); got != 0 {
+		t.Fatalf("shallow existing section unexpectedly repaired: %d", got)
+	}
+	if violations := strings.Join(validateAgentContract(shallow), "; "); !strings.Contains(violations, "too shallow: acceptance self-check") {
+		t.Fatalf("shallow section no longer rejected: %s", violations)
+	}
+}
+
+type missingAcceptanceSelfCheckLLM struct{ inner *MockDeepSeek }
+
+func (l *missingAcceptanceSelfCheckLLM) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	resp, err := l.inner.ChatCompletion(ctx, req)
+	if err != nil || !ContainsPhase(req, "fire") {
+		return resp, err
+	}
+	resp.Content = strings.Replace(resp.Content,
+		"## Acceptance Self-Check\nmock self-check.\n\n", "", 1)
+	return resp, nil
+}
+
+func TestPipelineRepairsMissingAgentAcceptanceSelfCheckWithoutReforge(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, store := newTestPipeline(control, &missingAcceptanceSelfCheckLLM{inner: &MockDeepSeek{}})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var fireOK, lintFailures, repairReports int
+	for _, rep := range control.phases {
+		if rep.Node == "fire" && rep.State == "ok" {
+			fireOK++
+		}
+		if rep.Node == "lint" && rep.Summary["passed"] == false {
+			lintFailures++
+		}
+		if rep.Node == "lint" && rep.Summary["agent_contract_repairs"] == 1 {
+			repairReports++
+		}
+	}
+	if fireOK != 1 || lintFailures != 0 || repairReports != 1 {
+		t.Fatalf("fire=%d lint_failures=%d repair_reports=%d, want one traced repair without reforge",
+			fireOK, lintFailures, repairReports)
+	}
+	agents, ok := store.Get("skills/forge-1/AGENTS.md")
+	if !ok || !strings.Contains(string(agents), "## Acceptance Self-Check") {
+		t.Fatalf("landed AGENTS.md missing repaired section: %q ok=%v", agents, ok)
+	}
+}
+
 func TestBuildZipDeterministicAndComplete(t *testing.T) {
 	pkg := newNailPackage()
 	pkg.add("SKILL.md", "nail body\n")
