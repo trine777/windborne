@@ -426,7 +426,8 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		// reforge semantics identical to an earth rejection.
 		parsed, parseViolations := parsePackage(fireOut)
 		pathRepairs := normalizeMandatoryPackagePaths(parsed)
-		if pathRepairs > 0 {
+		agentContractRepairs := normalizeAgentAcceptanceSelfCheck(parsed)
+		if pathRepairs > 0 || agentContractRepairs > 0 {
 			fireOut = renderPackage(parsed)
 		}
 		// All deterministic gates run on ONE fire output and reforge ONCE with
@@ -441,6 +442,11 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		lintSummary := map[string]any{"passed": true}
 		if pathRepairs > 0 {
 			lintSummary["package_path_repairs"] = pathRepairs
+		}
+		if agentContractRepairs > 0 {
+			lintSummary["agent_contract_repairs"] = agentContractRepairs
+			log.Info("normalized missing AGENTS.md acceptance self-check",
+				slog.Int("repairs", agentContractRepairs))
 		}
 		if violations := validatePackage(parsed, parseViolations); len(violations) > 0 {
 			// Structural break: the content lints need a valid package, so on a
@@ -526,14 +532,18 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 			}
 			continue
 		}
-		if granularityAdvisory {
+		if granularityAdvisory || agentContractRepairs > 0 {
 			if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
 				Summary: lintSummary}); err != nil {
 				return err
 			}
-			p.Metrics.Phase("lint", "warn", 0)
-			log.Info("granularity advisory recorded; continuing to earth",
-				slog.Int("attempt", attempt), slog.Int("coarse_steps", granularityFindingCount))
+			if granularityAdvisory {
+				p.Metrics.Phase("lint", "warn", 0)
+				log.Info("granularity advisory recorded; continuing to earth",
+					slog.Int("attempt", attempt), slog.Int("coarse_steps", granularityFindingCount))
+			} else {
+				p.Metrics.Phase("lint", "repair", 0)
+			}
 		}
 		pkg = parsed
 		earthOut, earthTok, err := p.llmCall(ctx, r, "earth", "auditing", p.earthPrompt(fireOut, r.intentBrief, materialsCtx))

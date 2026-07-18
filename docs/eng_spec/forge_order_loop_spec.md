@@ -425,6 +425,7 @@ skills/<forge_id>/            ← MinIO 前缀（= 解包后的项目文件夹�
 
 - **fire 单次 LLM 调用产多文件**：输出按哨兵行分隔——`=== FILE: <path> ===` 起、`=== END FILE ===` 止（选哨兵行而非 fenced block：nail 正文自带 ``` 围栏，嵌套即破）。Go 侧 `parsePackage` 解析；块外散落文本忽略（容 LLM 前后缀闲话）。
 - **包结构确定性 lint**（与 symbollint 同语义层）：必备文件缺失 / 无任何文件块 / 路径不安全（绝对路径、`..`、`\`、保留名 manifest.json/nail_pack.zip）/ 重复路径 / 超限（文件数、单文件字节）→ 驳回该 fire attempt，critique 回炼，trace node=`lint`，不耗 earth tokens——「必备文件缺失→驳回」的落点。
+- **协议级确定性修复（2026-07-18）**：真实 provider 偶发连续遗漏 `AGENTS.md` 的 `Acceptance Self-Check`，即使 critique 明示也会重复同一缺陷并耗尽回炼预算。Go 在 package lint 前仅对“该章节整体不存在”的情形插入通用自检脚手架：逐项执行 `SKILL.md` 已定义的验收判据、记录观测证据与 pass/fail、存在未验证或失败项时不得报完成。该脚手架不生成领域内容、不改变 SKILL 判据；已有但空洞/过浅的同名章节绝不覆盖，仍由硬闸拒绝。修复计入 `agent_contract_repairs` 并写 worker 日志，不增加 LLM 调用或 `MAX_REFORGE`。
 - **symbol lint 升级为全包扫描**：legend 在 SKILL.md，覆盖判定跑在全包拼接文本上（AGENTS.md 用到的符号同样必须有 legend 条目）。
 - **earth 审包**：输入 = fire 原始输出（带文件结构），审计维度增——AGENTS.md 写死固定步骤序列而非情形路由判据 = fail；缺 Context Probe / Acceptance Self-Check / Escalation = fail。
 - **water 产 README.md**：同哨兵格式（可附加文件，不得覆写 fire 产文件与 Go 保留名）；lenient——无哨兵块时整输出视为 README.md（water 是降级容忍段，不驳回）。失败语义不变：documented 非验收必备，包缺 README 仍 accepted（L3）。

@@ -61,6 +61,14 @@ const canonicalAgentRoutingTable = `
 | leftover failure state | a previous failure trace or partial side effect remains | diagnose and repair or escalate before retrying |
 `
 
+// canonicalAgentAcceptanceSelfCheck is protocol scaffolding, not generated
+// domain content. It delegates the actual checks to SKILL.md, so inserting it
+// when the model wholly omits the section cannot invent facts or weaken the
+// paid-package gate. Existing sections are never overwritten or padded.
+const canonicalAgentAcceptanceSelfCheck = `## Acceptance Self-Check
+Run every acceptance criterion in SKILL.md against the produced artifact and live environment. Record the observed evidence and pass/fail outcome for each criterion; do not report completion while any required criterion is unverified or failing.
+`
+
 // mandatoryPackageFiles is the reject-if-missing closed set (§11.3).
 var mandatoryPackageFiles = []string{PackageEntry, PackageAgentContext}
 
@@ -166,6 +174,55 @@ func normalizeMandatoryPackagePaths(pkg *nailPackage) int {
 		repaired++
 	}
 	return repaired
+}
+
+// normalizeAgentAcceptanceSelfCheck repairs one narrow, recurring protocol
+// drift observed with the real provider: a complete AGENTS.md occasionally
+// omits only the mandatory Acceptance Self-Check heading, then repeats the
+// same omission on reforge. The injected section is intentionally generic and
+// points at the domain-specific criteria already present in SKILL.md.
+//
+// A present-but-shallow section remains untouched and is rejected by
+// validateAgentContract; this normalizer must not turn malformed author
+// content into a passing package.
+func normalizeAgentAcceptanceSelfCheck(pkg *nailPackage) int {
+	agents, ok := pkg.get(PackageAgentContext)
+	if !ok || strings.TrimSpace(agents) == "" {
+		return 0
+	}
+
+	normalized := strings.ReplaceAll(agents, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	insertAt := len(lines)
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		heading := strings.ToLower(strings.TrimSpace(strings.TrimLeft(trimmed, "#")))
+		if strings.Contains(heading, "acceptance self-check") {
+			return 0
+		}
+		if insertAt == len(lines) && strings.Contains(heading, "failure handling & escalation") {
+			insertAt = i
+		}
+	}
+
+	before := strings.TrimRight(strings.Join(lines[:insertAt], "\n"), "\n")
+	after := strings.TrimLeft(strings.Join(lines[insertAt:], "\n"), "\n")
+	var b strings.Builder
+	if before != "" {
+		b.WriteString(before)
+		b.WriteString("\n\n")
+	}
+	b.WriteString(strings.TrimSpace(canonicalAgentAcceptanceSelfCheck))
+	if after != "" {
+		b.WriteString("\n\n")
+		b.WriteString(after)
+	}
+	b.WriteByte('\n')
+	pkg.add(PackageAgentContext, b.String())
+	return 1
 }
 
 // parsePackage extracts sentinel-delimited file blocks from an LLM output.
