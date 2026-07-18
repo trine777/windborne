@@ -23,6 +23,9 @@ NAIL_PACK=${GL_NAIL_PACK_ID:-9e7b3c61-84d5-4a2f-b1c8-6f0a4d9e2b02}
 PROVIDER=${GL_PAY_PROVIDER:-wechat_vmq}
 PAY_TIMEOUT=${GL_PAY_TIMEOUT:-300}
 RUN_TAG="$(date +%Y%m%d-%H%M%S)"
+STAGING_COMPOSE=(docker compose -p windborne-staging
+  --env-file .env.staging
+  -f deploy/docker-compose.yml -f deploy/compose.staging.yml)
 
 declare -a RESULTS=()
 OVERALL=PASS
@@ -37,6 +40,37 @@ record() { # record GL-x PASS|FAIL|SKIP detail
 }
 
 skipped() { case ",${GL_SKIP:-}," in *",$1,"*) return 0;; *) return 1;; esac; }
+
+register_staging_account() { # email password -> registration JSON on stdout
+  local email=$1 password=$2 code="" payload=""
+  curl -fsS -X POST "$BASE/v1/auth/email/verification/start" \
+    -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$email\"}" > /dev/null || return 1
+
+  # Staging uses ENV=dev with SMTP unset. Consume the LogMailer code inside
+  # this process; never print or export it.
+  for _ in $(seq 1 15); do
+    code=$("${STAGING_COMPOSE[@]}" logs --no-color account 2>/dev/null \
+      | grep -F 'dev email-verification code' | grep -F "$email" | tail -1 \
+      | grep -o '"verification_code":"[0-9]*"' | tail -1 | cut -d'"' -f4 || true)
+    [ -n "$code" ] && break
+    sleep 1
+  done
+  [ -n "$code" ] || return 1
+
+  payload=$(python3 - "$email" "$password" "$code" <<'PY'
+import json, sys
+print(json.dumps({
+    "provider": "account",
+    "provider_uid": sys.argv[1],
+    "credential": {"password": sys.argv[2]},
+    "email_verification_code": sys.argv[3],
+}))
+PY
+  )
+  curl -fsS -X POST "$BASE/v1/auth/register" \
+    -H 'Content-Type: application/json' -d "$payload"
+}
 
 discord() { # post $1 as message; silent no-op when webhook unset
   [ -n "$HOOK" ] || return 0
@@ -56,8 +90,8 @@ curl -fsS -m 5 "$BASE/v1/products/$PRODUCT" > /dev/null \
 
 note "register fresh staging account"
 UID_MAIL="gl-${RUN_TAG}@staging.windborne.local"
-REG=$(curl -fsS -X POST "$BASE/v1/auth/register" -H 'Content-Type: application/json' \
-  -d "{\"provider\":\"account\",\"provider_uid\":\"$UID_MAIL\",\"credential\":{\"password\":\"Gl-${RUN_TAG}!x\"}}")
+REG=$(register_staging_account "$UID_MAIL" "Gl-${RUN_TAG}!x") \
+  || { echo "verified register failed: $UID_MAIL"; exit 1; }
 JWT=$(echo "$REG" | jqr "['jwt']")
 [ -n "$JWT" ] || { echo "register failed: $REG"; exit 1; }
 echo "account: $UID_MAIL"
@@ -176,10 +210,10 @@ fi
 # --- GL-5 隔离抽查 -----------------------------------------------------------
 note "GL-5 cross-account isolation"
 if skipped GL-5; then record GL-5 SKIP "GL_SKIP"; else
-  REG_B=$(curl -fsS -X POST "$BASE/v1/auth/register" -H 'Content-Type: application/json' \
-    -d "{\"provider\":\"account\",\"provider_uid\":\"gl-b-${RUN_TAG}@staging.windborne.local\",\"credential\":{\"password\":\"Gl-${RUN_TAG}!y\"}}")
+  REG_B=$(register_staging_account "gl-b-${RUN_TAG}@staging.windborne.local" "Gl-${RUN_TAG}!y" || true)
   JWT_B=$(echo "$REG_B" | jqr "['jwt']")
   ISO_FAIL=""
+  [ -n "$JWT_B" ] || ISO_FAIL="register_b=failed"
   if [ -n "${ORDER_NO:-}" ]; then
     C=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/v1/orders/$ORDER_NO" -H "Authorization: Bearer $JWT_B")
     case "$C" in 403|404) ;; *) ISO_FAIL="orders=$C";; esac

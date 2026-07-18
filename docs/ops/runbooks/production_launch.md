@@ -7,6 +7,12 @@ risk: high
 
 # 生产上线（全新生产机：拿到裸机 SSH → 全栈拉起 → 金线验证）
 
+> **2026-07-18 现行裁决**：Vultr 已弃用；当前上线目标为 Google Compute
+> Engine `trine-383507/asia-northeast1-b/instance-20260716-093847`，环境性质为
+> greenfield Demo。旧 Vultr 的 PostgreSQL、MinIO、用户、订单与运行态材料数据
+> 全部放弃，不恢复、不迁移，也不作为回滚源。本文后部 2026-06 的 Vultr 执行
+> 注记只保留为历史审计证据。
+
 > 形态依据：`docs/ops/capacity_assessment.md` §3 T0 + §4 宿主选型（推荐 8C16G 境外亚太 VPS + Cloudflare 入口，站主已认可 CF）。
 > **角色界定**：本机 macOS 是开发机（dev/E2E），生产宿主是独立新机器——本文从拿到生产机 root SSH 那一刻开始。
 > 复用件：`scripts/release.sh --first-deploy`（构建→staging 闸→拉起→healthz）、`scripts/staging_goldline.sh`（GL-1..5）、`deploy/compose.prod.yml`（资源限额+pg 调优，scripts/Makefile 已自动叠加）。

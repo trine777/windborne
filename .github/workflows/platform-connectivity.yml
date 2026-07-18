@@ -1,0 +1,46 @@
+name: 平台链路验收 (GCP IAP)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: platform-connectivity
+  cancel-in-progress: false
+
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: setup GCP IAP SSH
+        uses: ./.github/actions/setup-gcp-iap
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project: ${{ vars.GCP_PROJECT }}
+          zone: ${{ vars.GCP_ZONE }}
+          instance: ${{ vars.GCP_INSTANCE }}
+          ssh_user: ${{ secrets.PROD_USER }}
+          ssh_private_key: ${{ secrets.PROD_SSH_KEY }}
+          known_hosts: ${{ secrets.PROD_KNOWN_HOSTS }}
+
+      - name: verify platform boundary
+        run: |
+          ssh windborne-gcp \
+            'set -euo pipefail
+             test -d /srv/windborne/releases
+             test -d /srv/windborne/shared
+             test -w /srv/windborne/releases
+             systemctl is-active --quiet docker
+             systemctl is-active --quiet google-cloud-ops-agent
+             printf "PLATFORM_CONNECTIVITY_OK\n"'

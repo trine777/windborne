@@ -11,6 +11,11 @@ risk: medium
 
 > **CI/CD 关系注记（2026-06-12）**：GitHub Actions `cd-deploy.yml`（手动 workflow_dispatch + Environment `production` 审批闸）即「SSH 到生产机跑本脚本」的触发器化——闸门单源在 release.sh，CD 不复制任何闸；GitHub 不可用时 SSH 手跑本 runbook 完全等价。回滚对应 `cd-rollback.yml` → `rollback.md`。CI（push/PR 自动）覆盖 make ci + web 测试 + compose validate + migrate dryrun，详见 ops_and_deploy §11。
 
+> **2026-07-18 GCP Demo 修订**：GitHub 通过 OIDC/WIF 获取短期身份，再经
+> IAP SSH 进入 GCP；公网 22 保持关闭。代码按完整 commit 同步到
+> `/srv/windborne/releases/<commit>`，成功后才更新 `current`。Vultr 已弃用，
+> 旧数据与旧主机均不参与发布或回滚。
+
 ## 两个按钮 + 版本控制（日常操作主入口）
 
 地址：**https://github.com/trine777/windborne/actions**（按钮在左栏，须工作流文件已在 main）。
