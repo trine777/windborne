@@ -1,15 +1,30 @@
 /**
  * 展示格式化小工具。等宽数字纪律见 UX §1.2：数字一律 --ws-font-mono 或 tabular-nums。
  */
+import { localeTags, type Locale } from "@/lib/i18n/config";
+
+function integer(value: number, locale: Locale, minimumIntegerDigits = 1): string {
+  return new Intl.NumberFormat(localeTags[locale], {
+    maximumFractionDigits: 0,
+    minimumIntegerDigits,
+    useGrouping: false,
+  }).format(value);
+}
 
 /** credits 展示：fen 值按 c 原样展示（UX §2.1） */
-export function formatCredits(n: number): string {
-  return `${n.toLocaleString("en-US")}c`;
+export function formatCredits(n: number, locale: Locale = "en"): string {
+  return `${new Intl.NumberFormat(localeTags[locale]).format(n)}c`;
 }
 
 /** credits → ¥（PRICING：¥1 = 100c；hover tooltip 换算） */
 export function creditsToYuan(n: number): string {
   return `¥${(n / 100).toFixed(2)}`;
+}
+
+/** credits 变动值 → 人民币主显示；credits 仅保留在 title/明细辅助信息中。 */
+export function formatDeltaYuan(delta: number): string {
+  const sign = delta >= 0 ? "+" : "−";
+  return `${sign}¥${(Math.abs(delta) / 100).toFixed(2)}`;
 }
 
 /**
@@ -32,6 +47,7 @@ export function truncateRef(ref: string, len = 12): string {
 export function relativeTime(
   iso: string,
   t: (path: string, vars?: Record<string, string | number>) => string,
+  locale: Locale = "en",
 ): string {
   const ms = new Date(iso).getTime();
   if (Number.isNaN(ms)) return iso;
@@ -44,21 +60,21 @@ export function relativeTime(
   const days = Math.floor(hours / 24);
   if (days === 1) return t("misc.timeYesterday");
   const d = new Date(ms);
-  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return `${integer(d.getMonth() + 1, locale, 2)}-${integer(d.getDate(), locale, 2)}`;
 }
 
 /** 日期展示（YYYY-MM-DD） */
-export function formatDate(iso: string): string {
+export function formatDate(iso: string, locale: Locale = "en"): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return `${integer(d.getFullYear(), locale, 4)}-${integer(d.getMonth() + 1, locale, 2)}-${integer(d.getDate(), locale, 2)}`;
 }
 
 /** 流水时间（MM-DD HH:mm） */
-export function formatDateTime(iso: string): string {
+export function formatDateTime(iso: string, locale: Locale = "en"): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `${integer(d.getMonth() + 1, locale, 2)}-${integer(d.getDate(), locale, 2)} ${integer(d.getHours(), locale, 2)}:${integer(d.getMinutes(), locale, 2)}`;
 }
 
 /**
@@ -81,16 +97,16 @@ export function ledgerReasonText(reason: string): string {
 }
 
 /** delta 符号展示（金额中性色，不渲染盈亏情绪——UX §1.6） */
-export function formatDelta(delta: number): string {
+export function formatDelta(delta: number, locale: Locale = "en"): string {
   const sign = delta >= 0 ? "+" : "−";
-  return `${sign}${Math.abs(delta).toLocaleString("en-US")}c`;
+  return `${sign}${new Intl.NumberFormat(localeTags[locale]).format(Math.abs(delta))}c`;
 }
 
 /**
  * 人类可读字节数（资产内容物清单文件大小）：1024 进制（B/KB/MB），<1KB 整数 B，
  * 其余保留一位小数去尾零。负值/NaN 兜底原样 0 B。
  */
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, locale: Locale = "en"): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
@@ -101,7 +117,10 @@ export function formatBytes(bytes: number): string {
     unit++;
   }
   const rounded = value < 10 ? value.toFixed(1) : value.toFixed(0);
-  return `${rounded.replace(/\.0$/, "")} ${units[unit]}`;
+  const localized = new Intl.NumberFormat(localeTags[locale], {
+    maximumFractionDigits: value < 10 ? 1 : 0,
+  }).format(Number(rounded));
+  return `${localized} ${units[unit]}`;
 }
 
 /** sha256 截断展示（内容物清单：前 12 位 + 省略号；完整值供复制） */

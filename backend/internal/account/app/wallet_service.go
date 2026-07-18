@@ -67,8 +67,45 @@ func (s *WalletService) ReservePaid(ctx context.Context, accountID string, amoun
 	)
 	err := s.store.InTx(ctx, func(tx Tx) error {
 		if existing, err := tx.FindReservationByRef(ctx, accountID, refNo); err == nil {
-			res, replayed = existing, true
-			return nil
+			if existing.Kind != domain.ReservationKindPaid || existing.Amount != amount {
+				return ErrValidation
+			}
+			if existing.State != domain.ReservationStateReleased {
+				res, replayed = existing, true
+				return nil
+			}
+
+			// Retrying an all-or-nothing multi-unit hold uses the same ref. A
+			// released reservation must be held again atomically, never replayed
+			// as if it were still chargeable.
+			now := s.now()
+			if err := tx.EnsureWallet(ctx, accountID, 1, now); err != nil {
+				return err
+			}
+			wallet, err := tx.GetWallet(ctx, accountID)
+			if err != nil {
+				return err
+			}
+			if err := wallet.ReservePaid(amount); err != nil {
+				return err
+			}
+			if err := tx.SaveWallet(ctx, wallet); err != nil {
+				return err
+			}
+			existing.State = domain.ReservationStateHeld
+			existing.ExpiresAt = now.Add(s.reservationTTL)
+			existing.UpdatedAt = now
+			if err := tx.UpdateReservation(ctx, existing); err != nil {
+				return err
+			}
+			res, replayed = existing, false
+			return tx.AppendOutbox(ctx, s.newID(), accountID, events.EventCreditsReserved, events.CreditsReserved{
+				AccountID:     accountID,
+				ReservationID: res.ID,
+				Amount:        amount,
+				RefNo:         refNo,
+				Kind:          string(domain.ReservationKindPaid),
+			}, now)
 		} else if !errors.Is(err, ErrNotFound) {
 			return err
 		}

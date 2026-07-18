@@ -21,6 +21,7 @@ import {
 } from "@/lib/wallet/eip1193";
 import { evmChallengeAndSign, type EvmFlowStep } from "@/lib/wallet/evmFlow";
 import { useAuthStore } from "@/lib/auth/store";
+import { safeNext } from "@/lib/auth/safe-next";
 import { loginSchema, type LoginForm } from "@/lib/auth/schemas";
 import { errorView } from "@/lib/errors";
 import { SITE_CONTACT_MAILTO } from "@/lib/site";
@@ -77,7 +78,7 @@ function LoginInner() {
   const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const next = searchParams.get("next") ?? "/forge";
+  const next = safeNext(searchParams.get("next"));
   const setSession = useAuthStore((s) => s.setSession);
 
   const onAuthed = (jwt: string, refresh: string) => {

@@ -37,8 +37,7 @@ export function BuyClient({
     },
   );
 
-  const notPurchasable =
-    product !== null && !product.purchasable;
+  const notPurchasable = product === null || !product.purchasable;
   const err = order.error ?? null;
   const view = err ? errorView(err, t) : null;
   const reorderable =

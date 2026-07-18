@@ -12,6 +12,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { register as apiRegister, startEmailVerification } from "@/lib/api/endpoints/auth";
 import { ApiError } from "@/lib/api/client";
 import { useAuthStore } from "@/lib/auth/store";
+import { safeNext } from "@/lib/auth/safe-next";
 import { registerSchema, type RegisterForm } from "@/lib/auth/schemas";
 import { errorView } from "@/lib/errors";
 import { useT } from "@/lib/i18n/provider";
@@ -31,7 +32,7 @@ function RegisterInner() {
   const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const next = searchParams.get("next") ?? "/forge";
+  const next = safeNext(searchParams.get("next"));
   const setSession = useAuthStore((s) => s.setSession);
 
   const [conflict, setConflict] = useState<string | null>(null); // IdentityConflict 顶部 alert

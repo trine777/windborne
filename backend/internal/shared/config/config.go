@@ -4,6 +4,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -92,14 +93,16 @@ type Config struct {
 	WechatPayDescription string
 	VMQBaseURL           string
 	VMQKey               string
+	BTCPayEnabled        bool
 	BTCPayURL            string
 	BTCPayStoreID        string
 	BTCPayAPIKey         string
 	BTCPayWebhookSecret  string
 	BTCPaySpeedPolicy    string
 	// Self-hosted BSC rail (BEP-20 USDT; payment_integration_spec §2A).
-	// Optional in every env: rail is enabled iff BSCRPCURL and at least
-	// one pool address are set.
+	// Kept dormant unless the explicit feature flag and both dependencies
+	// are configured.
+	BSCEnabled           bool
 	BSCRPCURL            string
 	BSCUSDTContract      string
 	BSCUSDTAddresses     []string
@@ -157,6 +160,8 @@ type Config struct {
 	DeepSeekModel          string
 	RelayMaxInflightPerKey int
 	LLMTimeout             time.Duration
+	LLMContextWindowTokens int // provider-advertised total context window
+	LLMContextSafetyPct    int // usable percentage; input + max output must fit
 	WorkerSlotsPerProc     int
 	TheorySOPMaxChars      int    // Tier0 resident full-text cap (chars)
 	TheoryDir              string // optional Tier0 hot-override dir (empty = embedded)
@@ -237,11 +242,13 @@ func Load(service ServiceName) (Config, error) {
 		WechatPayDescription: env("WECHATPAY_DESCRIPTION", "windborne 数字商品"),
 		VMQBaseURL:           os.Getenv("VMQ_BASE_URL"),
 		VMQKey:               os.Getenv("VMQ_KEY"),
+		BTCPayEnabled:        boolEnv("BTCPAY_ENABLED", false),
 		BTCPayURL:            os.Getenv("BTCPAY_URL"),
 		BTCPayStoreID:        os.Getenv("BTCPAY_STORE_ID"),
 		BTCPayAPIKey:         os.Getenv("BTCPAY_API_KEY"),
 		BTCPayWebhookSecret:  os.Getenv("BTCPAY_WEBHOOK_SECRET"),
 		BTCPaySpeedPolicy:    env("BTCPAY_SPEED_POLICY", "LowMediumSpeed"),
+		BSCEnabled:           boolEnv("BSC_ENABLED", false),
 		BSCRPCURL:            os.Getenv("BSC_RPC_URL"),
 		BSCUSDTContract:      env("BSC_USDT_CONTRACT", "0x55d398326f99059fF775485246999027B3197955"),
 		BSCUSDTAddresses:     listEnv("BSC_USDT_ADDRESSES"),
@@ -256,20 +263,23 @@ func Load(service ServiceName) (Config, error) {
 		EmbeddingModel: env("EMBEDDING_MODEL", "BAAI/bge-m3"),
 		EmbeddingDim:   intEnv("EMBEDDING_DIM", 1024),
 
-		ForgeTokenBudget:            intEnv("FORGE_TOKEN_BUDGET", 1000000),
-		FreeForgeTokenBudget:        intEnv("FREE_FORGE_TOKEN_BUDGET", 1000000),
-		AtomMaxTokens:               intEnv("ATOM_MAX_TOKENS", 32000),
-		TokenGateBaseTokens:         intEnv("TOKEN_GATE_BASE_TOKENS", 150000),
-		TokenGateInputFactor:        intEnv("TOKEN_GATE_INPUT_FACTOR", 50),
-		IntentMaxChars:              intEnv("INTENT_MAX_CHARS", 4000),
-		MaxReforge:                  intEnv("MAX_REFORGE", 5),
-		MaterialLimit:               intEnv("FORGE_MATERIAL_LIMIT", 20),
-		AutoAdjustMax:               intEnv("AUTO_ADJUST_MAX", 2),
-		GranularityLintEnabled:      boolEnv("FORGE_GRANULARITY_LINT", true),
-		FireAtomicEnabled:           boolEnv("FORGE_FIRE_ATOMIC", false),
-		FirePlanRetry:               intEnv("FIRE_PLAN_RETRY", 2),
-		DagLintEnabled:              boolEnv("FORGE_DAG_LINT", false),
-		DecompEnabled:               boolEnv("FORGE_DECOMP_ENABLED", true),
+		ForgeTokenBudget:       intEnv("FORGE_TOKEN_BUDGET", 1000000),
+		FreeForgeTokenBudget:   intEnv("FREE_FORGE_TOKEN_BUDGET", 1000000),
+		AtomMaxTokens:          intEnv("ATOM_MAX_TOKENS", 32000),
+		TokenGateBaseTokens:    intEnv("TOKEN_GATE_BASE_TOKENS", 150000),
+		TokenGateInputFactor:   intEnv("TOKEN_GATE_INPUT_FACTOR", 50),
+		IntentMaxChars:         intEnv("INTENT_MAX_CHARS", 4000),
+		MaxReforge:             intEnv("MAX_REFORGE", 2),
+		MaterialLimit:          intEnv("FORGE_MATERIAL_LIMIT", 20),
+		AutoAdjustMax:          intEnv("AUTO_ADJUST_MAX", 2),
+		GranularityLintEnabled: boolEnv("FORGE_GRANULARITY_LINT", true),
+		FireAtomicEnabled:      boolEnv("FORGE_FIRE_ATOMIC", false),
+		FirePlanRetry:          intEnv("FIRE_PLAN_RETRY", 2),
+		DagLintEnabled:         boolEnv("FORGE_DAG_LINT", false),
+		// Tiered decomposition is fail-closed until one billed package maps to
+		// one independently downloadable artifact. Dev can opt in for contract
+		// tests; production rejects the preview feature below.
+		DecompEnabled:               boolEnv("FORGE_DECOMP_ENABLED", false),
 		DecompPackagesPerUnit:       intEnv("FORGE_DECOMP_PACKAGES_PER_UNIT", 5),
 		DecompMaxUnits:              intEnv("FORGE_DECOMP_MAX_UNITS", 3),
 		EngraveGrace:                durationEnv("ENGRAVE_GRACE", time.Minute),
@@ -287,6 +297,8 @@ func Load(service ServiceName) (Config, error) {
 		DeepSeekModel:          env("DEEPSEEK_MODEL", "deepseek-v4-pro"),
 		RelayMaxInflightPerKey: intEnv("RELAY_MAX_INFLIGHT_PER_KEY", 4),
 		LLMTimeout:             secondsEnv("LLM_TIMEOUT_S", 900),
+		LLMContextWindowTokens: intEnv("LLM_CONTEXT_WINDOW_TOKENS", 1000000),
+		LLMContextSafetyPct:    intEnv("LLM_CONTEXT_SAFETY_PERCENT", 75),
 		WorkerSlotsPerProc:     intEnv("WORKER_SLOTS_PER_PROC", 8),
 		TheorySOPMaxChars:      intEnv("THEORY_SOP_MAX_CHARS", 600000),
 		TheoryDir:              os.Getenv("THEORY_DIR"),
@@ -302,11 +314,48 @@ func Load(service ServiceName) (Config, error) {
 	if cfg.SMTPFrom == "" {
 		cfg.SMTPFrom = cfg.SMTPUser
 	}
+	cfg.Env = strings.ToLower(strings.TrimSpace(cfg.Env))
+	if cfg.Env != "dev" && cfg.Env != "prod" {
+		return Config{}, fmt.Errorf("ENV must be exactly dev or prod, got %q", cfg.Env)
+	}
+	if cfg.Env == "prod" {
+		if strings.TrimSpace(os.Getenv("PAYMENT_TEST_NAILPACK_PRICE_RMB")) != "" {
+			return Config{}, errors.New("PAYMENT_TEST_NAILPACK_PRICE_RMB is forbidden when ENV=prod")
+		}
+		if cfg.DecompEnabled && (service == ServiceNailforge || service == ServiceForgeWorker) {
+			return Config{}, errors.New("FORGE_DECOMP_ENABLED is not production-safe until billed packages are delivered independently")
+		}
+		if cfg.FireAtomicEnabled && service == ServiceForgeWorker {
+			return Config{}, errors.New("FORGE_FIRE_ATOMIC is not production-safe until canonical step rendering passes deterministic lint")
+		}
+	}
 
 	if missing := missingRequired(cfg); len(missing) > 0 {
 		return Config{}, fmt.Errorf("missing required config for %s: %s", service, strings.Join(missing, ", "))
 	}
+	if cfg.Env == "prod" && (service == ServiceEntitlement || service == ServiceNailforge) &&
+		!strings.HasPrefix(strings.ToLower(cfg.MinioPublicEndpoint), "https://") {
+		return Config{}, errors.New("MINIO_PUBLIC_ENDPOINT must use https in production")
+	}
+	if cfg.Env == "prod" && (service == ServiceAccount || service == ServicePayment) &&
+		!strings.HasPrefix(strings.ToLower(cfg.PublicBaseURL), "https://") {
+		return Config{}, errors.New("PUBLIC_BASE_URL must use https in production")
+	}
+	if service == ServiceForgeWorker {
+		if cfg.LLMContextWindowTokens <= 0 {
+			return Config{}, errors.New("LLM_CONTEXT_WINDOW_TOKENS must be positive")
+		}
+		if cfg.LLMContextSafetyPct <= 0 || cfg.LLMContextSafetyPct > 100 {
+			return Config{}, errors.New("LLM_CONTEXT_SAFETY_PERCENT must be in 1..100")
+		}
+	}
 	return cfg, nil
+}
+
+// LLMContextTokenLimit returns the operator-approved share of the provider's
+// total context window. The limit covers estimated input plus requested output.
+func (c Config) LLMContextTokenLimit() int {
+	return c.LLMContextWindowTokens * c.LLMContextSafetyPct / 100
 }
 
 // WechatPayConfigured reports whether the full official 微信支付 APIv3
@@ -323,6 +372,18 @@ func (c Config) WechatPayPartiallyConfigured() bool {
 	return c.WechatPayMchID != "" || c.WechatPayAppID != "" || c.WechatPayMchSerial != "" ||
 		c.WechatPayMchKey != "" || c.WechatPayAPIv3Key != "" ||
 		c.WechatPayWxPubKey != "" || c.WechatPayWxPubKeyID != ""
+}
+
+// BTCPayConfigured reports whether the dormant BTCPay rail has all of its
+// credentials. BTCPayEnabled remains the independent operator-controlled gate.
+func (c Config) BTCPayConfigured() bool {
+	return c.BTCPayURL != "" && c.BTCPayStoreID != "" && c.BTCPayAPIKey != "" && c.BTCPayWebhookSecret != ""
+}
+
+// BSCConfigured reports whether the dormant BSC rail has both runtime
+// dependencies. BSCEnabled remains the independent operator-controlled gate.
+func (c Config) BSCConfigured() bool {
+	return c.BSCRPCURL != "" && len(c.BSCUSDTAddresses) > 0
 }
 
 // missingRequired enforces the per-service required ("✓") column of
@@ -348,8 +409,15 @@ func missingRequired(cfg Config) []string {
 			need("SMTP_PASS", cfg.SMTPPass)
 			need("SMTP_FROM", cfg.SMTPFrom)
 		}
-	case ServiceCommerce, ServiceEntitlement, ServiceNailforge:
+	case ServiceCommerce:
 		need("DATABASE_URL", cfg.DatabaseURL)
+	case ServiceEntitlement, ServiceNailforge:
+		need("DATABASE_URL", cfg.DatabaseURL)
+		if cfg.Env == "prod" {
+			need("MINIO_ACCESS_KEY", cfg.MinioAccessKey)
+			need("MINIO_SECRET_KEY", cfg.MinioSecretKey)
+			need("MINIO_PUBLIC_ENDPOINT", cfg.MinioPublicEndpoint)
+		}
 	case ServicePayment:
 		need("DATABASE_URL", cfg.DatabaseURL)
 		// Provider secrets are required in prod; dev/test may run with
@@ -370,14 +438,26 @@ func missingRequired(cfg Config) []string {
 				need("VMQ_BASE_URL (or the WECHATPAY_* set)", cfg.VMQBaseURL)
 				need("VMQ_KEY (or the WECHATPAY_* set)", cfg.VMQKey)
 			}
+		}
+		if cfg.BTCPayEnabled {
 			need("BTCPAY_URL", cfg.BTCPayURL)
 			need("BTCPAY_STORE_ID", cfg.BTCPayStoreID)
 			need("BTCPAY_API_KEY", cfg.BTCPayAPIKey)
 			need("BTCPAY_WEBHOOK_SECRET", cfg.BTCPayWebhookSecret)
 		}
+		if cfg.BSCEnabled {
+			need("BSC_RPC_URL", cfg.BSCRPCURL)
+			if len(cfg.BSCUSDTAddresses) == 0 {
+				missing["BSC_USDT_ADDRESSES"] = true
+			}
+		}
 	case ServiceForgeWorker:
 		if cfg.Env == "prod" && len(cfg.DeepSeekKeys) == 0 {
 			missing["DEEPSEEK_KEYS"] = true
+		}
+		if cfg.Env == "prod" {
+			need("MINIO_ACCESS_KEY", cfg.MinioAccessKey)
+			need("MINIO_SECRET_KEY", cfg.MinioSecretKey)
 		}
 	case ServiceAdmin:
 		need("DATABASE_URL", cfg.DatabaseURL)

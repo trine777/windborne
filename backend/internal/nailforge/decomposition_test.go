@@ -245,6 +245,20 @@ func TestExtraReservationCommitReleaseIdempotent(t *testing.T) {
 	}
 }
 
+func TestExtraReservationCommitFailsClosedWhenNotHeld(t *testing.T) {
+	f := newFixture(t)
+	job := ForgeJob{ExtraReservations: []ExtraReservation{
+		{ReservationID: "released-res", Kind: ReservationKindPaid, Seq: 2, State: ExtraReservationReserved},
+	}}
+	f.wallet.commitErr = WalletErrResNotHeld
+	if err := f.svc.commitExtras(context.Background(), &job); err != WalletErrResNotHeld {
+		t.Fatalf("commitExtras err=%v, want WalletErrResNotHeld", err)
+	}
+	if job.ExtraReservations[0].State != ExtraReservationReserved {
+		t.Fatalf("extra state=%s, must remain reserved after failed commit", job.ExtraReservations[0].State)
+	}
+}
+
 func TestDecompositionSweepReleasesTimedOutGate(t *testing.T) {
 	f := newFixture(t)
 	job := f.createQueued(t, "acct")

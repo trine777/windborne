@@ -43,7 +43,7 @@ func TestSingleStepConformanceRealLLM(t *testing.T) {
 	critique := ""
 	const maxAttempt = 3
 	for attempt := 0; attempt <= maxAttempt; attempt++ {
-		out, _, err := pipe.llmCall(ctx, r, "fire", "fire", pipe.firePrompt(r, spec, materials, attempt, critique))
+		out, _, err := pipe.llmCall(ctx, r, "fire", "fire", pipe.firePrompt(r, spec, materials, attempt, critique, ""))
 		if err != nil {
 			t.Fatalf("fire llmCall err (attempt %d): %v", attempt, err)
 		}
@@ -73,7 +73,7 @@ func TestSingleStepConformanceRealLLM(t *testing.T) {
 	}
 
 	transformTypes := "保構變判生成器"
-	stateChars := "無構變判生成外"
+	stateChars := "無生構判成外"
 	hasTransform := strings.ContainsAny(skill, transformTypes)
 	hasState := strings.Contains(skill, "→") && strings.ContainsAny(skill, stateChars)
 	hasFacet := strings.Contains(skill, "·") && strings.ContainsAny(skill, "LKDCM")

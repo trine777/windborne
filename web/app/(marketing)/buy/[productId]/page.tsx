@@ -10,12 +10,17 @@ import { getServerT } from "@/lib/i18n/server";
 import { BuyClient } from "./buy-client";
 
 async function fetchProduct(productId: string): Promise<Product | null> {
-  const base = process.env.NEXT_PUBLIC_API_BASE;
-  if (!base) return null; // 构建环境无 API base → 回退占位
+  // Server-side fetches use the private Compose DNS name. The public base is
+  // retained only as an explicit deployment override; an empty browser base
+  // must not turn the production catalogue into a purchasable placeholder.
+  const base =
+    process.env.INTERNAL_API_BASE ??
+    process.env.NEXT_PUBLIC_API_BASE ??
+    "http://gateway:8080";
   try {
     const res = await fetch(
       `${base}/v1/products/${encodeURIComponent(productId)}`,
-      { cache: "force-cache" },
+		{ cache: "no-store" },
     );
     if (!res.ok) return null; // ErrNotFound / ProductDelisted → 回退占位
     return (await res.json()) as Product;

@@ -1,13 +1,14 @@
 /** 命名空间:misc（ops/admin/error/not-found + 共享组件杂项）。用法:t("misc.xxx")。 */
 export const en: Record<string, string> = {
   // app/error.tsx — 全局错误边界
-  errorTitle: "The console hit an unexpected error",
-  errorBackHome: "Back to home",
+  errorTitle: "Something went wrong",
+  errorBackHome: "Return home",
+  retry: "Retry",
 
   // app/not-found.tsx — 404
-  notFoundTitle: "Nothing here — the wind blew it away",
-  notFoundBackHome: "Back to home",
-  notFoundBackWorkbench: "Back to workbench",
+  notFoundTitle: "We couldn't find this page",
+  notFoundBackHome: "Return home",
+  notFoundBackWorkbench: "Return to workbench",
 
   // app/ops/page.tsx — 头部
   opsTitle: "Course product operations console",
@@ -51,12 +52,13 @@ export const en: Record<string, string> = {
   opsOverviewRowKeySwitch1h: "key switch 1h",
 
   // components/ui/InfiniteSentinel.tsx — 到底提示
-  reachedEnd: "You've reached the end",
+  reachedEnd: "That's everything",
 
   // components/ui/DeleteConfirmModal.tsx — 删除确认弹窗
   deleteConfirmQuestion: "Delete “{item}”?",
+  deleteConfirmWord: "delete",
   deleteConfirmSoftNote:
-    "This removes it from the list (soft delete); the files and records stay in the backend and can be restored by contacting the owner.",
+    "This removes the item from your list. Its files and entitlement remain, and support can restore it later.",
   deleteConfirmTypePrompt: "Type “{word}” to confirm",
   deleteConfirmTypeAria: "Type {word} to confirm",
   deleteConfirmButton: "Confirm delete",
@@ -70,9 +72,10 @@ export const en: Record<string, string> = {
 
 export const zh: Record<string, string> = {
   ...en,
-  errorTitle: "控制台遇到意外错误",
+  errorTitle: "页面出现异常",
   errorBackHome: "返回首页",
-  notFoundTitle: "这里什么也没有——被风吹走了",
+  retry: "重试",
+  notFoundTitle: "未找到该页面",
   notFoundBackHome: "返回首页",
   notFoundBackWorkbench: "返回锻造台",
   opsTitle: "课程产品运营台",
@@ -104,9 +107,10 @@ export const zh: Record<string, string> = {
   opsOverviewRowPaid24h: "24 小时已支付",
   opsOverviewRowFulfilled24h: "24 小时已履约",
   opsOverviewRowKeySwitch1h: "1 小时密钥切换",
-  reachedEnd: "已经到底了",
+  reachedEnd: "已显示全部内容",
   deleteConfirmQuestion: "删除“{item}”？",
-  deleteConfirmSoftNote: "这会将它从列表中移除（软删除）；后端文件和记录仍会保留，可联系站主恢复。",
+  deleteConfirmWord: "删除",
+  deleteConfirmSoftNote: "该项目会从列表中移除，但文件和权益仍会保留；需要恢复时请联系支持。",
   deleteConfirmTypePrompt: "输入“{word}”以确认",
   deleteConfirmTypeAria: "输入 {word} 以确认",
   deleteConfirmButton: "确认删除",
@@ -118,11 +122,12 @@ export const zh: Record<string, string> = {
 
 export const ar: Record<string, string> = {
   // app/error.tsx — 全局错误边界
-  errorTitle: "واجهت لوحة التحكم خطأً غير متوقع",
+  errorTitle: "حدث خطأ ما",
   errorBackHome: "العودة إلى الرئيسية",
+  retry: "إعادة المحاولة",
 
   // app/not-found.tsx — 404
-  notFoundTitle: "لا شيء هنا — لقد ذهبت به الريح",
+  notFoundTitle: "تعذّر العثور على هذه الصفحة",
   notFoundBackHome: "العودة إلى الرئيسية",
   notFoundBackWorkbench: "العودة إلى منضدة العمل",
 
@@ -168,12 +173,13 @@ export const ar: Record<string, string> = {
   opsOverviewRowKeySwitch1h: "تبديل المفاتيح 1س",
 
   // components/ui/InfiniteSentinel.tsx — 到底提示
-  reachedEnd: "لقد وصلت إلى النهاية",
+  reachedEnd: "هذا كل المحتوى",
 
   // components/ui/DeleteConfirmModal.tsx — 删除确认弹窗
   deleteConfirmQuestion: "حذف «{item}»؟",
+  deleteConfirmWord: "حذف",
   deleteConfirmSoftNote:
-    "يؤدي هذا إلى إزالته من القائمة (حذف ناعم)؛ تبقى الملفات والسجلات في الخادم ويمكن استعادتها بالتواصل مع المالك.",
+    "سيُزال العنصر من قائمتك، لكن ملفاته واستحقاقه سيبقيان محفوظين، ويمكن للدعم استعادته لاحقًا.",
   deleteConfirmTypePrompt: "اكتب «{word}» للتأكيد",
   deleteConfirmTypeAria: "اكتب {word} للتأكيد",
   deleteConfirmButton: "تأكيد الحذف",

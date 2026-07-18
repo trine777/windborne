@@ -33,6 +33,7 @@
 - `○ 休眠 dormant`——符号缺席，对应能力走 fallback / disable，**不阻断主站**（业务服务不因此强停）。
 - `● 激活 active`——符号在场且合法，通道开启。
 - `◐ 半激活`——键组**部分填入**，多数支付轨为「全配或全空」，部分填会**启动拒绝（fail-fast）**。
+- `⊘ 暂停 disabled`——代码保留但总闸关闭；残留凭证不会使能力自动恢复。
 
 **配置符号 ID 命名空间**：本文用 `Σ`（Sigma = 符号场 sign）给凭证编号，**与理论里的 `Ω`（治理公设）/ `Π`（溯源）/ `Δ`（执行主体）正交、不冲突**——`Σ` 只描述「配置符号场」，不进 nail，不参与锻造判域。
 
@@ -40,9 +41,9 @@
 |---|---|---|---|---|---|
 | **Σ1** | ✉ | `SMTP_*` | 邮箱归属证明 + 邮件触达（注册验证码 / 找回） | **P0 开门营业** | ● 激活（阿里云 DirectMail，2026-06-13） |
 | **Σ2** | ¥ | `WECHATPAY_*`（七键） | CNY 法币收款（官方微信 Native 扫码） | **P0 收款（CNY 主轨）** | ○ 待填 |
-| **Σ3** | ₿ | `BTCPAY_*`（四键） | USDT-TRON 加密收款 | **P0 收款（USDT 轨）** | ○ 待填（实例已部署，凭证待站主在 UI 建） |
+| **Σ3** | ₿ | `BTCPAY_ENABLED` + `BTCPAY_*` | USDT-TRON 加密收款 | 暂停 | ⊘ 暂停（2026-07-17） |
 | **Σ4** | ⚑ | `DISCORD_WEBHOOK_URL` | 告警触达（page/ticket 推站主频道） | **P0 运维护栏**（强烈建议） | ○ 待填（缺时 alertmanager noop 不崩） |
-| **Σ5** | ⟠ | `BSC_RPC_URL` + `BSC_USDT_ADDRESSES` | USDT-BSC（币安链）自建直付收款 | 可选 | ○ 待填 |
+| **Σ5** | ⟠ | `BSC_ENABLED` + `BSC_RPC_URL` + `BSC_USDT_ADDRESSES` | USDT-BSC（币安链）自建直付收款 | 暂停 | ⊘ 暂停（2026-07-17） |
 | **Σ6** | ⌥ | `VMQ_BASE_URL` + `VMQ_KEY` | CNY 法币收款（V免签灰色**兜底**轨） | 可选/历史兜底 | ○ 待填（仅站主明确要恢复才配） |
 | **Σ7** | ✱ | `DISCORD_FEEDBACK_WEBHOOK_URL` | 用户反馈触达（`POST /v1/feedback` 推站主频道） | 可选（便于第一时间看到反馈） | ○ 待填（缺时反馈仍正常落库/回复，仅不推送） |
 | **Ξ** | Ξ | `ENV=prod` | 严格态总闸（开启支付凭证 fail-fast 校验） | 态切换门槛 | 当前 CD 不强切 prod |
@@ -70,7 +71,7 @@ SMTP_FROM=            # From 头；留空则取 SMTP_USER
 - **所指（signified）**：用户能证明「这个邮箱是我的」（注册验证码），以及站主能把找回链送达用户。**这是开门营业的身份地基**——没有它，注册流程在 prod 直接断（验证码发不出）。
 - **指称物（referent）**：任一 SMTP 服务商（自建邮件服务器 / 阿里云邮推 / SendGrid / Postmark / Gmail 应用专用密码等），拿到 host/账号/密码（授权码）即可。
 - **态**：`● 激活`（2026-06-13，阿里云 DirectMail `smtpdm.aliyun.com:465`，发信域 `mail.windborneos.com`）。未配置时 `POST /v1/auth/email/verification/start` 返回 `503 EmailUnavailable`（dev 把验证码落 INFO 日志降级，prod 永不落码日志）；找回链保持防枚举 `200` 但不发信。注：mailer 由 `SMTP_HOST` 存在即启用真实 SMTP，与 `ENV` 解耦——无需切 `ENV=prod` 即可发信。
-- **注入点**：生产机 `/home/ops/windborne/.env`（Compose `env_file` 注入 account 容器）。
+- **注入点**：生产机 `/home/ops/windborne/.env`（Compose 显式白名单仅映射到 account 容器）。
 - **作用域**：`account` 服务。
 - **激活后果**：注册验证码可发 → 用户可完成注册；找回邮件可达 → 自助找回成立 →「正式开门营业」前置满足（`SMTP_*` 未填**不能视为正式开门营业**）。
 - **安全约束**：密码/授权码不进 Git/前端/DB/日志。
@@ -105,6 +106,7 @@ WECHATPAY_WXPUB_KEY_ID=      # 微信支付公钥 ID（PUB_KEY_ID_ 开头）
 ### Σ3 ₿ —— USDT-TRON 加密收款
 
 ```
+BTCPAY_ENABLED=false      # 暂停总闸；重新评审前保持 false
 BTCPAY_URL=               # BTCPay Server 基址
 BTCPAY_STORE_ID=          # Greenfield store id
 BTCPAY_API_KEY=           # 权限最小集 cancreateinvoice+canviewinvoices(+bootstrap webhooks)
@@ -114,7 +116,7 @@ BTCPAY_WEBHOOK_SECRET=    # 创建 webhook 时仅返一次的 secret
 
 - **所指**：USDT（TRON 网络）收款能力。
 - **指称物**：BTCPay Server store。**实例已由部署 agent 在独立小机部署完成**（IPv6-only，见 `production_launch.md` §0 执行注记 + `OPEN_ISSUES.md` §7.16）；**残留站主操作** = 在 BTCPay Web UI 建 store / API key（最小权限三件）/ webhook（URL=`{PUBLIC_BASE_URL}/webhooks/usdt`，secret 用小机预生成的 `/home/ops/btcpay-webhook-secret`），再把四键落主机 `.env`。另需 Cloudflare AAAA `btcpay` 橙云。
-- **态**：`○` 四键未配齐 → TRON USDT 通道休眠 / 不可下单；`ENV=prod` 严格模式按 payment 配置校验拒启。`●` 四键齐 → 通道开启。
+- **态**：`⊘` 当前总闸固定为 `false`，不作为生产必填项，残留四键也不会接单。恢复时先重新评审，再设 `BTCPAY_ENABLED=true`；此时四键缺一即启动拒绝。
 - **注入点**：生产机 `.env`。
 - **作用域**：`payment` 服务（webhook `BTCPay-Sig` HMAC-SHA256 raw-body 验签）。
 - **激活后果**：下单选 USDT-TRON → 出 invoice 收款地址 → 链上确认 → 入账。
@@ -143,6 +145,7 @@ DISCORD_WEBHOOK_URL=      # Discord 频道 webhook URL（discord.com/api/webhook
 ### Σ5 ⟠ —— USDT-BSC（币安链）自建直付
 
 ```
+BSC_ENABLED=false         # 暂停总闸；重新评审前保持 false
 BSC_RPC_URL=             # 如 https://bsc-dataseed.binance.org（任意 BSC JSON-RPC，只读）
 BSC_USDT_ADDRESSES=      # 静态收款地址池，逗号分隔（0x… 地址，站主自持私钥）
 # BSC_USDT_CONTRACT=0x55d398326f99059fF775485246999027B3197955   # 有默认（主网 BEP-20 USDT，18 decimals）
@@ -151,7 +154,7 @@ BSC_USDT_ADDRESSES=      # 静态收款地址池，逗号分隔（0x… 地址�
 
 - **所指**：USDT（BSC/BEP-20）直付收款（MetaMask / 币安钱包可直发）。
 - **指称物**：站主自备钱包（MetaMask/硬件钱包）生成的 **2–3 个专用收款地址**（私钥自持，payment 永不碰私钥；地址数 = 并发 in-flight BSC 订单上限）+ 任一公共 BSC RPC 端点。
-- **态**：`○` 两键未同时配 → BSC 轨休眠，用户选 BSC 返回 `503 ProviderUnavailable`（TRON 轨不受影响）；`●` 两键齐 → 重启 payment，日志见 `usdt bsc rail enabled` 即生效。
+- **态**：`⊘` 当前总闸固定为 `false`，即使两键残留也返回 `503 ProviderUnavailable`。恢复时需重新评审后同时开启 `BSC_ENABLED=true` 并配置 RPC 与地址池。
 - **注入点 / 作用域**：生产机 `.env` / `payment` 服务（纯 poller `eth_getLogs`，15 块确认）。
 - **激活后果**：下单选 USDT-BSC → 收银台出池地址 + 钱包直付按钮。
 - **安全约束**：私钥永不入系统；收款资金归集由站主手动做。
@@ -218,11 +221,11 @@ ENV=prod                 # dev|prod；prod 开启支付凭证 fail-fast 校验
 **P0（开门营业 / 收款，建议依次补齐）**
 - [x] **Σ1 ✉ SMTP** 四键（`SMTP_HOST/USER/PASS/FROM`）—— 已激活（阿里云 DirectMail，2026-06-13，465 隐式 TLS）；注册验证码线上可用。
 - [ ] **Σ2 ¥ 微信官方** 七键（`WECHATPAY_*`）—— CNY 收款主轨；商户平台七步获取见 `production_launch.md` §2。
-- [ ] **Σ3 ₿ BTCPay** 四键（`BTCPAY_*`）—— USDT-TRON 收款；实例已部署，待在 BTCPay UI 建 store/key/webhook + CF AAAA。
+- [x] **Σ3 ₿ BTCPay** —— 2026-07-17 裁决暂时停用，保持 `BTCPAY_ENABLED=false`。
 - [ ] **Σ4 ⚑ Discord** 一键（`DISCORD_WEBHOOK_URL`）—— 告警触达，强烈建议（缺时系统不崩但你看不到告警）。
 
 **可选（按需）**
-- [ ] **Σ5 ⟠ BSC** 两键（`BSC_RPC_URL` + `BSC_USDT_ADDRESSES`）—— 想收币安链 USDT 再配。
+- [x] **Σ5 ⟠ BSC** —— 2026-07-17 裁决暂时停用，保持 `BSC_ENABLED=false`。
 - [ ] **Σ6 ⌥ V免签** 两键（`VMQ_*`）—— 仅在不走官方微信、要灰色兜底时配。
 - [ ] **Σ7 ✱ Discord 反馈** 一键（`DISCORD_FEEDBACK_WEBHOOK_URL`）—— 想在 Discord 直接看到用户反馈再配；与告警 webhook 分开建频道。获取步骤见 `production_launch.md` §7.2b。
 - [ ] **Ξ 切 `ENV=prod`** —— 上述凭证齐备并验证后由站主拍板。

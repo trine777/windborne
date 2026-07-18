@@ -16,7 +16,7 @@ import { formatDate, truncateRef } from "@/lib/format";
 import { Chip, type ChipTone } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 /** t 函数类型 */
 type TFn = (path: string, vars?: Record<string, string | number>) => string;
@@ -88,6 +88,7 @@ function OrderRow({
   onOpen: () => void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const chip = STATUS_CHIP[order.status];
   return (
     <div className="flex items-center justify-between gap-4 border-b border-[var(--ws-line)] px-4 py-3 last:border-b-0">
@@ -106,7 +107,7 @@ function OrderRow({
           <Chip tone={chip.tone} pulse={chip.pulse}>
             {t(chip.labelKey)}
           </Chip>
-          <span className="text-[var(--ws-ink-faint)]">{formatDate(order.at)}</span>
+          <span className="text-[var(--ws-ink-faint)]">{formatDate(order.at, locale)}</span>
         </span>
       </button>
       {order.status === "placed" ? (
@@ -147,13 +148,15 @@ function OrderDetailDialog({
   onClose: () => void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const orderNo = item?.order_no ?? null;
   const q = useQuery({
     queryKey: qk.order(orderNo ?? "_"),
     queryFn: () => getOrder(orderNo as string),
     enabled: orderNo !== null,
   });
-  const chip = item ? STATUS_CHIP[item.status] : null;
+  const effectiveStatus = q.data?.status ?? item?.status;
+  const chip = effectiveStatus ? STATUS_CHIP[effectiveStatus] : null;
 
   return (
     <Dialog.Root open={item !== null} onOpenChange={(open) => !open && onClose()}>
@@ -187,7 +190,7 @@ function OrderDetailDialog({
                     {t(chip.labelKey)}
                   </Chip>
                 ) : null}
-                {item.status === "placed" ? (
+                {effectiveStatus === "placed" ? (
                   <Link
                     href={`/pay/${item.order_no}`}
                     className="text-[var(--ws-accent)] hover:text-[var(--ws-accent-d)]"
@@ -198,7 +201,7 @@ function OrderDetailDialog({
               </p>
               <p>
                 <span className="text-[var(--ws-ink-soft)]">{t("me.ordersFieldTime")}: </span>
-                <span className="ws-mono">{formatDate(item.at)}</span>
+                <span className="ws-mono">{formatDate(item.at, locale)}</span>
               </p>
               {q.isLoading ? (
                 <Skeleton className="h-24 w-full" />

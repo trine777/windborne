@@ -138,16 +138,17 @@ func TestConfirmSelectionFallbacks(t *testing.T) {
 }
 
 func TestParsePlanVerdictSelectedMaterials(t *testing.T) {
-	v := parsePlanVerdict("```json\n" +
+	v, err := parsePlanVerdict("```json\n" +
 		`{"plan_verdict":{"confirmed":true,"materials_sufficient":true,` +
 		`"selected_materials":[{"id":"a","reason":"r1"},{"id":"b","reason":"r2"}]}}` + "\n```")
+	if err != nil {
+		t.Fatalf("parse verdict: %v", err)
+	}
 	if !v.Confirmed || !v.MaterialsSufficient || len(v.SelectedMaterials) != 2 || v.SelectedMaterials[1].ID != "b" {
 		t.Fatalf("verdict = %+v", v)
 	}
-	// Non-JSON output keeps the lenient default: no selection.
-	v = parsePlanVerdict("looks fine to me")
-	if len(v.SelectedMaterials) != 0 || !v.Confirmed {
-		t.Fatalf("lenient verdict = %+v", v)
+	if _, err := parsePlanVerdict("looks fine to me"); err == nil {
+		t.Fatal("non-JSON verdict unexpectedly passed")
 	}
 }
 

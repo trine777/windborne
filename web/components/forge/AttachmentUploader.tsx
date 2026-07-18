@@ -8,14 +8,16 @@
  */
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   deleteForgeAttachment,
+  listForgeAttachments,
   uploadForgeAttachment,
 } from "@/lib/api/endpoints/forge";
 import type { AttachmentView } from "@/lib/api/types";
 import { errorView } from "@/lib/errors";
-import { useT } from "@/lib/i18n/provider";
+import { formatBytes } from "@/lib/format";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 export const ATTACHMENT_MAX_COUNT = 5;
 export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
@@ -24,26 +26,49 @@ export const ATTACHMENT_ACCEPT =
   "text/markdown,text/plain,text/csv,application/json,application/pdf," +
   "image/png,image/jpeg,image/webp,image/gif";
 
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function AttachmentUploader({
   disabled = false,
+  initialDraftId,
   onDraftIdChange,
 }: {
   disabled?: boolean;
+  /** Restores the server-owned draft after a recharge round trip. */
+  initialDraftId?: string;
   /** 首个附件上传成功后回传 draft_id；全部删除后回传 undefined */
   onDraftIdChange: (draftId: string | undefined) => void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const [items, setItems] = useState<AttachmentView[]>([]);
   const [draftId, setDraftId] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const restoredDraftRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!initialDraftId || restoredDraftRef.current === initialDraftId) return;
+    restoredDraftRef.current = initialDraftId;
+    let cancelled = false;
+    setBusy(true);
+    setError(null);
+    void listForgeAttachments(initialDraftId)
+      .then((res) => {
+        if (cancelled) return;
+        setDraftId(initialDraftId);
+        setItems(res.items);
+        onDraftIdChange(res.items.length > 0 ? initialDraftId : undefined);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(errorView(e, t).message);
+      })
+      .finally(() => {
+        if (!cancelled) setBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialDraftId, onDraftIdChange, t]);
 
   async function onFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -59,7 +84,7 @@ export function AttachmentUploader({
         setError(
           t("forge.attachmentsOverSize", {
             name: file.name,
-            max: formatBytes(ATTACHMENT_MAX_BYTES),
+            max: formatBytes(ATTACHMENT_MAX_BYTES, locale),
           }),
         );
         continue;
@@ -138,7 +163,7 @@ export function AttachmentUploader({
               <span className="flex min-w-0 items-center gap-2">
                 <span className="truncate">{a.filename}</span>
                 <span className="shrink-0 text-[var(--ws-ink-faint)]">
-                  {formatBytes(a.size_bytes)}
+                  {formatBytes(a.size_bytes, locale)}
                   {a.kind === "binary"
                     ? t("forge.attachmentSourceOnlyInline")
                     : ""}

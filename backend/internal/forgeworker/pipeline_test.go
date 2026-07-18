@@ -50,9 +50,9 @@ type fakeControl struct {
 	raiseErr     error
 
 	// Decomposition node doubles (forge_order_loop_spec §13.4).
-	decompPlan     *DecompositionPlan      // returned by Decomposition (resume)
+	decompPlan     *DecompositionPlan // returned by Decomposition (resume)
 	decompPlanErr  error
-	decompResult   DecompositionResult     // returned by RecordDecomposition
+	decompResult   DecompositionResult // returned by RecordDecomposition
 	decompErr      error
 	recordedDecomp [][]DecompositionPackage // packages per RecordDecomposition call
 }
@@ -540,17 +540,20 @@ func TestAuditVerdictParsing(t *testing.T) {
 		{"fail with nested critique", `{"audit_verdict":{"passed":false,"critique":"missing legend"}}`, false, "missing legend"},
 		{"fail with top-level critique", `{"audit_verdict":{"passed":false},"critique":"bare symbols"}`, false, "bare symbols"},
 		{"fenced json", "```json\n{\"audit_verdict\":{\"passed\":false,\"critique\":\"no acceptance section\"}}\n```", false, "no acceptance section"},
-		{"non-json lenient pass", "looks good overall", true, ""},
-		{"non-json explicit fail", "AUDIT_FAIL: broken", false, "AUDIT_FAIL: broken"},
 	}
 	for _, tc := range cases {
-		pass, critique := auditVerdict(tc.in)
-		if pass != tc.pass || critique != tc.critique {
-			t.Fatalf("%s: got (%v,%q), want (%v,%q)", tc.name, pass, critique, tc.pass, tc.critique)
+		pass, critique, err := auditVerdict(tc.in)
+		if err != nil || pass != tc.pass || critique != tc.critique {
+			t.Fatalf("%s: got (%v,%q,%v), want (%v,%q,nil)", tc.name, pass, critique, err, tc.pass, tc.critique)
 		}
 	}
-	if v := parsePlanVerdict("```json\n{\"plan_verdict\":{\"confirmed\":true}}\n```"); !v.Confirmed || !v.MaterialsSufficient {
-		t.Fatal("parsePlanVerdict must unwrap fenced JSON and default materials_sufficient=true")
+	if _, err := parsePlanVerdict("```json\n{\"plan_verdict\":{\"confirmed\":true}}\n```"); err == nil {
+		t.Fatal("parsePlanVerdict must reject a missing materials_sufficient field")
+	}
+	for _, invalid := range []string{"looks good overall", "AUDIT_FAIL: broken", "", `{}`, `{"audit_verdict":{}}`} {
+		if _, _, err := auditVerdict(invalid); err == nil {
+			t.Fatalf("invalid earth verdict unexpectedly passed: %q", invalid)
+		}
 	}
 }
 
@@ -564,15 +567,19 @@ func TestParsePlanVerdictRouting(t *testing.T) {
 	}{
 		{"full verdict", `{"plan_verdict":{"confirmed":true,"materials_sufficient":true,"missing_materials":[]}}`, true, true, 0},
 		{"insufficient with gaps", `{"plan_verdict":{"confirmed":true,"materials_sufficient":false,"missing_materials":["caliber rules","domain refs"]}}`, true, false, 2},
-		{"legacy shape defaults sufficient", `{"plan_verdict":{"confirmed":false}}`, false, true, 0},
-		{"non-json lenient", "all good", true, true, 0},
-		{"non-json reject token", "PLAN_REJECT: incoherent", false, true, 0},
-		{"non-json insufficient token", "MATERIALS_INSUFFICIENT: no ore", true, false, 0},
 	}
 	for _, tc := range cases {
-		v := parsePlanVerdict(tc.in)
+		v, err := parsePlanVerdict(tc.in)
+		if err != nil {
+			t.Fatalf("%s: parse error: %v", tc.name, err)
+		}
 		if v.Confirmed != tc.confirmed || v.MaterialsSufficient != tc.sufficient || len(v.MissingMaterials) != tc.missing {
 			t.Fatalf("%s: got %+v", tc.name, v)
+		}
+	}
+	for _, invalid := range []string{"all good", "", `{}`, `{"plan_verdict":{"confirmed":true}}`} {
+		if _, err := parsePlanVerdict(invalid); err == nil {
+			t.Fatalf("invalid confirm verdict unexpectedly passed: %q", invalid)
 		}
 	}
 }
@@ -595,6 +602,9 @@ func TestPipelineAuditExhaustedEscalatesToAbort(t *testing.T) {
 	fail := control.terminalFail()
 	if fail == nil || fail.FailReason != "escalate_abort" {
 		t.Fatalf("fail report = %+v", fail)
+	}
+	if fail.Summary["failed_node"] != "earth" {
+		t.Fatalf("failed_node = %v, want earth for an audit rejection", fail.Summary["failed_node"])
 	}
 	// A-2: the terminal fail report carries the last earth critique so the
 	// owner sees WHY the forge aborted, not just the closed-set reason.
@@ -1150,9 +1160,9 @@ func TestPipelineTransformerContractPins(t *testing.T) {
 	}
 	pins := map[string][]string{
 		"wind":    {"Required materials checklist", "material_query: ", "declare the assumption explicitly", "delivery form (plan vs finished artifact)"},
-		"confirm": {"materials_sufficient", "missing_materials", "judge only, never produce", "must not author domain knowledge", "user-supplied attachments", "historical provenance"},
+		"confirm": {"materials_sufficient", "missing_materials", "judge only, never produce", "must not author domain knowledge", "user-supplied attachments", "historical provenance", "method-only/template forge", "quality-limiting craft references"},
 		"fire":    {"Transformer contract", "ONLY permitted sources of domain knowledge", "[source: material <id>]", "Provenance", "Audience layering", "never exclude what a competent baseline would cover", "never implementation convenience"},
-		"earth":   {"Provenance audit", "fabricated ore", "Effectiveness audit", "Audience layering"},
+		"earth":   {"Provenance audit", "fabricated ore", "Effectiveness audit", "Audience layering", "Granularity guidance", "NEVER set passed=false solely"},
 	}
 	for phase, wants := range pins {
 		sys := systemFor(phase)
@@ -1160,6 +1170,29 @@ func TestPipelineTransformerContractPins(t *testing.T) {
 			if !strings.Contains(sys, want) {
 				t.Fatalf("%s system missing contract pin %q", phase, want)
 			}
+		}
+	}
+}
+
+func TestFireReforgePromptCarriesPreviousArtifact(t *testing.T) {
+	pipe, _ := newTestPipeline(newFakeControl("paid"), &MockDeepSeek{})
+	r := &run{intentBrief: "build a reusable meeting-deck skill"}
+	previous := "=== FILE: SKILL.md ===\nprevious skill\n=== END FILE ==="
+
+	messages := pipe.firePrompt(r, "spec", "materials", 1, "step 17 is missing its atomic tag", previous)
+	if len(messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(messages))
+	}
+	user := messages[1].Content
+	for _, want := range []string{
+		"reforge preservation contract",
+		"Make the smallest changes",
+		"preserve every already-conformant",
+		"Re-emit the complete package",
+		previous,
+	} {
+		if !strings.Contains(user, want) {
+			t.Fatalf("reforge user prompt missing %q", want)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +48,8 @@ const (
 
 // mandatoryPackageFiles is the reject-if-missing closed set (§11.3).
 var mandatoryPackageFiles = []string{PackageEntry, PackageAgentContext}
+
+var skillFrontmatterNameRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // zipEpoch pins zip member timestamps so repeated packaging of identical
 // content is byte-stable.
@@ -102,6 +105,52 @@ func (p *nailPackage) concat() string {
 		fmt.Fprintf(&b, "<!-- file: %s -->\n%s\n", f.Path, f.Content)
 	}
 	return b.String()
+}
+
+// renderPackage rebuilds canonical sentinel blocks after deterministic
+// protocol-only repairs. Text outside blocks is non-deliverable by contract.
+func renderPackage(p *nailPackage) string {
+	var b strings.Builder
+	for _, f := range p.files {
+		fmt.Fprintf(&b, "%s%s%s\n%s", fileBeginPrefix, f.Path, fileBeginSuffix, f.Content)
+		if !strings.HasSuffix(f.Content, "\n") {
+			b.WriteByte('\n')
+		}
+		b.WriteString(fileEndMarker + "\n")
+	}
+	return b.String()
+}
+
+// normalizeMandatoryPackagePaths repairs common model-only packaging drift
+// (`folder/SKILL.md`, `skill.md`) to required root canonical names. It acts
+// only when exactly one basename matches, leaving ambiguous packages invalid.
+func normalizeMandatoryPackagePaths(pkg *nailPackage) int {
+	repaired := 0
+	for _, want := range mandatoryPackageFiles {
+		if _, ok := pkg.get(want); ok {
+			continue
+		}
+		match := -1
+		for i, f := range pkg.files {
+			if !strings.EqualFold(path.Base(f.Path), want) {
+				continue
+			}
+			if match >= 0 {
+				match = -2
+				break
+			}
+			match = i
+		}
+		if match < 0 {
+			continue
+		}
+		old := pkg.files[match].Path
+		delete(pkg.index, old)
+		pkg.files[match].Path = want
+		pkg.index[want] = match
+		repaired++
+	}
+	return repaired
 }
 
 // parsePackage extracts sentinel-delimited file blocks from an LLM output.
@@ -203,8 +252,146 @@ func validatePackage(pkg *nailPackage, parseViolations []string) []string {
 			violations = append(violations, fmt.Sprintf("mandatory file %s is missing or empty", want))
 		}
 	}
+	if skill, ok := pkg.get(PackageEntry); ok && strings.TrimSpace(skill) != "" {
+		violations = append(violations, validateSkillContract(skill)...)
+	}
+	if agents, ok := pkg.get(PackageAgentContext); ok && strings.TrimSpace(agents) != "" {
+		violations = append(violations, validateAgentContract(agents)...)
+	}
 	if len(pkg.files) > maxPackageFiles {
 		violations = append(violations, fmt.Sprintf("package has %d files, limit is %d", len(pkg.files), maxPackageFiles))
+	}
+	return violations
+}
+
+// validateAgentContract prevents a nominal AGENTS.md (for example, a single
+// character) from passing the paid-package gate. These sections are the
+// minimum routing contract promised by firePackageContract; earth remains a
+// semantic audit, not the only completeness check.
+func validateAgentContract(agents string) []string {
+	normalized := strings.ReplaceAll(agents, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	type section struct {
+		name  string
+		start int
+	}
+	var sections []section
+	for i, line := range lines {
+		heading := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
+		if heading != "" && strings.HasPrefix(strings.TrimSpace(line), "#") {
+			sections = append(sections, section{name: strings.ToLower(heading), start: i + 1})
+		}
+	}
+
+	required := []string{
+		"context probe",
+		"situation routing",
+		"acceptance self-check",
+		"failure handling & escalation",
+		"state convention",
+	}
+	var violations []string
+	for _, want := range required {
+		found := -1
+		for i, got := range sections {
+			if strings.Contains(got.name, want) {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			violations = append(violations, "AGENTS.md section is required: "+want)
+			continue
+		}
+		end := len(lines)
+		if found+1 < len(sections) {
+			end = sections[found+1].start - 1
+		}
+		body := strings.TrimSpace(strings.Join(lines[sections[found].start:end], "\n"))
+		if len([]rune(body)) < 12 {
+			violations = append(violations, "AGENTS.md section is empty or too shallow: "+want)
+			continue
+		}
+		if want == "situation routing" {
+			requiredRoutes := []string{
+				"first run",
+				"re-run",
+				"missing or malformed inputs",
+				"partially completed prior work",
+				"leftover failure state",
+			}
+			counts := make(map[string]int, len(requiredRoutes))
+			headerFound := false
+			for _, line := range strings.Split(body, "\n") {
+				line = strings.TrimSpace(line)
+				if !strings.HasPrefix(line, "|") || !strings.HasSuffix(line, "|") {
+					continue
+				}
+				cells := strings.Split(strings.Trim(line, "|"), "|")
+				if len(cells) < 3 {
+					continue
+				}
+				for i := range cells {
+					cells[i] = strings.ToLower(strings.Trim(strings.TrimSpace(cells[i]), "`"))
+				}
+				if cells[0] == "situation" && cells[1] == "detection" && cells[2] == "action" {
+					headerFound = true
+					continue
+				}
+				for _, route := range requiredRoutes {
+					if cells[0] == route {
+						counts[route]++
+						if strings.TrimSpace(cells[1]) == "" || strings.TrimSpace(cells[2]) == "" {
+							violations = append(violations, "AGENTS.md Situation Routing route has empty detection or action: "+route)
+						}
+					}
+				}
+			}
+			if !headerFound {
+				violations = append(violations, "AGENTS.md Situation Routing must contain an exact situation | detection | action table header")
+			}
+			for _, route := range requiredRoutes {
+				if counts[route] == 0 {
+					violations = append(violations, "AGENTS.md Situation Routing is missing required route: "+route)
+				} else if counts[route] > 1 {
+					violations = append(violations, "AGENTS.md Situation Routing duplicates required route: "+route)
+				}
+			}
+		}
+	}
+	return violations
+}
+
+// validateSkillContract pins the minimum loader/runtime contract in Go. Prompt
+// instructions and an LLM audit are not sufficient for a paid artifact.
+func validateSkillContract(skill string) []string {
+	normalized := strings.ReplaceAll(skill, "\r\n", "\n")
+	var violations []string
+	if !strings.HasPrefix(normalized, "---\n") {
+		violations = append(violations, "SKILL.md must start with YAML frontmatter")
+	} else if end := strings.Index(normalized[4:], "\n---\n"); end < 0 {
+		violations = append(violations, "SKILL.md frontmatter is not closed")
+	} else {
+		frontmatter := normalized[4 : 4+end]
+		fields := map[string]string{}
+		for _, line := range strings.Split(frontmatter, "\n") {
+			parts := strings.SplitN(line, ":", 2)
+			if len(parts) == 2 {
+				fields[strings.TrimSpace(parts[0])] = strings.Trim(strings.TrimSpace(parts[1]), `"'`)
+			}
+		}
+		if !skillFrontmatterNameRe.MatchString(fields["name"]) {
+			violations = append(violations, "SKILL.md frontmatter name must be non-empty kebab-case")
+		}
+		if fields["description"] == "" {
+			violations = append(violations, "SKILL.md frontmatter description is required")
+		}
+	}
+	section, found := executionStepsSection(normalized)
+	if !found {
+		violations = append(violations, "SKILL.md Execution Steps section is required")
+	} else if len(conformanceSplitSteps(section)) == 0 {
+		violations = append(violations, "SKILL.md Execution Steps must contain at least one numbered step")
 	}
 	return violations
 }

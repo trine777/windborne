@@ -36,14 +36,25 @@ import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { InfiniteSentinel } from "@/components/ui/InfiniteSentinel";
 import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
-import { useT } from "@/lib/i18n/provider";
+import { useLocale, useT } from "@/lib/i18n/provider";
 
 const DRAFT_KEY = "wb_forge_draft";
+
+interface StoredForgeDraft {
+  intent: string;
+  attachment_draft_id?: string;
+}
+
+function storeForgeDraft(intent: string, attachmentDraftId?: string) {
+  const draft: StoredForgeDraft = { intent, attachment_draft_id: attachmentDraftId };
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+}
 
 export default function ForgeWorkbenchPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const t = useT();
+  const { locale } = useLocale();
   const [intent, setIntent] = useState("");
   const [attachmentDraftId, setAttachmentDraftId] = useState<string | undefined>();
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -54,7 +65,15 @@ export default function ForgeWorkbenchPage() {
   // 草稿恢复（402 充值往返 / failed 重新锻造预填）
   useEffect(() => {
     const saved = sessionStorage.getItem(DRAFT_KEY);
-    if (saved) setIntent(saved);
+    if (!saved) return;
+    try {
+      const draft = JSON.parse(saved) as StoredForgeDraft;
+      setIntent(draft.intent ?? "");
+      setAttachmentDraftId(draft.attachment_draft_id);
+    } catch {
+      // Backward compatibility with the old intent-only draft format.
+      setIntent(saved);
+    }
   }, []);
 
   const wallet = useQuery({ queryKey: qk.wallet, queryFn: getWallet });
@@ -83,7 +102,7 @@ export default function ForgeWorkbenchPage() {
   useEffect(() => {
     if (insufficientOpen && !draftSavedRef.current) {
       draftSavedRef.current = true;
-      sessionStorage.setItem(DRAFT_KEY, intent);
+      storeForgeDraft(intent, attachmentDraftId);
     }
     if (!insufficientOpen) draftSavedRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -118,7 +137,7 @@ export default function ForgeWorkbenchPage() {
     mutation.mutate({ intent_brief: value, attachment_draft_id: attachmentDraftId });
   }
 
-  // 提交按钮报价（§2.1）：quota>0 → 免费；否则 500c；余额不足预警
+  // 提交按钮报价：人民币为用户主单位；后端仍以 500 credits 记账。
   const priceLabel = wallet.isLoading
     ? null
     : quota > 0
@@ -200,6 +219,7 @@ export default function ForgeWorkbenchPage() {
 
         <AttachmentUploader
           disabled={mutation.isPending}
+          initialDraftId={attachmentDraftId}
           onDraftIdChange={setAttachmentDraftId}
         />
 
@@ -264,7 +284,7 @@ export default function ForgeWorkbenchPage() {
                     ) : null}
                   </span>
                   <span className="text-xs text-[var(--ws-ink-faint)]">
-                    {relativeTime(job.created_at, t)} →
+                    {relativeTime(job.created_at, t, locale)} →
                   </span>
                 </Link>
               );
@@ -310,7 +330,7 @@ export default function ForgeWorkbenchPage() {
               <Button
                 variant="primary"
                 onClick={() => {
-                  sessionStorage.setItem(DRAFT_KEY, intent); // 草稿存 sessionStorage，返回恢复
+                  storeForgeDraft(intent, attachmentDraftId);
                   router.push("/me/wallet"); // L5：?intent=keep 死参数已删
                 }}
               >

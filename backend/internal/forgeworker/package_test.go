@@ -40,11 +40,35 @@ func manifestListsPath(manifest map[string]any, want string) bool {
 	return false
 }
 
+const validAgentContext = `# Agent Operations Context
+
+## Context Probe
+Inspect the live inputs, dependencies, prior artifacts, and run traces before acting.
+
+## Situation Routing
+| situation | detection | action |
+|---|---|---|
+| first run | no valid output exists | execute the skill contract |
+| re-run | a prior output exists | validate it before refreshing |
+| missing or malformed inputs | a required input is absent or invalid | stop and report the exact defect |
+| partially completed prior work | only some expected outputs exist | validate and resume the missing work |
+| leftover failure state | a previous failure trace remains | diagnose it before retrying |
+
+## Acceptance Self-Check
+Run the acceptance probes from SKILL.md and record every observed result.
+
+## Failure Handling & Escalation
+Repair recoverable input errors; stop and report evidence for unsafe or ambiguous failures.
+
+## State Convention
+Record each run and its artifact checks in run_log.md for the next invocation.
+`
+
 func TestParsePackageMultiFile(t *testing.T) {
 	out := "chatter before\n" +
-		"=== FILE: SKILL.md ===\n# Nail\n\nbody with ```fenced code``` inside.\n=== END FILE ===\n" +
+		"=== FILE: SKILL.md ===\n---\nname: test-nail\ndescription: Test skill.\n---\n# Nail\n\nbody with ```fenced code``` inside.\n\n## Execution Steps\n1. Run [生 · 無→生 · L·s·m]\n=== END FILE ===\n" +
 		"some interstitial prose\n" +
-		"=== FILE: AGENTS.md ===\nrouting rules\n=== END FILE ===\n" +
+		"=== FILE: AGENTS.md ===\n" + validAgentContext + "=== END FILE ===\n" +
 		"=== FILE: reference/notes.md ===\nextra\n=== END FILE ===\n" +
 		"chatter after"
 	pkg, violations := parsePackage(out)
@@ -83,6 +107,9 @@ func TestValidatePackageRejections(t *testing.T) {
 		{"missing AGENTS.md", "=== FILE: SKILL.md ===\nnail\n=== END FILE ===", "AGENTS.md is missing"},
 		{"missing SKILL.md", "=== FILE: AGENTS.md ===\nctx\n=== END FILE ===", "SKILL.md is missing"},
 		{"empty mandatory body", "=== FILE: SKILL.md ===\n\n=== END FILE ===\n=== FILE: AGENTS.md ===\nctx\n=== END FILE ===", "SKILL.md is missing or empty"},
+		{"missing skill frontmatter", "=== FILE: SKILL.md ===\n# Nail\n\n## Execution Steps\n1. Run\n=== END FILE ===\n=== FILE: AGENTS.md ===\nctx\n=== END FILE ===", "must start with YAML frontmatter"},
+		{"missing execution steps", "=== FILE: SKILL.md ===\n---\nname: test-nail\ndescription: Test skill.\n---\n# Nail\n=== END FILE ===\n=== FILE: AGENTS.md ===\nctx\n=== END FILE ===", "Execution Steps section is required"},
+		{"shallow agent context", "=== FILE: SKILL.md ===\n---\nname: test-nail\ndescription: Test skill.\n---\n# Nail\n\n## Execution Steps\n1. Run\n=== END FILE ===\n=== FILE: AGENTS.md ===\nx\n=== END FILE ===", "AGENTS.md section is required"},
 		{"traversal path", "=== FILE: ../evil.md ===\nx\n=== END FILE ===", "traversal"},
 		{"absolute path", "=== FILE: /etc/passwd ===\nx\n=== END FILE ===", "absolute"},
 		{"reserved manifest", "=== FILE: manifest.json ===\n{}\n=== END FILE ===", "reserved"},
@@ -100,6 +127,17 @@ func TestValidatePackageRejections(t *testing.T) {
 	}
 	if c := packageCritique([]string{"mandatory file AGENTS.md is missing or empty"}); !strings.Contains(c, "AGENTS.md") || !strings.Contains(c, "=== FILE:") {
 		t.Fatalf("critique not actionable: %q", c)
+	}
+}
+
+func TestValidateAgentContractRequiresEverySituationRoute(t *testing.T) {
+	agents := strings.Replace(validAgentContext,
+		"| leftover failure state | a previous failure trace remains | diagnose it before retrying |\n", "", 1)
+	agents = strings.Replace(agents, "## Acceptance Self-Check",
+		"The phrase leftover failure state is mentioned in prose, not supplied as a route.\n\n## Acceptance Self-Check", 1)
+	violations := strings.Join(validateAgentContract(agents), "; ")
+	if !strings.Contains(violations, "leftover failure state") {
+		t.Fatalf("missing route passed deterministic gate: %s", violations)
 	}
 }
 
@@ -144,6 +182,79 @@ func TestBuildManifestShape(t *testing.T) {
 	files := m["files"].([]map[string]any)
 	if files[0]["sha256"] == "" || files[0]["bytes"].(int) == 0 {
 		t.Fatalf("manifest file entry incomplete: %+v", files[0])
+	}
+}
+
+func TestNormalizeMandatoryPackagePathsRepairsUniqueNestedNames(t *testing.T) {
+	pkg, parseViolations := parsePackage(
+		"=== FILE: generated/skill.md ===\n---\nname: test-skill\ndescription: Test skill.\n---\n# Skill\n\n## Execution Steps\n1. Run [生 · 無→生 · L·s·m]\n=== END FILE ===\n" +
+			"=== FILE: generated/AGENTS.md ===\n" + validAgentContext + "=== END FILE ===\n")
+	if len(parseViolations) != 0 {
+		t.Fatalf("parse violations: %v", parseViolations)
+	}
+	if got := normalizeMandatoryPackagePaths(pkg); got != 2 {
+		t.Fatalf("repairs=%d, want 2", got)
+	}
+	if violations := validatePackage(pkg, nil); len(violations) != 0 {
+		t.Fatalf("normalized package invalid: %v", violations)
+	}
+	rendered := renderPackage(pkg)
+	for _, want := range []string{"=== FILE: SKILL.md ===", "=== FILE: AGENTS.md ==="} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered package missing %q: %s", want, rendered)
+		}
+	}
+}
+
+func TestNormalizeMandatoryPackagePathsLeavesAmbiguousNamesInvalid(t *testing.T) {
+	pkg, _ := parsePackage(
+		"=== FILE: one/SKILL.md ===\na\n=== END FILE ===\n" +
+			"=== FILE: two/SKILL.md ===\nb\n=== END FILE ===\n" +
+			"=== FILE: AGENTS.md ===\nc\n=== END FILE ===\n")
+	if got := normalizeMandatoryPackagePaths(pkg); got != 0 {
+		t.Fatalf("repairs=%d, ambiguous candidates must not be guessed", got)
+	}
+	if violations := validatePackage(pkg, nil); len(violations) == 0 {
+		t.Fatal("ambiguous nested SKILL.md unexpectedly passed")
+	}
+}
+
+type protocolDriftLLM struct{ inner *MockDeepSeek }
+
+func (l *protocolDriftLLM) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	resp, err := l.inner.ChatCompletion(ctx, req)
+	if err != nil || !ContainsPhase(req, "fire") {
+		return resp, err
+	}
+	resp.Content = strings.Replace(resp.Content, "=== FILE: SKILL.md ===", "=== FILE: generated/skill.md ===", 1)
+	resp.Content = strings.Replace(resp.Content, "=== FILE: AGENTS.md ===", "=== FILE: generated/AGENTS.md ===", 1)
+	resp.Content = strings.Replace(resp.Content, "[生 · 無→生 · L·s·m]", "[保 · 無→生 · L·s·m]", 1)
+	return resp, nil
+}
+
+func TestPipelineRepairsProtocolOnlyPathAndA2DriftBeforeEarth(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, store := newTestPipeline(control, &protocolDriftLLM{inner: &MockDeepSeek{}})
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var fireOK, earthOK int
+	for _, rep := range control.phases {
+		if rep.Node == "fire" && rep.State == "ok" {
+			fireOK++
+		}
+		if rep.Node == "earth" && rep.State == "ok" {
+			earthOK++
+		}
+	}
+	if fireOK != 1 || earthOK != 1 {
+		t.Fatalf("fire=%d earth=%d, want one repaired attempt", fireOK, earthOK)
+	}
+	for _, key := range []string{"skills/forge-1/SKILL.md", "skills/forge-1/AGENTS.md"} {
+		if _, ok := store.Get(key); !ok {
+			t.Fatalf("canonical object %s not landed", key)
+		}
 	}
 }
 
@@ -237,7 +348,7 @@ func TestPipelineWaterCannotOverwriteFireFiles(t *testing.T) {
 // stripping to the "skill" placeholder; the 40-cap is runes, not bytes.
 func TestSkillNameKeepsCJK(t *testing.T) {
 	cases := map[string]string{
-		"为「风隐工作室」锻一枚提案幻灯片技能":  "为风隐工作室锻一枚提案幻灯片技能",
+		"为「风隐工作室」锻一枚提案幻灯片技能": "为风隐工作室锻一枚提案幻灯片技能",
 		"Forge a blocker list": "forge-a-blocker-list",
 		"！？·…—":                "skill",
 	}

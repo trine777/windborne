@@ -113,6 +113,32 @@ func TestHTTPDeepSeekRotatesKeyOn429(t *testing.T) {
 	}
 }
 
+func TestHTTPDeepSeekRejectsEmptySuccessfulResponse(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"deepseek-v4-pro","choices":[]}`))
+	}))
+	defer server.Close()
+
+	client := &HTTPDeepSeek{
+		BaseURL: server.URL,
+		Keys:    []string{"key"},
+		Model:   "deepseek-v4-pro",
+		Sleep:   func(context.Context, time.Duration) {},
+	}
+	_, err := client.ChatCompletion(context.Background(), ChatRequest{
+		Messages: []ChatMessage{{Role: "user", Content: "hi"}},
+	})
+	if err == nil || !errors.Is(err, errMalformedResponse) {
+		t.Fatalf("err=%v, want malformed response", err)
+	}
+	if attempts != maxServerRetries+1 {
+		t.Fatalf("attempts=%d, want %d", attempts, maxServerRetries+1)
+	}
+}
+
 func TestHTTPDeepSeekRetries5xxWithBackoff(t *testing.T) {
 	var mu sync.Mutex
 	attempts := 0
@@ -164,6 +190,60 @@ func TestHTTPDeepSeekGivesUpAfterMax5xx(t *testing.T) {
 	}
 	if _, err := client.ChatCompletion(context.Background(), ChatRequest{}); err == nil {
 		t.Fatalf("persistent 5xx must fail")
+	}
+}
+
+func TestHTTPDeepSeekRetriesTruncated2xxJSON(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts++
+		w.Header().Set("Content-Type", "application/json")
+		if attempts == 1 {
+			_, _ = w.Write([]byte(`{"model":"deepseek-v4-pro","choices":[`))
+			return
+		}
+		_, _ = w.Write(okBody("recovered after truncated json"))
+	}))
+	defer server.Close()
+
+	var slept []time.Duration
+	client := &HTTPDeepSeek{
+		BaseURL: server.URL,
+		Keys:    []string{"key-1"},
+		Sleep:   func(_ context.Context, d time.Duration) { slept = append(slept, d) },
+	}
+	resp, err := client.ChatCompletion(context.Background(), ChatRequest{})
+	if err != nil {
+		t.Fatalf("ChatCompletion: %v", err)
+	}
+	if resp.Content != "recovered after truncated json" || attempts != 2 {
+		t.Fatalf("resp=%+v attempts=%d, want recovered/2", resp, attempts)
+	}
+	if len(slept) != 1 || slept[0] != time.Second {
+		t.Fatalf("backoff=%v, want [1s]", slept)
+	}
+}
+
+func TestHTTPDeepSeekGivesUpAfterPersistentMalformed2xx(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts++
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"choices":[`))
+	}))
+	defer server.Close()
+
+	client := &HTTPDeepSeek{
+		BaseURL: server.URL,
+		Keys:    []string{"key-1"},
+		Sleep:   func(context.Context, time.Duration) {},
+	}
+	_, err := client.ChatCompletion(context.Background(), ChatRequest{})
+	if err == nil || !errors.Is(err, errMalformedResponse) || !strings.Contains(err.Error(), "after 3 retries") {
+		t.Fatalf("err=%v, want malformed response after bounded retries", err)
+	}
+	if attempts != maxServerRetries+1 {
+		t.Fatalf("attempts=%d, want %d", attempts, maxServerRetries+1)
 	}
 }
 
@@ -341,6 +421,31 @@ func TestUsageBillableDiscountsCacheHits(t *testing.T) {
 	plain := Usage{PromptTokens: 100, CompletionTokens: 10}
 	if plain.Billable() != plain.Total() {
 		t.Fatalf("plain Billable = %d, want %d", plain.Billable(), plain.Total())
+	}
+}
+
+func TestHTTPDeepSeekRejectsContextWindowBeforeNetwork(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	client := &HTTPDeepSeek{
+		BaseURL:           server.URL,
+		Keys:              []string{"key"},
+		ContextTokenLimit: 40,
+	}
+	_, err := client.ChatCompletion(context.Background(), ChatRequest{
+		Messages:  []ChatMessage{{Role: "user", Content: strings.Repeat("中", 20)}},
+		MaxTokens: 16,
+	})
+	if !errors.Is(err, ErrContextWindowExceeded) {
+		t.Fatalf("err = %v, want ErrContextWindowExceeded", err)
+	}
+	if attempts != 0 {
+		t.Fatalf("network attempts = %d, want 0", attempts)
 	}
 }
 

@@ -130,13 +130,14 @@ func (m *MockDeepSeek) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 	if ContainsPhase(req, "fire") {
 		// Deterministic nail package (forge_order_loop_spec §11): SKILL.md
 		// task contract + AGENTS.md operations context, sentinel-delimited.
-		skill := "# Mock Nail " + digest + "\n\n## Intent & Scope\nmock intent distilled from the brief.\n\n" +
+		skill := "---\nname: mock-nail\ndescription: Deterministic mock skill used for forge verification.\n---\n# Mock Nail " + digest + "\n\n## Intent & Scope\nmock intent distilled from the brief.\n\n" +
 			"## Symbol & Term Legend\n(no theory symbols used)\n\n## Inputs & Outputs\nmock io.\n\n" +
-			"## Execution Steps\n1. mock step [構 · 無→構 · L·s·m].\n\n## Acceptance Criteria\n- mock criterion.\n\n" +
+			"## Execution Steps\n1. mock step [生 · 無→生 · L·s·m].\n\n## Acceptance Criteria\n- mock criterion.\n\n" +
 			"## Failure Handling & Escalation\nmock handling.\n\n## Provenance\n[source: user intent]\n"
 		agents := "# Agent Operations Context " + digest + "\n\n## Context Probe\nmock probe: check inputs exist.\n\n" +
-			"## Situation Routing\n| situation | detection | action |\n|---|---|---|\n| first run | no prior output | run the steps |\n| re-run | output exists | verify then refresh |\n\n" +
-			"## Acceptance Self-Check\nmock self-check.\n\n## Failure Handling & Escalation\nmock escalation rules.\n\n## State\nrecord run trace in run_log.md.\n"
+			"## Situation Routing\n| situation | detection | action |\n|---|---|---|\n| first run | no prior output | run the steps |\n| re-run | output exists | verify then refresh |\n" +
+			"| missing or malformed inputs | an input is absent or invalid | stop and report the input defect |\n| partially completed prior work | some expected outputs exist | validate and resume only missing work |\n| leftover failure state | a prior failure trace exists | diagnose before retrying |\n\n" +
+			"## Acceptance Self-Check\nmock self-check.\n\n## Failure Handling & Escalation\nmock escalation rules.\n\n## State Convention\nrecord run trace in run_log.md.\n"
 		if int(m.fireCalls.Add(1)) <= m.PackageBreakFirst {
 			content = "=== FILE: SKILL.md ===\n" + skill + "=== END FILE ===\n"
 		} else {
@@ -251,6 +252,9 @@ type HTTPDeepSeek struct {
 	Keys       []string
 	Model      string
 	HTTPClient *http.Client
+	// ContextTokenLimit is the local input + requested-output safety window.
+	// Zero disables the preflight for isolated unit clients.
+	ContextTokenLimit int
 	// MaxInflightPerKey is RELAY_MAX_INFLIGHT_PER_KEY (<=0 -> 4).
 	MaxInflightPerKey int
 	// Metrics is optional (nil-safe): relay_* per-key series.
@@ -271,10 +275,14 @@ const (
 )
 
 var (
-	ErrNoAPIKeys = errors.New("no deepseek api keys configured")
+	ErrNoAPIKeys             = errors.New("no deepseek api keys configured")
+	ErrContextWindowExceeded = errors.New("deepseek: context safety window exceeded")
 	// errTransport marks connection-level failures (DNS, reset, timeout),
 	// retried like 5xx per §3.5 "网络超时 = 上游瞬态".
 	errTransport = errors.New("deepseek: transport error")
+	// A truncated/invalid 2xx JSON body is an upstream delivery failure, not
+	// a prompt 4xx. Retry it on the same key with the bounded transient policy.
+	errMalformedResponse = errors.New("deepseek: malformed response")
 )
 
 type dsAPIResponse struct {
@@ -290,6 +298,13 @@ type dsAPIResponse struct {
 func (c *HTTPDeepSeek) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	if len(c.Keys) == 0 {
 		return ChatResponse{}, ErrNoAPIKeys
+	}
+	if c.ContextTokenLimit > 0 {
+		estimatedInput := estimatePromptTokens(req.Messages)
+		if estimatedInput+req.MaxTokens > c.ContextTokenLimit {
+			return ChatResponse{}, fmt.Errorf("%w: estimated_input=%d requested_output=%d limit=%d",
+				ErrContextWindowExceeded, estimatedInput, req.MaxTokens, c.ContextTokenLimit)
+		}
 	}
 	c.initOnce.Do(func() {
 		c.pool = newKeyPool(c.Keys, c.MaxInflightPerKey, nil)
@@ -386,6 +401,26 @@ func (c *HTTPDeepSeek) ChatCompletion(ctx context.Context, req ChatRequest) (Cha
 	}
 }
 
+// estimatePromptTokens is a network-free preflight estimate for mixed Chinese,
+// English and code prompts. Non-ASCII runes count as one token; ASCII uses the
+// common four-characters-per-token approximation. The provider remains the
+// authority for actual usage returned after a successful call.
+func estimatePromptTokens(messages []ChatMessage) int {
+	total := 2
+	for _, msg := range messages {
+		ascii, nonASCII := 0, 0
+		for _, r := range msg.Role + msg.Content {
+			if r <= 0x7f {
+				ascii++
+			} else {
+				nonASCII++
+			}
+		}
+		total += 8 + (ascii+3)/4 + nonASCII
+	}
+	return total
+}
+
 // tryKey runs the same-key transient-retry loop (§3.5 row: 5xx / network
 // timeout -> 1s/2s/4s backoff, cap 30s, at most 3 retries on the SAME key)
 // while the key's semaphore slot stays held.
@@ -394,7 +429,8 @@ func (c *HTTPDeepSeek) tryKey(ctx context.Context, client *http.Client, key *poo
 	backoff := serverBackoffStart
 	for {
 		status, resp, err := c.doOnce(ctx, client, key.key, body)
-		transient := status >= 500 || (err != nil && errors.Is(err, errTransport) && ctx.Err() == nil)
+		transient := status >= 500 || (err != nil && ctx.Err() == nil &&
+			(errors.Is(err, errTransport) || errors.Is(err, errMalformedResponse)))
 		if !transient {
 			if err != nil && ctx.Err() != nil {
 				return status, resp, ctx.Err()
@@ -441,12 +477,12 @@ func (c *HTTPDeepSeek) doOnce(ctx context.Context, client *http.Client, key stri
 	}
 	var api dsAPIResponse
 	if err := json.NewDecoder(resp.Body).Decode(&api); err != nil {
-		return 0, ChatResponse{}, fmt.Errorf("deepseek: decode response: %w", err)
+		return http.StatusOK, ChatResponse{}, fmt.Errorf("%w: decode response: %v", errMalformedResponse, err)
 	}
-	out := ChatResponse{Model: api.Model, Usage: api.Usage}
-	if len(api.Choices) > 0 {
-		out.Content = api.Choices[0].Message.Content
+	if len(api.Choices) == 0 || strings.TrimSpace(api.Choices[0].Message.Content) == "" {
+		return http.StatusOK, ChatResponse{}, fmt.Errorf("%w: empty choices/content", errMalformedResponse)
 	}
+	out := ChatResponse{Model: api.Model, Usage: api.Usage, Content: api.Choices[0].Message.Content}
 	return http.StatusOK, out, nil
 }
 
@@ -459,11 +495,14 @@ func bumpBackoff(d time.Duration) time.Duration {
 }
 
 func errCode(status int, err error) string {
-	if status > 0 {
-		return fmt.Sprintf("%d", status)
+	if err != nil && errors.Is(err, errMalformedResponse) {
+		return "malformed_response"
 	}
 	if err != nil && errors.Is(err, errTransport) {
 		return "network"
+	}
+	if status > 0 {
+		return fmt.Sprintf("%d", status)
 	}
 	return "error"
 }
