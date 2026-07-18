@@ -46,6 +46,21 @@ const (
 	maxPackageFileSize = 1 << 20 // 1MiB per file; LLM output is far below
 )
 
+// canonicalAgentRoutingTable is deliberately copyable. The structural gate
+// requires these labels and columns exactly, so both the initial fire prompt
+// and a reforge critique must show the model the shape it is expected to
+// produce instead of describing it only in prose.
+const canonicalAgentRoutingTable = `
+## Situation Routing
+| situation | detection | action |
+|---|---|---|
+| first run | no valid prior artifact or run trace exists | validate inputs and execute SKILL.md |
+| re-run | a prior artifact or successful run trace exists | validate the artifact before refreshing it |
+| missing or malformed inputs | a required input is absent or invalid | stop and report the exact input defect |
+| partially completed prior work | only some expected outputs or traces exist | validate completed work and resume the missing work |
+| leftover failure state | a previous failure trace or partial side effect remains | diagnose and repair or escalate before retrying |
+`
+
 // mandatoryPackageFiles is the reject-if-missing closed set (§11.3).
 var mandatoryPackageFiles = []string{PackageEntry, PackageAgentContext}
 
@@ -403,7 +418,10 @@ func packageCritique(violations []string) string {
 		". Emit the nail as a multi-file package: every file in its own `" + fileBeginPrefix + "<relative path>" + fileBeginSuffix +
 		"` ... `" + fileEndMarker + "` block; " + PackageEntry + " (the self-contained task contract) and " +
 		PackageAgentContext + " (the executing agent's operations context) are mandatory; " +
-		manifestFileName + " and " + zipFileName + " are generator-owned and must not be emitted."
+		manifestFileName + " and " + zipFileName + " are generator-owned and must not be emitted. " +
+		"In AGENTS.md, copy this exact routing table shape and keep every canonical situation label; replace generic detection/action text with domain-specific rules only when they remain non-empty:\n" +
+		canonicalAgentRoutingTable +
+		"After the table, include the exact heading `## Acceptance Self-Check` with concrete acceptance probes."
 }
 
 // buildManifest produces the Go-owned machine-readable package manifest

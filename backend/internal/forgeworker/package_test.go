@@ -128,6 +128,21 @@ func TestValidatePackageRejections(t *testing.T) {
 	if c := packageCritique([]string{"mandatory file AGENTS.md is missing or empty"}); !strings.Contains(c, "AGENTS.md") || !strings.Contains(c, "=== FILE:") {
 		t.Fatalf("critique not actionable: %q", c)
 	}
+	for _, prompt := range []string{firePackageContract, packageCritique([]string{"missing routes"})} {
+		for _, want := range []string{
+			"| situation | detection | action |",
+			"| first run |",
+			"| re-run |",
+			"| missing or malformed inputs |",
+			"| partially completed prior work |",
+			"| leftover failure state |",
+			"## Acceptance Self-Check",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("package prompt missing copyable agent contract %q", want)
+			}
+		}
+	}
 }
 
 func TestValidateAgentContractRequiresEverySituationRoute(t *testing.T) {
