@@ -126,7 +126,7 @@ function LoginInner() {
 }
 
 // ---------------------------------------------------------------------------
-// 密码 tab（§1.2：zod 只查非空——不泄露密码策略）
+// 密码 tab（§1.2：邮箱只做语法校验；账号存在性仍由统一 AuthFailed 防枚举）
 // ---------------------------------------------------------------------------
 
 function PasswordLogin({
@@ -160,7 +160,7 @@ function PasswordLogin({
   });
 
   return (
-    // noValidate：登录侧不收紧格式（存量非邮箱账号可登录），type=email 只为输入法优化
+    // noValidate：统一由 zod 输出本地化邮箱语法错误，避免浏览器文案不一致。
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       {formError ? (
         <p

@@ -269,8 +269,8 @@ IA 是扁平的两层（顶栏目的地 → 详情页），所有详情页（/fo
 ```
 
 - **核心元素**：居中单卡（`--ws-paper-2` + hairline 边，max-width 400px）；双 tab——`密码`（`POST /v1/auth/login/password`）与 `钱包签名`（TronLink：`POST /v1/auth/login/wallet/challenge` → signMessage → `POST /v1/auth/login/wallet/verify`）；/register 同布局换文案（`POST /v1/auth/register`），底部互链。**无微信登录入口**（范围闸，S8 P1 不渲染）。
-- **账号标识（✅站主裁决 R2-2，2026-06-11；2026-06-13 修订「取消手机号登录」）**：注册标识字段 = **仅邮箱**（label「邮箱」，input type=email，标识即找回通道，SECURITY_DESIGN S11.1）；zod 内联错误「邮箱格式不正确」（INTERACTION §1.1）。登录侧字段同 label 但 zod **不收紧校验**（存量账号可登录）。注册场景后端 `ValidationError`(400) 前端翻译为「邮箱格式不正确，或密码不符合要求（至少 10 个字符）」，不再裸露「请求内容不合法」。密码 tab 表单底部「忘记密码？用重置码找回 →」→ `/reset`（✅R2-1，邮箱两步找回见 §3.12）。
-- **状态变体**：钱包 tab 三步态——未检测到 TronLink（提示安装，按钮禁用）/ 待签名（按钮 loading「等待钱包签名…」）/ 验签失败（`NonceExpired` → 「签名已过期，重新发起」自动刷新 challenge；`NonceReplay` → 同文案重新发起）。登录失败统一 `AuthFailed` 文案（§5，不泄露账号存在性与锁定状态）。成功 → 双写 token → `next` 跳转（默认 /forge）。
+- **账号标识（✅站主裁决 R2-2，2026-06-11；2026-06-13 修订「取消手机号登录」）**：注册/登录标识字段均为**仅邮箱**（label「邮箱」，input type=email，标识即找回通道，SECURITY_DESIGN S11.1）；zod 内联错误「邮箱格式不正确」（INTERACTION §1.1/§1.2），无效语法不打后端。注册场景后端 `ValidationError`(400) 前端翻译为「邮箱格式不正确，或密码不符合要求（至少 10 个字符）」，不再裸露「请求内容不合法」。密码 tab 表单底部「忘记密码？用重置码找回 →」→ `/reset`（✅R2-1，邮箱两步找回见 §3.12）。
+- **状态变体**：钱包 tab 三步态——未检测到 TronLink（提示安装，按钮禁用）/ 待签名（按钮 loading「等待钱包签名…」）/ 验签失败（`NonceExpired` → 「签名已过期，重新发起」自动刷新 challenge；`NonceReplay` → 同文案重新发起）。登录失败统一 `AuthFailed` 文案「邮箱或密码不正确；如果尚未注册，请先创建账号」（仍不泄露账号存在性与锁定状态）。成功 → 双写 token → `next` 跳转（默认 /forge）；刷新任意路由由根 SessionBootstrap 恢复，首页顶栏恢复后显示「进入工作台」。
 - **空态**：无。
 - **文案基调**：注册页 info 条是「注册即送首免」唯一卖点位：「注册即得 1 次免费锻造——先看看炉火」。不堆营销话术，一行结束。
 

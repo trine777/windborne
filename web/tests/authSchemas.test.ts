@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { registerSchema } from "@/lib/auth/schemas";
+import { loginSchema, registerSchema } from "@/lib/auth/schemas";
 
 const validRegistration = {
   provider_uid: "user@example.com",
@@ -26,6 +26,22 @@ describe("registration legal consent", () => {
         ...validRegistration,
         accept_terms: true,
       }).success,
+    ).toBe(true);
+  });
+});
+
+describe("login email validation", () => {
+  it("rejects a non-email identifier before sending credentials", () => {
+    const result = loginSchema.safeParse({ provider_uid: "zhangh", password: "x" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0]?.message).toBe("auth.validationEmailFormat");
+    }
+  });
+
+  it("accepts an email-shaped identifier without revealing registration state", () => {
+    expect(
+      loginSchema.safeParse({ provider_uid: "unknown@example.com", password: "x" }).success,
     ).toBe(true);
   });
 });

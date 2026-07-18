@@ -112,6 +112,30 @@ describe("C1 refreshOnce 单飞行轮换重放", () => {
     expect(refreshCalls).toBe(2);
   });
 
+  it("有 Web Locks 时把轮换放入跨标签页互斥区", async () => {
+    useAuthStore.getState().setSession("stale_jwt", "old_refresh");
+    const request = vi.fn(async (_name: string, callback: () => Promise<string | null>) =>
+      callback(),
+    );
+    Object.defineProperty(window.navigator, "locks", {
+      value: { request },
+      configurable: true,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonRes(200, { jwt: NEW_JWT, refresh: NEW_REFRESH })),
+    );
+
+    await expect(refreshOnce()).resolves.toBe(NEW_JWT);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[0]).toBe("windborne-auth-refresh");
+
+    Object.defineProperty(window.navigator, "locks", {
+      value: undefined,
+      configurable: true,
+    });
+  });
+
   it("无 wb_refresh 时不发请求，直接清会话返回 null", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

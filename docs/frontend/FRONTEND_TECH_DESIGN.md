@@ -81,7 +81,8 @@ apiFetch<T>(path, { method, body, idempotencyKey?, signal? }): Promise<T>
 ## 5. 认证与会话（对齐 SECURITY_DESIGN S2/S5）
 
 - access（15min）只存内存（zustand，不持久化）；refresh（30d）存 `localStorage["wb_refresh"]`。
-- **单飞行轮换**：401 → 全局拦截器触发 `refreshOnce()`（模块级 promise 去重，并发请求共享同一次轮换）→ 成功重放原请求一次；refresh 也 401 → 清 store → 跳登录。
+- **全局恢复**：根 `Providers` 挂 `SessionBootstrap`，任意路由（含首页）冷启动都会用持久 refresh 恢复内存 access；营销顶栏按 `unknown/authed/anon` 呈现恢复骨架/进入工作台/登录注册，不再只在 `(app)` AuthGuard 内恢复。
+- **单飞行轮换**：401 → 全局拦截器触发 `refreshOnce()`；同标签页由模块级 promise 去重，跨标签页由 Web Locks 串行化（持锁后重读 localStorage，避免一次性 refresh 并发重用导致整族吊销）→ 成功重放原请求一次；refresh 401/403 → 清 store → 跳登录，429/5xx/网络错保留持久会话。
 - 轮换响应的新 refresh **立即覆写** localStorage（一次一换，旧值作废）。
 - 登出：`POST /v1/auth/logout {refresh}`（无视结果）→ 清两处 → 跳 `/`。
 - 注册/登录成功 → `{jwt, refresh}` 双写 → `next` 跳转。

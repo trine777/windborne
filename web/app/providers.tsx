@@ -6,6 +6,7 @@ import { getQueryClient } from "@/lib/query/client";
 import { ToastHost } from "@/components/ui/Toast";
 import { LocaleProvider } from "@/lib/i18n/provider";
 import { defaultLocale, type Locale } from "@/lib/i18n/config";
+import { SessionBootstrap } from "@/components/auth/SessionBootstrap";
 
 /**
  * mock 模式（ACCEPTANCE D3）：仅 dev 且 NEXT_PUBLIC_MOCK=1 时启用（A5 口径
@@ -54,7 +55,12 @@ export function Providers({
   return (
     <LocaleProvider initialLocale={initialLocale}>
       <QueryClientProvider client={queryClient}>
-        {mockReady ? children : null}
+        {mockReady ? (
+          <>
+            <SessionBootstrap />
+            {children}
+          </>
+        ) : null}
         <ToastHost />
       </QueryClientProvider>
     </LocaleProvider>

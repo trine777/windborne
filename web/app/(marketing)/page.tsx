@@ -11,6 +11,7 @@ import { SITE_CONTACT_MAILTO } from "@/lib/site";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { BrandLogo } from "@/components/BrandLogo";
 import { LegalLinks } from "@/components/LegalLinks";
+import { AuthHeaderActions } from "@/components/auth/AuthHeaderActions";
 import { getServerT } from "@/lib/i18n/server";
 
 export default async function LandingPage() {
@@ -37,14 +38,7 @@ export default async function LandingPage() {
         </div>
         <div className="flex items-center gap-3">
           <LanguageSwitcher />
-          <Link href="/login" className={buttonClasses("ghost")}>
-            {t("common.login")}
-          </Link>
-          <span className="hidden sm:block">
-            <Link href="/register" className={buttonClasses("secondary")}>
-              {t("landing.headerCta")}
-            </Link>
-          </span>
+          <AuthHeaderActions />
         </div>
       </header>
 

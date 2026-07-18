@@ -20,7 +20,7 @@
 
 ### §0.1 401 单飞行轮换重放（FRONTEND_TECH_DESIGN §5 细化为时序）
 
-**参与者**: `apiFetch`（lib/api/client.ts）· `refreshOnce()`（lib/auth/refresh.ts，模块级单飞行）· auth store（zustand: `{access, status}`）· `localStorage["wb_refresh"]`。
+**参与者**: `SessionBootstrap`（根 Providers，全路由冷启动恢复）· `apiFetch`（lib/api/client.ts）· `refreshOnce()`（模块级单飞行 + Web Locks 跨标签页互斥）· auth store（zustand: `{access, status}`）· `localStorage["wb_refresh"]`。
 
 **时序**（并发请求 A/B 同时撞 401）：
 
@@ -43,9 +43,10 @@
 
 **硬规则**：
 1. `refreshOnce()` 为模块级 promise 单例：进行中则返回同一 promise；settle 后清空引用。轮换成功的新 refresh **同步立即**写 localStorage（先写 store 后写 storage，两写之间无 await）。
+   多标签页不共享模块变量，故另以 `navigator.locks["windborne-auth-refresh"]` 串行化；每个等待者持锁后重新读取最新 refresh，再执行一次轮换。
 2. 重放恰好一次：原请求克隆时打标 `_replayed=true`，已标记的 401 不再触发轮换。
 3. **白名单不挂拦截器**（防自循环）：`/v1/auth/refresh`、`/v1/auth/login/*`、`/v1/auth/register`、`/v1/auth/logout`、`/v1/auth/password/reset`、`/v1/auth/password/forgot`（✅裁决 M5/R2-3：公开端点，401=AuthFailed 业务分支）。这些请求的 401 直接以 `ApiError` 抛给调用方分支处理。
-4. `(app)` AuthGuard 挂载序（FRONTEND_TECH_DESIGN §3）：无 access → 调同一个 `refreshOnce()` 静默续会话 → 失败跳 `/login?next=`。
+4. 根 `SessionBootstrap` 在所有路由挂载：`status=unknown` → 调同一个 `refreshOnce()`；401/403 才转 `anon`，网络错/429/5xx 保留 token 并在浏览器 `online` 时重试。`(app)` AuthGuard 只在确定 `anon` 后跳 `/login?next=`，临时网络故障不误登出。
 5. 任意响应出现 `AccountSuspended`（403）→ 全局兜底：toast「账号已停用，请联系站主」→ 执行登出清理（§1.4 ②-④ 步，跳 `/`）。
 
 ### §0.2 ApiError → 动作建议 分发表（lib/errors.ts，O4 闭集全覆盖 · **文案单源 = UX_DESIGN §5.2**）
@@ -146,7 +147,7 @@ const password = z.string()
   .max(256, "密码最长 256 字符");    // 最长 256
 // ✅站主裁决 R2-2（2026-06-11）+ 2026-06-13 修订「取消手机号登录」（SECURITY_DESIGN S11.1）：
 // 注册标识仅限邮箱（标识即找回通道，v0.2 只有邮件通道）。前端 zod + 后端 Register
-// ValidationError 双闸；登录侧不收紧（任意 provider_uid 精确匹配，存量账号可登录）。
+// ValidationError 双闸；登录侧同样校验邮箱语法，但绝不探测邮箱是否已注册。
 const providerUid = z.string().trim().max(254, "账号最长 254 字符")
   .refine((v) => /^\S+@\S+\.\S+$/.test(v), "邮箱格式不正确");
 const registerSchema = z.object({
@@ -170,12 +171,12 @@ const registerSchema = z.object({
 
 ### §1.2 密码登录
 
-登录表单 zod 只查非空（**不做长度/格式细校验**——避免向探测者泄露密码策略）：`{provider_uid: z.string().min(1), password: z.string().min(1)}`。
+登录表单对 `provider_uid` 做邮箱语法校验，对密码只查非空：无 `@`/域名等输入在本地提示「邮箱格式不正确」，不发登录请求；邮箱是否存在仍由后端统一 `AuthFailed`，不泄露注册状态。
 
 `idle → submitting → authed | error`；提交 `POST /v1/auth/login/password` body `{provider_uid, password}` → `200 {jwt, refresh}` → 双写 + `next` 跳转（同 §1.1）。
 
 **错误分支全集**：
-- `AuthFailed`(401) → 表单顶部「账号或密码不正确」。**注意**：连续失败 5 次锁 15min 的 423 对外同样返回 `AuthFailed` 文案（SECURITY_DESIGN S6），前端**不做也无法做**锁定区分，不渲染任何「已锁定」暗示。
+- `AuthFailed`(401) → 表单顶部「邮箱或密码不正确；如果尚未注册，请先创建账号」。该句提供行动指引但不确认邮箱存在性。**注意**：连续失败 5 次锁 15min 的 423 对外同样返回 `AuthFailed` 文案（SECURITY_DESIGN S6），前端**不做也无法做**锁定区分，不渲染任何「已锁定」暗示。
 - `AccountSuspended`(403) → 「账号已停用，请联系站主」。
 
 ### §1.3 钱包签名登录（TronLink）完整时序
