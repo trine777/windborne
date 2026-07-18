@@ -60,6 +60,16 @@ trap 'exit 130' INT TERM
 if [ "$ALLOW_DIRTY" != "1" ] && [ -n "$(git status --porcelain 2>/dev/null)" ]; then
   echo "precondition: working tree dirty (use --allow-dirty to override)" >&2; exit 2
 fi
+if [ "$STAGING_ONLY" = "1" ] || [ "$SKIP_STAGING" != "1" ]; then
+  scripts/release_env_check.sh --mode=staging --env-file=.env.staging \
+    || { echo "precondition: staging environment contract failed" >&2; exit 2; }
+fi
+if [ "$STAGING_ONLY" != "1" ]; then
+  PROD_ENV_CHECK=(scripts/release_env_check.sh --mode=production --env-file=.env)
+  [ "$FIRST_DEPLOY" = "1" ] && PROD_ENV_CHECK+=(--first-deploy)
+  "${PROD_ENV_CHECK[@]}" \
+    || { echo "precondition: production environment contract failed" >&2; exit 2; }
+fi
 grep -qE '^IMAGE_TAG=' .env 2>/dev/null \
   || { echo "precondition: .env missing IMAGE_TAG line" >&2; exit 2; }
 # Fail before an actual production rollout when the newly enforced account

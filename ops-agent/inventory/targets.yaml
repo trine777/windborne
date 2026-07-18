@@ -1,0 +1,187 @@
+schema_version: 1
+
+targets:
+  - id: gcp-instance-20260716
+    provider: google_cloud
+    environment: demo
+    lifecycle: ready_for_bootstrap
+    project: trine-383507
+    region: asia-northeast1
+    zone: asia-northeast1-b
+    instance: instance-20260716-093847
+    runtime_profile: active-gcp.env
+    evidence: gcp-instance-20260716-audit.yaml
+    release_readiness: release-readiness-20260718.yaml
+    architecture: single_host_compose
+    console_url: "https://console.cloud.google.com/compute/instancesDetail/zones/asia-northeast1-b/instances/instance-20260716-093847?organizationId=0&project=trine-383507&supportedpurview=project"
+    machine:
+      series: n2
+      type: n2-standard-4
+      vcpu: 4
+      memory_gib: 16
+      cpu_platform: Intel Cascade Lake
+      spot: false
+      automatic_restart: true
+      on_host_maintenance: MIGRATE
+    boot:
+      os: debian-13-trixie
+      architecture: x86_64
+      secure_boot: false
+      vtpm: true
+      integrity_monitoring: true
+      swap_gib: 4
+    storage:
+      boot:
+        type: pd-balanced
+        size_gib: 30
+        mount: "/"
+        auto_delete: false
+      docker:
+        name: disk-20260716-100148
+        type: pd-balanced
+        size_gib: 100
+        mount: "/var/lib/docker"
+        auto_delete: false
+      local_backup:
+        name: disk-20260716-100026
+        type: pd-balanced
+        size_gib: 50
+        mount: "/srv/windborne-backups"
+        auto_delete: false
+      deletion_protection: true
+    access:
+      method: iap_ssh
+      status: verified
+      public_ssh: false
+      iap_source: "35.235.240.0/20"
+    public_entry:
+      external_ip: "34.153.208.71"
+      static_external_ip: true
+      address_name: windborne-origin-ip
+      cloudflare_cutover: not_started
+    backup:
+      disk_snapshot_schedule: default-schedule-1
+      snapshot_frequency: daily
+      snapshot_retention_days: 14
+      guest_flush: false
+      application_backup_to_cloud_storage: not_configured
+    host_state:
+      docker_installed: true
+      docker_version: "29.6.1"
+      compose_version: "5.3.1"
+      go_version: "1.25.12"
+      google_ops_agent: active
+      unattended_upgrades: active
+      timezone: Asia/Shanghai
+      root_disk_used_pct: 27
+      public_listeners: []
+      local_listeners:
+        - "25/tcp"
+        - "20201/tcp"
+        - "20202/tcp"
+    security_findings:
+      - "Secure Boot is disabled"
+      - "default Compute Engine service account is attached"
+      - "service account storage scope is read-only; off-host backup writes are not ready"
+      - "snapshot guest flush is disabled; application-consistent backups remain required"
+    restrictions:
+      - "Do not release from the dirty local worktree; select an immutable remote commit or tag"
+      - "Do not cut over Cloudflare until 80/443 origin rules and DNS are configured"
+      - "Do not cut over until backup credentials, off-host upload, and restore checks pass"
+      - "Do not cut over until Discord webhook and external dead-man alert delivery pass"
+    data_policy:
+      bootstrap_mode: greenfield
+      legacy_source: vultr-production
+      legacy_restore: forbidden
+      legacy_postgres: discard
+      legacy_minio: discard
+      legacy_users_orders: discard
+      decided_at: "2026-07-18"
+      decided_by: owner
+      note: "Demo environment; do not copy historical production data from Vultr"
+    decision: active_demo_target
+
+  - id: vultr-production
+    provider: vultr
+    environment: historical_production
+    lifecycle: decommissioned
+    region: singapore
+    architecture: single_host_compose
+    endpoint: "139.180.146.142"
+    access:
+      method: ssh
+      status: abandoned
+      evidence: "Owner deprecated Vultr on 2026-07-18; no recovery or migration required"
+    public_entry:
+      provider: cloudflare
+      proxy_mode: orange_cloud
+    observed:
+      homepage: reachable
+      dynamic_health: timeout
+      storage: timeout
+      observed_at: unknown
+    restrictions:
+      - "Do not deploy to this target"
+      - "Do not restore or migrate PostgreSQL, MinIO, users, orders, or runtime materials from this target"
+      - "Do not use this target as a rollback source"
+    decision: deprecated_no_restore
+
+  - id: gcp-primary
+    provider: google_cloud
+    environment: sizing_profile
+    lifecycle: planned
+    region: asia-southeast1
+    zone: asia-southeast1-b
+    architecture: single_host_compose
+    machine:
+      series: n2
+      type: custom
+      vcpu: 8
+      memory_gib: 16
+      spot: false
+    boot:
+      os: ubuntu-24-04-lts
+      architecture: x86_64
+    storage:
+      type: pd-balanced
+      size_gib: 200
+    access:
+      method: iap_ssh
+      public_ssh: false
+    public_entry:
+      provider: cloudflare
+      static_external_ip: true
+    backup:
+      disk_snapshot_schedule: required
+      application_backup_to_cloud_storage: required
+    decision: recommended
+
+  - id: gcp-budget
+    provider: google_cloud
+    environment: sizing_profile
+    lifecycle: planned
+    region: asia-southeast1
+    zone: asia-southeast1-b
+    architecture: single_host_compose
+    machine:
+      series: e2
+      type: e2-standard-4
+      vcpu: 4
+      memory_gib: 16
+      spot: false
+    boot:
+      os: ubuntu-24-04-lts
+      architecture: x86_64
+    storage:
+      type: pd-balanced
+      size_gib: 150
+    access:
+      method: iap_ssh
+      public_ssh: false
+    public_entry:
+      provider: cloudflare
+      static_external_ip: true
+    restrictions:
+      - "Build and staging overlap must be measured"
+      - "Upgrade when CPU exceeds 70% for 15m or release gates cause contention"
+    decision: budget_alternative

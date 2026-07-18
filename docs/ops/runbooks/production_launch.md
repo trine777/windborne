@@ -78,11 +78,10 @@ risk: high
 > **照填入口**：需站主提供的凭证类配置（SMTP / 微信官方 / BTCPay / Discord / 可选 BSC、VMQ）已按符号学三元结构汇成 `docs/eng_spec/credentials_manifest.md`（每条凭证 = 能指/所指/指称物 + 态/注入点/激活后果 + P0/可选行动清单），可直接照填；本节命令与获取清单为权威操作步骤。
 
 ```
-cd /home/ops/windborne
-install -m 600 -o ops -g ops .env.example /home/ops/windborne/.env
-sudo chown ops:ops /home/ops/windborne/.env
-chmod 600 /home/ops/windborne/.env
-ls -l /home/ops/windborne/.env
+sudo install -d -m 0750 -o ops -g ops /srv/windborne/shared
+sudo install -m 600 -o ops -g ops /srv/windborne/current/.env.example /srv/windborne/shared/.env
+sudo install -m 600 -o ops -g ops /srv/windborne/current/.env.staging.example /srv/windborne/shared/.env.staging
+ls -l /srv/windborne/shared/.env /srv/windborne/shared/.env.staging
 ```
 
 逐键填写，生成命令与判据：
@@ -104,21 +103,22 @@ ls -l /home/ops/windborne/.env
 
 执行 checklist：
 
-- [ ] `.env` 路径为 `/home/ops/windborne/.env`，`ls -l` 显示 `-rw------- ops ops`。
+- [ ] 两个环境文件位于 `/srv/windborne/shared/`，`ls -l` 均显示 `-rw------- ops ops`。
 - [ ] 真实值只写 `.env`，不写 `.env.example`、Git、数据库普通表、`NEXT_PUBLIC_*`、日志、截图。
 - [ ] 多行证书/私钥已 base64 单行化，粘贴后无换行断裂。
-- [ ] `WECHATPAY_*` / `BTCPAY_*` / `SMTP_*` / `DISCORD_WEBHOOK_URL` / `BSC_*` 按实际已取得凭证填写；未取得的支付/告警通道保持休眠，不用填假值；`SMTP_*` 未填则注册验证码不可用，不能视为正式开门营业。
-- [ ] 当前 CD 只发布代码与 compose，不强切 `ENV=prod`；凭证齐备并通过下方验证后，再启用对应通道或切 prod 严格模式。
+- [ ] 生产与 staging 均已填写真实 `DEEPSEEK_KEYS` 和官方 `WECHATPAY_*` 七键；生产另有 `SMTP_*` 与 `DISCORD_WEBHOOK_URL`。不填 mock 或假值。
+- [ ] `ENV=prod`，`BTCPAY_ENABLED=false`、`BSC_ENABLED=false`；暂停通道的残留凭证不会构成启用授权。
 
 验证命令（生产机执行）：
 
 ```
-test "$(stat -c '%a %U:%G' /home/ops/windborne/.env)" = "600 ops:ops"
-grep -nE '^(WECHATPAY_|BTCPAY_|SMTP_|DISCORD_WEBHOOK_URL|BSC_)' /home/ops/windborne/.env | sed 's/=.*/=<redacted>/'
-git status --porcelain -- .env .env.example
+cd /srv/windborne/current
+ops-agent/bin/ops env-check
+ops-agent/bin/ops staging-env-check
+git status --porcelain -- .env .env.staging .env.example
 ```
 
-判据：权限命令 exit 0；敏感键只显示 `<redacted>`；Git 不显示 `.env`，`.env.example` 不含真实值。
+判据：两个检查均输出 `OPS_RESULT OK` 且只报告键名；Git 不显示 `.env`/`.env.staging`，`.env.example` 不含真实值。
 
 > **微信支付官方凭证获取清单（站主照做，商户平台 pay.weixin.qq.com，2026-06-13 接入）**：
 >
@@ -183,9 +183,9 @@ scripts/ops_context.sh
 
 ```
 5.0 首发资产前置（替代下文历史 §6.2 的“上线后再上传”顺序）：
-    cp /安全来源/workshop-theory-pack-v1.tar.gz /home/ops/windborne/workshop-theory-pack-v1.tar.gz
-    sha256sum /home/ops/windborne/workshop-theory-pack-v1.tar.gz   # 与批准清单核对后，将值写 NAIL_PACK_SHA256
-    # .env: NAIL_PACK_SOURCE=/home/ops/windborne/workshop-theory-pack-v1.tar.gz
+    cp /安全来源/workshop-theory-pack-v1.tar.gz /srv/windborne/shared/workshop-theory-pack-v1.tar.gz
+    sha256sum /srv/windborne/shared/workshop-theory-pack-v1.tar.gz   # 与批准清单核对后，将值写 NAIL_PACK_SHA256
+    # .env: NAIL_PACK_SOURCE=/srv/windborne/shared/workshop-theory-pack-v1.tar.gz
 5.1 scripts/release.sh --first-deploy            # 校验本地 SHA/tar→只启 MinIO 入桶→rollout→公网签名下载复验
     判据：末行 OPS_RESULT OK；任一步 FAIL 按行内提示处置后重跑
     注①：生产命令已自动叠加 deploy/compose.prod.yml（资源限额+pg 调优）
@@ -212,8 +212,8 @@ scripts/ops_context.sh
 
 ```
 7.1 宿主 crontab（ops 用户）：
-    30 2 * * *  /home/ops/windborne/scripts/backup_pg.sh
-    30 3 * * 0  /home/ops/windborne/scripts/backup_minio.sh
+    30 2 * * *  /srv/windborne/current/ops-agent/bin/ops backup-pg
+    30 3 * * 0  /srv/windborne/current/ops-agent/bin/ops backup-minio
     判据：手工跑一次各脚本，backups/.last_ok_pg / .last_ok_minio 时间戳落盘
 7.2 告警通道实测（Discord）：amtool 发一条测试告警 → Discord 频道收到 → 5 分钟内自动 resolved
     命令与 webhook 获取步骤见本文下方「§7.2 附录」

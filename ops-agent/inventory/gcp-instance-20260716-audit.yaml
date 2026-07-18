@@ -1,0 +1,168 @@
+target: gcp-instance-20260716
+verified_at: "2026-07-17T01:57:29Z"
+verification:
+  compute_api: passed
+  iap_ssh: passed
+  host_probe: passed
+  dependency_egress: passed
+  service_restart: passed
+  public_ssh_probe: blocked_as_expected
+  account: "qq5721108@gmail.com"
+
+identity:
+  project: trine-383507
+  instance: instance-20260716-093847
+  region: asia-northeast1
+  zone: asia-northeast1-b
+  status: RUNNING
+  created_at: "2026-07-16T09:42:09Z"
+
+compute:
+  machine_type: n2-standard-4
+  vcpu: 4
+  memory_mib: 16384
+  cpu_platform: Intel Cascade Lake
+  provisioning_model: STANDARD
+  preemptible: false
+  automatic_restart: true
+  on_host_maintenance: MIGRATE
+  deletion_protection: true
+
+operating_system:
+  distribution: Debian
+  version: "13"
+  codename: trixie
+  architecture: x86_64
+  kernel: "6.12.95+deb13-cloud-amd64"
+  timezone: Asia/Shanghai
+  swap_gib: 4
+  swappiness: 10
+  unattended_upgrades: active
+
+storage:
+  boot:
+    name: instance-20260716-093847
+    type: pd-balanced
+    size_gib: 30
+    mount: "/"
+    used_percent: 27
+    auto_delete: false
+  local_backup:
+    name: disk-20260716-100026
+    type: pd-balanced
+    size_gib: 50
+    mount: "/srv/windborne-backups"
+    auto_delete: false
+  docker:
+    name: disk-20260716-100148
+    type: pd-balanced
+    size_gib: 100
+    mount: "/var/lib/docker"
+    auto_delete: false
+  snapshot_policy:
+    name: default-schedule-1
+    applies_to_all_disks: true
+    schedule: daily
+    start_time_utc: "08:00"
+    retention_days: 14
+    keep_on_source_disk_delete: true
+    guest_flush: false
+
+network:
+  network: default
+  subnet: default
+  internal_ip: "10.146.0.2"
+  external_ip: "34.153.208.71"
+  external_ip_reserved: true
+  external_address_name: windborne-origin-ip
+  network_tier: PREMIUM
+  stack_type: IPV4_ONLY
+  cloudflare_cutover: not_started
+
+firewall:
+  target_tag: windborne-prod
+  controls:
+    - rule: windborne-allow-iap-ssh
+      action: "allow tcp/22 from 35.235.240.0/20"
+      priority: 900
+      logging: true
+    - rule: windborne-deny-public-admin
+      action: "deny tcp/22 and tcp/3389 from 0.0.0.0/0"
+      priority: 1000
+      logging: true
+  public_ssh_probe: no_response
+  iap_ssh: working
+  web_origin_rules: not_configured
+
+host:
+  docker:
+    engine_version: "29.6.1"
+    compose_version: "5.3.1"
+    service: active_enabled
+    data_root: "/var/lib/docker"
+    restart_test: passed
+  toolchain:
+    go: "1.25.12"
+    make: "4.4.1"
+    ripgrep: "14.1.1"
+  google_ops_agent:
+    service: active_enabled
+    restart_test: passed
+  containers_running: 0
+  windborne_repository_present: false
+
+dependency_egress:
+  github: "HTTP 200"
+  docker_registry: "HTTP 401 expected without registry auth"
+  deepseek: "HTTP 401 expected without API credentials"
+  hugging_face: "HTTP 200"
+  google_storage: "HTTP 400 expected without object request"
+
+service_account:
+  identity: "916666626198-compute@developer.gserviceaccount.com"
+  kind: default_compute_service_account
+  scopes:
+    - devstorage.read_only
+    - logging.write
+    - monitoring.write
+    - service.management.readonly
+    - servicecontrol
+    - trace.append
+  backup_write_ready: false
+
+shielded_vm:
+  secure_boot: false
+  vtpm: true
+  integrity_monitoring: true
+
+source_control:
+  repository: "https://github.com/trine777/windborne.git"
+  local_branch: main
+  local_head: "2b8b4e671e8b0de9a5d420afe450308454498579"
+  local_worktree: dirty
+  remote_main: "4b7e1a76e14da2574ba1b9a6d45d84f32c4eb1e6"
+  remote_feature_branch:
+    name: deploy/staging-release-buttons
+    head: "d2fec466f231d0f248da9684e0640a1b10070bb0"
+  release_source_selected: false
+
+assessment:
+  capacity: "Suitable for application bootstrap with separated Docker and local-backup disks; build and staging overlap still require measurement."
+  bootstrap_readiness: ready
+  production_cutover_readiness: blocked
+  remaining_gates:
+    - "Select an immutable remote commit or tag; the local worktree is dirty and differs from remote main."
+    - "Create an off-host Cloud Storage backup identity and verify upload plus restore."
+    - "Configure Cloudflare origin 80/443 rules and DNS cutover."
+    - "Configure application secrets without placing them in ops-agent."
+    - "Run CI, staging goldline, PostgreSQL restore, and MinIO recovery checks."
+    - "Configure and test Discord webhook plus an external dead-man monitor."
+  positive_controls:
+    - "Standard non-Spot instance with automatic restart and live migration"
+    - "Deletion protection and non-auto-delete disks"
+    - "Static premium-tier external IP"
+    - "IAP-only SSH with firewall logging"
+    - "Dedicated Docker and local-backup filesystems"
+    - "Daily snapshots on all disks with 14-day retention"
+    - "Docker, containerd, Google Ops Agent, and unattended upgrades enabled"
+    - "Dependency egress and service restart tests passed"

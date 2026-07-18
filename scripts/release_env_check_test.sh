@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+checker="$PWD/scripts/release_env_check.sh"
+deepseek_fixture="sk-$(printf '%020d' 0)"
+
+write_fixture() {
+  file=$1
+  env_value=$2
+  cat >"$file" <<EOF
+ENV=$env_value
+IMAGE_TAG=candidate
+INTERNAL_TOKEN=internal
+PUBLIC_BASE_URL=https://example.com
+OBS_HASH_SALT=salt
+POSTGRES_PASSWORD=password
+ACCOUNT_DB_DSN=postgres://account
+COMMERCE_DB_DSN=postgres://commerce
+PAYMENT_DB_DSN=postgres://payment
+ENTITLEMENT_DB_DSN=postgres://entitlement
+FORGE_DB_DSN=postgres://forge
+ADMIN_DB_DSN=postgres://admin
+ACCOUNT_JWT_PRIVATE_KEY=private
+GATEWAY_JWT_PUBLIC_KEYS=kid=public
+SMTP_HOST=smtp.example.com
+SMTP_USER=user
+SMTP_PASS=pass
+MINIO_PUBLIC_ENDPOINT=https://storage.example.com
+MINIO_ACCESS_KEY=access
+MINIO_SECRET_KEY=secret
+NAIL_PACK_SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+DEEPSEEK_KEYS=$deepseek_fixture
+ADMIN_TOKEN=admin
+GRAFANA_ADMIN_PASSWORD=grafana
+DISCORD_WEBHOOK_URL=https://discord.example.com/hook
+PUBLIC_HOST=example.com
+STORAGE_HOST=storage.example.com
+WECHATPAY_MCHID=1746893843
+WECHATPAY_APPID=wx1234567890abcdef
+WECHATPAY_MCH_SERIAL=ABCDEF0123456789ABCDEF0123456789
+WECHATPAY_MCH_PRIVATE_KEY=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/KEY
+WECHATPAY_APIV3_KEY=12345678901234567890123456789012
+WECHATPAY_WXPUB_KEY=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/PUB
+WECHATPAY_WXPUB_KEY_ID=PUB_KEY_ID_1234567890ABCDEF
+BTCPAY_ENABLED=false
+BSC_ENABLED=false
+EOF
+  chmod 600 "$file"
+}
+
+expect_ok() {
+  name=$1; shift
+  "$@" >"$tmp/out" 2>&1 || { echo "not ok - $name"; cat "$tmp/out"; exit 1; }
+  echo "ok - $name"
+}
+expect_fail() {
+  name=$1; pattern=$2; shift 2
+  if "$@" >"$tmp/out" 2>&1; then echo "not ok - $name unexpectedly passed"; exit 1; fi
+  grep -q "$pattern" "$tmp/out" || { echo "not ok - $name wrong failure"; cat "$tmp/out"; exit 1; }
+  echo "ok - $name"
+}
+
+write_fixture "$tmp/prod" prod
+expect_ok "production fixture" "$checker" --mode=production --env-file="$tmp/prod"
+
+sed '/^WECHATPAY_WXPUB_KEY=/d' "$tmp/prod" >"$tmp/missing-wechat"; chmod 600 "$tmp/missing-wechat"
+expect_fail "missing WeChat key" 'key=WECHATPAY_WXPUB_KEY' "$checker" --mode=production --env-file="$tmp/missing-wechat"
+
+sed 's/^WECHATPAY_APIV3_KEY=.*/WECHATPAY_APIV3_KEY=do-not-print-this-secret/' "$tmp/prod" >"$tmp/redaction"; chmod 600 "$tmp/redaction"
+expect_fail "provider failure is redacted" 'key=WECHATPAY_APIV3_KEY' "$checker" --mode=production --env-file="$tmp/redaction"
+if grep -q 'do-not-print-this-secret' "$tmp/out"; then echo "not ok - provider value leaked"; exit 1; fi
+
+write_fixture "$tmp/staging" dev
+sed '/^DEEPSEEK_KEYS=/d' "$tmp/staging" >"$tmp/no-llm"; chmod 600 "$tmp/no-llm"
+expect_fail "staging requires real LLM" 'key=DEEPSEEK_KEYS' "$checker" --mode=staging --env-file="$tmp/no-llm"
+
+cp "$tmp/staging" "$tmp/test-price"; echo 'PAYMENT_TEST_NAILPACK_PRICE_RMB=5' >>"$tmp/test-price"
+expect_fail "test price forbidden" 'key=PAYMENT_TEST_NAILPACK_PRICE_RMB' "$checker" --mode=staging --env-file="$tmp/test-price"
+
+expect_fail "first deploy requires source" 'key=NAIL_PACK_SOURCE' "$checker" --mode=production --env-file="$tmp/prod" --first-deploy
+
+mkdir "$tmp/pack"; echo theory >"$tmp/pack/theory.md"; tar -czf "$tmp/theory.tar.gz" -C "$tmp/pack" .
+sha=$(sha256sum "$tmp/theory.tar.gz" | awk '{print $1}')
+sed "s/^NAIL_PACK_SHA256=.*/NAIL_PACK_SHA256=$sha/" "$tmp/prod" >"$tmp/first"
+echo "NAIL_PACK_SOURCE=$tmp/theory.tar.gz" >>"$tmp/first"; chmod 600 "$tmp/first"
+expect_ok "first deploy archive" "$checker" --mode=production --env-file="$tmp/first" --first-deploy
+
+sed 's/^NAIL_PACK_SHA256=.*/NAIL_PACK_SHA256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/' "$tmp/first" >"$tmp/mismatch"; chmod 600 "$tmp/mismatch"
+expect_fail "first deploy SHA mismatch" 'source_sha_mismatch' "$checker" --mode=production --env-file="$tmp/mismatch" --first-deploy
+
+echo "OPS_RESULT OK release-env-check-tests"

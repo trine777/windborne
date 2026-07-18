@@ -1,0 +1,62 @@
+schema_version: 1
+target: gcp-instance-20260716
+audited_at: "2026-07-18"
+audit_kind: read_only_release_readiness
+
+github_environment:
+  name: production
+  variables_present:
+    - GCP_PROJECT
+    - GCP_ZONE
+    - GCP_INSTANCE
+    - GCP_WORKLOAD_IDENTITY_PROVIDER
+    - GCP_DEPLOY_SERVICE_ACCOUNT
+  secrets_present:
+    - PROD_APP_DIR
+    - PROD_KNOWN_HOSTS
+    - PROD_SSH_KEY
+    - PROD_USER
+  secret_values_observed: false
+
+gcp:
+  project: trine-383507
+  zone: asia-northeast1-b
+  instance: instance-20260716-093847
+  status: RUNNING
+  static_external_ip: "34.153.208.71"
+  iap_ssh:
+    result: passed_after_one_retry
+    first_attempt: transient_tls_eof
+    retry_policy_respected: true
+  filesystem:
+    root_used_percent: 27
+    docker_disk_used_percent: 1
+    local_backup_disk_used_percent: 1
+
+application_state:
+  current_symlink: missing
+  shared_production_env: missing
+  shared_staging_env: missing
+  application_containers: 0
+  interpretation: greenfield_host_without_release_environment
+
+source_control:
+  observed_origin_main: 8ab67b8564507ccf8e63cb6832407264c5c8f66c
+  owner_selected_release_source: false
+  local_dirty_worktree_allowed_as_source: false
+
+readiness:
+  infrastructure: ready
+  application_bootstrap: blocked
+  production_cutover: blocked
+  blockers:
+    - "Create /srv/windborne/shared/.env and .env.staging with mode 0600; this is a secret mutation and requires explicit approval."
+    - "Pass production and staging environment contracts with real DeepSeek and official WeChat APIv3 credentials."
+    - "Select a full immutable commit SHA already merged into origin/main."
+    - "Stage and verify the approved nail-pack source for first deploy."
+    - "Pass CI, staging goldline, production health, real payment, and paid-download checks."
+    - "Configure off-host application backups and pass restore drills."
+    - "Configure Cloudflare origin 80/443 plus DNS and verify Discord/external dead-man alerts."
+
+mutation_performed: false
+secrets_written: false

@@ -17,8 +17,9 @@
 
 ### B. 正式机命令行
 ```bash
-cd /home/ops/windborne
-cp .env.staging.example .env.staging   # 首次:填隔离密钥 + DEEPSEEK_KEYS(GL-2 锻造要)
+cd /srv/windborne/current
+# 首次在 /srv/windborne/shared/.env.staging 填隔离密钥，workflow 已建立只读路径入口
+ops-agent/bin/ops staging-env-check
 make staging-up          # 起隔离栈(= staging-config 校验 + compose up -d)
 make staging-goldline    # GL-1..5 真实边缘冒烟
 make staging-logs SVC=account   # 看某服务日志(ENV=dev 的邮箱验证码在这)
@@ -30,11 +31,11 @@ make staging-ps          # 状态
 `scripts/release.sh` 第 3 步金线闸自动起本环境验候选版本,绿了才滚到正式
 (`make staging-up` 等价被内嵌)。
 
-## .env.staging 必填键(其余可空)
+## .env.staging 发布必填键
 - `INTERNAL_TOKEN` / `ACCOUNT_JWT_PRIVATE_KEY` / `GATEWAY_JWT_PUBLIC_KEYS`(`go run ./cmd/genkeys`)
   / `POSTGRES_PASSWORD` / `ADMIN_TOKEN` —— **务必与正式不同**。
-- `DEEPSEEK_KEYS` —— 跑 GL-2/GL-3 真实锻造要;留空则只跑 GL-4/GL-5。
-- 支付轨默认空(ENV=dev 可起栈);测 web3 才填 BSC **测试网**。
+- `DEEPSEEK_KEYS` —— 必须是真实 API；为空直接拒绝预发布。
+- 官方 `WECHATPAY_*` 七键 —— 微信没有 testnet，必须是真实 API 配置；金线可用 `GL_SKIP` 跳过实际扣款，但不能用 mock 或测试价格覆盖。
 - 金线参数:`STAGING_BASE_URL`、`GL_SKIP=GL-1,GL-3`(默认跳过需真钱的两轨)。
 
 ## 隔离铁律(验证过)
