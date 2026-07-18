@@ -26,10 +26,14 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - >
-        sed -e "s|__DISCORD_WEBHOOK_URL__|$$STAGING_DISCORD_WEBHOOK_URL|g"
-        /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
-        && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+      - |
+        set -e
+        if [ -n "$$STAGING_DISCORD_WEBHOOK_URL" ]; then
+          sed "s|__DISCORD_WEBHOOK_URL__|$$STAGING_DISCORD_WEBHOOK_URL|g" /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
+        else
+          printf 'route:\n  receiver: noop\nreceivers:\n  - name: noop\n' > /tmp/alertmanager.yml
+        fi
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
     environment:
       STAGING_DISCORD_WEBHOOK_URL: ${STAGING_DISCORD_WEBHOOK_URL:-}
     volumes: !override
