@@ -39,7 +39,7 @@ make staging-ps          # 状态
 
 ## 隔离铁律(验证过)
 - `-p windborne-staging` → 卷 `windborne-staging_*`,与正式 `windborne_*` 零共享。
-- `compose.staging.yml` 用 `env_file: !override ../.env.staging` —— staging **不读**正式 `.env`。
+- 启动命令用 `--env-file .env.staging` 提供插值，基础 Compose 再按服务白名单映射；staging **不读**正式 `.env`，也不会把整份 staging 密钥注入每个容器。
 - 实证:11 容器 healthy + gateway `/healthz` 绿 + 独立卷/网。
 
 ## 相关

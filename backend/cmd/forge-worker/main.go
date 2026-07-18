@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -44,6 +45,13 @@ func run() error {
 	cfg, err := config.Load(config.ServiceForgeWorker)
 	if err != nil {
 		return err
+	}
+	requireReal, err := realLLMRequired()
+	if err != nil {
+		return err
+	}
+	if requireReal && len(cfg.DeepSeekKeys) == 0 {
+		return errors.New("FORGE_REQUIRE_REAL_LLM=true requires DEEPSEEK_KEYS; mock adapter is forbidden")
 	}
 	logger := obs.NewLogger(string(config.ServiceForgeWorker))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -84,6 +92,7 @@ func run() error {
 			BaseURL:           cfg.DeepSeekBaseURL,
 			Keys:              cfg.DeepSeekKeys,
 			Model:             cfg.DeepSeekModel,
+			ContextTokenLimit: cfg.LLMContextTokenLimit(),
 			HTTPClient:        &http.Client{Timeout: cfg.LLMTimeout},
 			MaxInflightPerKey: cfg.RelayMaxInflightPerKey,
 			Metrics:           wm,
@@ -166,4 +175,16 @@ func run() error {
 	defer cancel()
 	_ = server.Shutdown(shutdownCtx)
 	return err
+}
+
+func realLLMRequired() (bool, error) {
+	raw := os.Getenv("FORGE_REQUIRE_REAL_LLM")
+	if raw == "" {
+		return false, nil
+	}
+	required, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("FORGE_REQUIRE_REAL_LLM: %w", err)
+	}
+	return required, nil
 }

@@ -36,13 +36,15 @@ func main() {
 			BSCAddresses:     rt.Cfg.BSCUSDTAddresses,
 			BSCConfirmations: rt.Cfg.BSCConfirmations,
 		})
-		// Optional self-hosted BSC rail: enabled only when both the RPC
-		// endpoint and the static address pool are configured.
-		if rt.Cfg.BSCRPCURL != "" && len(rt.Cfg.BSCUSDTAddresses) > 0 {
+		// BSC is dormant by operator decision. Re-enabling requires the
+		// explicit flag in addition to the RPC endpoint and address pool.
+		if rt.Cfg.BSCEnabled && rt.Cfg.BSCConfigured() {
 			svc.WithBSC(provider.NewBSC(rt.Cfg.BSCRPCURL, rt.Cfg.BSCUSDTContract))
 			rt.Logger.Info("usdt bsc rail enabled",
 				slog.Int("pool_size", len(rt.Cfg.BSCUSDTAddresses)),
 				slog.Int("confirmations", rt.Cfg.BSCConfirmations))
+		} else {
+			rt.Logger.Info("usdt bsc rail disabled")
 		}
 
 		handler := paymenthttp.New(svc, repository.NewPGIdem(rt.Pool), rt.Outbox.Stats, rt.Logger,
@@ -92,8 +94,8 @@ func main() {
 
 // chooseAdapter selects the provider implementation per rail. CNY rail
 // precedence: official 微信支付 APIv3 (WECHATPAY_* complete) > V免签
-// (VMQ_*) > mock (outside prod). USDT rail: BTCPay > mock. In prod a
-// missing rail already fails config.Load. The returned verifier is
+// (VMQ_*) > mock (outside prod). The USDT rail is dormant unless the explicit
+// BTCPAY_ENABLED gate and complete credentials are present. The returned verifier is
 // non-nil only on the official rail (serves POST /webhooks/wechatpay).
 func chooseAdapter(rt *service.Runtime) (provider.Adapter, *provider.WechatVerifier, error) {
 	cfg := rt.Cfg
@@ -131,11 +133,12 @@ func chooseAdapter(rt *service.Runtime) (provider.Adapter, *provider.WechatVerif
 	}
 
 	var btcpay provider.Adapter
-	if cfg.BTCPayURL != "" && cfg.BTCPayStoreID != "" && cfg.BTCPayAPIKey != "" {
+	if cfg.BTCPayEnabled && cfg.BTCPayConfigured() {
 		btcpay = provider.NewBTCPay(cfg.BTCPayURL, cfg.BTCPayStoreID, cfg.BTCPayAPIKey, cfg.BTCPaySpeedPolicy)
+		rt.Logger.Info("usdt btcpay rail enabled")
 	} else {
-		rt.Logger.Warn("btcpay secrets missing, using mock provider", slog.String("env", cfg.Env))
-		btcpay = provider.NewMock()
+		rt.Logger.Info("usdt btcpay rail disabled")
+		btcpay = provider.NewUnavailable("btcpay rail disabled")
 	}
 
 	return provider.Set{VMQ: wechat, BTCPay: btcpay}, wechatVerifier, nil

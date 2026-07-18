@@ -108,8 +108,13 @@ func (w *Worker) handle(ctx context.Context, msg jetstream.Msg) {
 	}
 	log := w.Logger.With(slog.String("forge_id", job.ForgeID))
 
-	// Keep the JetStream delivery alive while the pipeline runs.
+	// Keep the JetStream delivery alive while the pipeline runs. Losing the
+	// lease cancels this execution immediately; continuing after InProgress
+	// fails lets a redelivery run the same forge concurrently.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 	hbDone := make(chan struct{})
+	hbErr := make(chan error, 1)
 	defer close(hbDone)
 	interval := w.ackInterval
 	if interval == 0 {
@@ -125,12 +130,26 @@ func (w *Worker) handle(ctx context.Context, msg jetstream.Msg) {
 			case <-ticker.C:
 				if err := msg.InProgress(); err != nil {
 					log.Warn("ack progress failed", slog.String("error", err.Error()))
+					select {
+					case hbErr <- err:
+					default:
+					}
+					cancelRun()
+					return
 				}
 			}
 		}
 	}()
 
-	if err := w.Pipeline.Run(ctx, job); err != nil {
+	err := w.Pipeline.Run(runCtx, job)
+	select {
+	case leaseErr := <-hbErr:
+		// Lease loss is authoritative even when a cancellation-aware pipeline
+		// concludes cleanly while unwinding.
+		err = fmt.Errorf("jetstream execution lease lost: %w", leaseErr)
+	default:
+	}
+	if err != nil {
 		meta, _ := msg.Metadata()
 		deliveries := uint64(1)
 		if meta != nil {

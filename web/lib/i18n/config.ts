@@ -26,6 +26,13 @@ export const localeNames: Record<Locale, string> = {
   en: "English",
 };
 
+/** Intl 使用的完整区域标记；UI locale 仍保持稳定短码。 */
+export const localeTags: Record<Locale, string> = {
+  zh: "zh-CN",
+  ar: "ar-SA",
+  en: "en-US",
+};
+
 export const LOCALE_COOKIE = "locale";
 
 export function normalizeLocale(value: string | undefined | null): Locale {

@@ -13,9 +13,11 @@ import (
 // gate: it extracts SKILL.md's Execution Steps and rejects the fire attempt
 // (same reforge semantics as symbol/granularity lint, before spending earth
 // tokens) when a step lacks a conformant tag --
-//   transform_type ∈ {保,構,變,判,生,成,器}
-//   state         ∈ {無,構,變,判,生,成,外}  (one state→state transition)
-//   content_facet  = <plane>·<sub>·<sub>, plane ∈ {L,K,D,C,M}
+//
+//	transform_type ∈ {保,變,構,判,生}
+//	state         ∈ {無,生,構,判,成,外}  (A1 five states plus external sink)
+//	content_facet  = <plane>·<sub>·<sub>, plane ∈ {L,K,D,C,M}
+//
 // Earth's LLM audit checks the same thing (earthPrompt theory-notation
 // conformance), so fire(produce) + lint(deterministic gate) + earth(verify)
 // triple-guard "符合理论". Simplified CJK variants (构/変/变, 无) are accepted so
@@ -34,15 +36,15 @@ type conformanceLintResult struct {
 func (r conformanceLintResult) Passed() bool { return len(r.NonConformant) == 0 }
 
 func (r conformanceLintResult) Critique() string {
-	return "deterministic theory-conformance lint failed -- every execution step must END with a canonical NailForge atomic-algebra tag [<transform> · <state>→<state> · <facet>] using EXACT CJK symbols (transform ∈ {保,構,變,判,生,成,器}; state ∈ {無,構,變,判,生,成,外}; facet = <plane>·<sub>·<sub>, plane ∈ {L,K,D,C,M}). Non-conformant: " +
+	return "deterministic theory-conformance lint failed -- every execution step must END with a canonical NailForge atomic-algebra tag [<transform> · <state>→<state> · <facet>] using EXACT CJK symbols (transform ∈ {保,變,構,判,生}; state ∈ {無,生,構,判,成,外}; facet = <plane>·<sub>·<sub>, plane ∈ {L,K,D,C,M}). Non-conformant: " +
 		strings.Join(r.NonConformant, "; ") +
 		". Rewrite each flagged step so it ends with a tag like [構 · 無→構 · L·s·m]; never use ad-hoc notation (raw→struct, St(...)) and never omit the bracket."
 }
 
 var (
 	conformanceTagRe       = regexp.MustCompile(`\[([^\]]*)\]`)
-	conformanceTransformRe = regexp.MustCompile(`[保構构變変变判生成器]`)
-	conformanceStateRe     = regexp.MustCompile(`[無无構构變変变判生成外]\s*→\s*[無无構构變変变判生成外]`)
+	conformanceTransformRe = regexp.MustCompile(`[保構构變変变判生]`)
+	conformanceStateRe     = regexp.MustCompile(`[無无生構构判成外]\s*→\s*[無无生構构判成外]`)
 	conformanceFacetRe     = regexp.MustCompile(`[LKDCM]·`)
 	// Steps appear EITHER as ordered-list markers ("1. ", "2) ") OR as
 	// heading-style subsections ("### Step 1 — ...", "#### 步骤 1"). The real

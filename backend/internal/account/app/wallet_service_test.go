@@ -140,3 +140,46 @@ func TestCreditIdempotencyReturnsPriorFact(t *testing.T) {
 		t.Fatalf("credit replay drifted: w1=%+v w2=%+v e1=%s e2=%s", w1, w2, e1.ID, e2.ID)
 	}
 }
+
+func TestReservePaidReholdsReleasedReference(t *testing.T) {
+	store := NewMemStore()
+	svc := NewWalletService(store, nil, nil, 15*time.Minute)
+	ctx := context.Background()
+
+	_, _, _, _ = svc.Credit(ctx, "acct", 1000, "order-1")
+	first, replayed, err := svc.ReservePaid(ctx, "acct", 500, "forge-1:extra:2")
+	if err != nil || replayed {
+		t.Fatalf("first reserve: res=%+v replayed=%v err=%v", first, replayed, err)
+	}
+	if _, _, err := svc.Release(ctx, first.ID, nil, ReleaseCauseForgeFail, ReleaseCauseForgeFail); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+
+	reheld, replayed, err := svc.ReservePaid(ctx, "acct", 500, "forge-1:extra:2")
+	if err != nil || replayed {
+		t.Fatalf("rehold: res=%+v replayed=%v err=%v", reheld, replayed, err)
+	}
+	if reheld.ID != first.ID || reheld.State != domain.ReservationStateHeld {
+		t.Fatalf("reheld=%+v, want same id in held state", reheld)
+	}
+	if _, _, err := svc.Commit(ctx, reheld.ID, domain.ReservationKindPaid); err != nil {
+		t.Fatalf("commit reheld reservation: %v", err)
+	}
+	wallet, _ := store.GetWallet(ctx, "acct")
+	if wallet.Balance != 500 || wallet.Reserved != 0 {
+		t.Fatalf("wallet after reheld commit=%+v", wallet)
+	}
+}
+
+func TestReservePaidRejectsIdempotencyFactMismatch(t *testing.T) {
+	store := NewMemStore()
+	svc := NewWalletService(store, nil, nil, 15*time.Minute)
+	ctx := context.Background()
+	_, _, _, _ = svc.Credit(ctx, "acct", 1000, "order-1")
+	if _, _, err := svc.ReservePaid(ctx, "acct", 500, "same-ref"); err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if _, _, err := svc.ReservePaid(ctx, "acct", 600, "same-ref"); !errors.Is(err, ErrValidation) {
+		t.Fatalf("mismatched replay err=%v, want ErrValidation", err)
+	}
+}

@@ -6,19 +6,9 @@
 #
 # Isolation comes from the compose project name (-p windborne-staging):
 # networks / volumes / containers are all prefixed, zero sharing with prod.
-# This file overrides: per-service secret env_file (.env -> .env.staging, the
-# real secret isolation), host ports (80/443 -> 8080/8443, grafana 3001 -> 3002)
-# and the Alertmanager message channel (Telegram -> Discord webhook).
-#
-# Why the env_file override: base x-go-service hardcodes `env_file: ../.env`
-# (the prod secret file). --env-file only feeds ${...} interpolation, NOT the
-# literal env_file load, so without this every staging service would read prod
-# INTERNAL_TOKEN / JWT / provider keys. !override swaps it to ../.env.staging so
-# staging runs entirely on its own secret set (api keys, JWT, payment, admin).
-x-staging-env-file: &staging-env-file
-  env_file: !override
-    - path: ../.env.staging
-      required: true
+# The base compose maps every credential explicitly per service. The
+# --env-file .env.staging argument supplies interpolation values without ever
+# injecting the whole staging secret set into each container.
 
 services:
   front-proxy:
@@ -40,6 +30,8 @@ services:
         sed -e "s|__DISCORD_WEBHOOK_URL__|$$STAGING_DISCORD_WEBHOOK_URL|g"
         /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
         && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+    environment:
+      STAGING_DISCORD_WEBHOOK_URL: ${STAGING_DISCORD_WEBHOOK_URL:-}
     volumes: !override
       - ./observability/alertmanager/alertmanager.staging.yml:/etc/alertmanager/alertmanager.tmpl.yml:ro
 
@@ -49,12 +41,8 @@ services:
   embedding:
     profiles: ["staging-embedding"]
 
-  # Every Go service loads its secrets from .env.staging instead of prod .env.
-  gateway:           { <<: *staging-env-file }
-  account:           { <<: *staging-env-file }
-  commerce:          { <<: *staging-env-file }
-  payment:           { <<: *staging-env-file }
-  entitlement:       { <<: *staging-env-file }
-  nailforge-control: { <<: *staging-env-file }
-  forge-worker:      { <<: *staging-env-file }
-  admin:             { <<: *staging-env-file }
+  forge-worker:
+    environment:
+      # A release candidate is only green after the paid production path has
+      # reached the real provider. MockDeepSeek is reserved for local/test.
+      FORGE_REQUIRE_REAL_LLM: "true"

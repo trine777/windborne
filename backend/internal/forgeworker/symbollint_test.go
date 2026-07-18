@@ -21,7 +21,7 @@ const lintNailFullCoverage = `# Test Nail
 
 ## Execution Steps
 
-1. Apply Ω3 to the envelope and respect Π1 expiry; chain per A3 with a ` + "`生`" + ` atom.
+1. Apply Ω3 to the envelope and respect Π1 expiry; chain per A3 with a ` + "`生`" + ` atom. [生 · 無→生 · L·s·m]
 
 ## Envelope
 
@@ -38,7 +38,7 @@ const lintNailMissingSymbols = `# Test Nail
 
 ## Execution Steps
 
-1. Chain atoms per A3.
+1. Chain atoms per A3. [生 · 無→生 · L·s·m]
 
 ## Envelope
 
@@ -169,8 +169,9 @@ func TestPipelineSymbolLintRejectionReforges(t *testing.T) {
 // symbol-lint fixtures predate the package contract; the lint now scans
 // the whole package with the legend living in SKILL.md).
 func asPackage(skill string) string {
-	return "=== FILE: SKILL.md ===\n" + skill + "\n=== END FILE ===\n" +
-		"=== FILE: AGENTS.md ===\n# Agent Operations Context\n\nContext probe, situation routing, self-check, escalation.\n=== END FILE ===\n"
+	frontmatter := "---\nname: symbol-lint-fixture\ndescription: Symbol lint test fixture.\n---\n"
+	return "=== FILE: SKILL.md ===\n" + frontmatter + skill + "\n=== END FILE ===\n" +
+		"=== FILE: AGENTS.md ===\n" + validAgentContext + "=== END FILE ===\n"
 }
 
 // scriptedFireLLM overrides fire-phase content and delegates the rest.

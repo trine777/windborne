@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # .env.example 即模板键集；config --quiet 校验 prod/staging 两套叠加渲染。
-      # staging 叠加层有 env_file:required ../.env.staging —— 用模板造个 stub 满足它。
+      # 用模板造 staging 插值文件，验证逐服务环境白名单与叠加配置。
       - name: validate prod + staging stacks
         run: |
           cp .env.example .env

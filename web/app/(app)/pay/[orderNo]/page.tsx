@@ -16,6 +16,7 @@ import { useT } from "@/lib/i18n/provider";
 import { getOrder } from "@/lib/api/endpoints/orders";
 import { ApiError } from "@/lib/api/client";
 import type { OrderStatus } from "@/lib/api/types";
+import { errorView } from "@/lib/errors";
 import { qk } from "@/lib/query/keys";
 import { onOrderExpired, onOrderFulfilled } from "@/lib/query/invalidation";
 import { NAIL_PACK_PRODUCT_ID } from "@/lib/catalog";
@@ -103,6 +104,23 @@ export default function PayPage() {
         <Link href="/me/orders" className={buttonClasses("secondary")}>
           {t("catalog.viewOrders")}
         </Link>
+      </div>
+    );
+  }
+
+  if (!order && q.isError) {
+    const view = errorView(q.error, t);
+    return (
+      <div className="mx-auto flex max-w-[420px] flex-col items-center gap-4 py-24 text-center">
+        <p className="text-base text-[var(--ws-error)]">{view.message}</p>
+        <div className="flex gap-3">
+          <button className={buttonClasses("primary")} onClick={() => void q.refetch()}>
+            {t("misc.retry")}
+          </button>
+          <Link href="/me/orders" className={buttonClasses("secondary")}>
+            {t("catalog.viewOrders")}
+          </Link>
+        </div>
       </div>
     );
   }

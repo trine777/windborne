@@ -3,6 +3,7 @@ package forgeworker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync/atomic"
 	"testing"
@@ -17,16 +18,17 @@ import (
 // the embedded interface panics on anything else.
 type fakeJSMsg struct {
 	jetstream.Msg
-	data       []byte
-	inProgress atomic.Int64
-	acked      atomic.Bool
-	naked      atomic.Bool
+	data        []byte
+	inProgress  atomic.Int64
+	acked       atomic.Bool
+	naked       atomic.Bool
+	progressErr error
 }
 
-func (m *fakeJSMsg) Data() []byte                       { return m.data }
-func (m *fakeJSMsg) InProgress() error                  { m.inProgress.Add(1); return nil }
-func (m *fakeJSMsg) Ack() error                         { m.acked.Store(true); return nil }
-func (m *fakeJSMsg) Nak() error                         { m.naked.Store(true); return nil }
+func (m *fakeJSMsg) Data() []byte      { return m.data }
+func (m *fakeJSMsg) InProgress() error { m.inProgress.Add(1); return m.progressErr }
+func (m *fakeJSMsg) Ack() error        { m.acked.Store(true); return nil }
+func (m *fakeJSMsg) Nak() error        { m.naked.Store(true); return nil }
 func (m *fakeJSMsg) Metadata() (*jetstream.MsgMetadata, error) {
 	return &jetstream.MsgMetadata{NumDelivered: 1}, nil
 }
@@ -69,5 +71,26 @@ func TestHandleHeartbeatsWhilePipelineRuns(t *testing.T) {
 	}
 	if msg.naked.Load() {
 		t.Fatal("message unexpectedly naked")
+	}
+}
+
+func TestHandleCancelsPipelineWhenHeartbeatLeaseIsLost(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &slowLLM{inner: &MockDeepSeek{}, delay: time.Second})
+	w := &Worker{
+		Pipeline:    pipe,
+		Logger:      slog.New(slog.DiscardHandler),
+		ackInterval: 5 * time.Millisecond,
+	}
+	body, _ := json.Marshal(events.ForgeJobMessage{ForgeID: "forge-lease", AccountID: "acct-1", IntentBrief: "x"})
+	msg := &fakeJSMsg{data: body, progressErr: errors.New("lease unavailable")}
+
+	started := time.Now()
+	w.handle(context.Background(), msg)
+	if time.Since(started) >= 500*time.Millisecond {
+		t.Fatal("pipeline did not stop promptly after heartbeat lease loss")
+	}
+	if msg.acked.Load() || !msg.naked.Load() {
+		t.Fatalf("ack=%v nak=%v, want failed execution requeued", msg.acked.Load(), msg.naked.Load())
 	}
 }

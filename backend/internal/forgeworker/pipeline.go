@@ -65,11 +65,12 @@ type PipelineConfig struct {
 	DecompPackagesPerUnit int // packages per 500 unit (0 -> 5)
 	DecompMaxUnits        int // tier cap (0 -> 3 = 1500 ceiling)
 	// GranularityLintEnabled gates the deterministic atomic-granularity
-	// lint (forge_order_loop_spec §A-atomism B): when on, an over-coarse
-	// SKILL.md execution-steps section rejects the fire attempt and
-	// reforges (like the symbol/package lints), without spending earth
-	// tokens. Default false in unit doubles keeps legacy traces; the
-	// worker enables it from FORGE_GRANULARITY_LINT (default true).
+	// advisory (forge_order_loop_spec §A-atomism B): when on, an over-coarse
+	// SKILL.md execution-steps section is recorded for observability but does
+	// not reject the fire attempt or consume a reforge round. Package, symbol
+	// and theory-conformance violations remain hard gates. Default false in
+	// unit doubles keeps legacy traces; the worker enables it from
+	// FORGE_GRANULARITY_LINT (default true).
 	GranularityLintEnabled bool
 	// FireAtomicEnabled gates the multi-step atomic fire (站主 2026-06-15
 	// 火升级:不一次喷):when on, fire is plan -> per-atom emit -> assemble
@@ -272,7 +273,10 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		if err != nil {
 			return p.fail(ctx, r, "confirm", "clarifying", "confirm_failed", err, log)
 		}
-		verdict = parsePlanVerdict(confirmOut)
+		verdict, err = parsePlanVerdict(confirmOut)
+		if err != nil {
+			return p.fail(ctx, r, "confirm", "clarifying", "confirm_invalid_verdict", err, log)
+		}
 		// Upgrade-with-attachment exemption (forge_order_loop_spec §8.3
 		// route 2): a substantive user attachment IS supplied ore -- in the
 		// upgrade case it carries the mother nail itself. When the
@@ -400,12 +404,17 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	var pkg *nailPackage
 	passed := false
 	critique := ""
+	var critiqueHistory []string
+	lastFailureFingerprint := ""
+	repeatedFailure := 0
+	escalateReason := "max_reforge_exhausted"
+	lastRejectedNode := "lint"
 	for attempt := 0; attempt <= p.Cfg.MaxReforge; attempt++ {
 		if p.Cfg.FireAtomicEnabled {
 			// 火升级:不一次喷——plan → 逐原子产出 → 组装(fire_atomic.go)。
 			fireOut, err = p.fireAtomic(ctx, r, windOut, materialsCtx, attempt, critique, log)
 		} else {
-			fireOut, err = p.llmPhase(ctx, r, "fire", "forging", FlagForged, p.firePrompt(r, windOut, materialsCtx, attempt, critique))
+			fireOut, err = p.llmPhase(ctx, r, "fire", "forging", FlagForged, p.firePrompt(r, windOut, materialsCtx, attempt, critique, fireOut))
 		}
 		if err != nil {
 			return p.fail(ctx, r, "fire", "forging", "fire_failed", err, log)
@@ -416,36 +425,64 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 		// artifact -- reject the attempt without spending earth tokens,
 		// reforge semantics identical to an earth rejection.
 		parsed, parseViolations := parsePackage(fireOut)
+		pathRepairs := normalizeMandatoryPackagePaths(parsed)
+		if pathRepairs > 0 {
+			fireOut = renderPackage(parsed)
+		}
 		// All deterministic gates run on ONE fire output and reforge ONCE with
 		// the COMBINED critique. Reforging per-gate (each !Passed -> continue)
 		// burned a separate MaxReforge attempt per gate, so the 4-gate stack
-		// (package/symbol/granularity/conformance) routinely exhausted the
+		// (package/symbol/conformance/DAG, formerly granularity too) routinely exhausted the
 		// budget before earth even ran -> spurious fire_failed. Combining keeps
 		// every fire attempt productive (one round fixes all flagged issues).
 		var lintCritiques []string
+		granularityAdvisory := false
+		granularityFindingCount := 0
 		lintSummary := map[string]any{"passed": true}
+		if pathRepairs > 0 {
+			lintSummary["package_path_repairs"] = pathRepairs
+		}
 		if violations := validatePackage(parsed, parseViolations); len(violations) > 0 {
 			// Structural break: the content lints need a valid package, so on a
 			// malformed package reforge on the package critique alone.
 			lintCritiques = append(lintCritiques, packageCritique(violations))
 			lintSummary["package_violations"] = violations
 		} else {
+			skillMD, _ := parsed.get(PackageEntry)
+			if normalized, repairs := normalizeA2Transforms(skillMD); repairs > 0 {
+				parsed.add(PackageEntry, normalized)
+				fireOut = renderPackage(parsed)
+				skillMD = normalized
+				lintSummary["a2_transform_repairs"] = repairs
+				log.Info("normalized A2 transform tags", slog.Int("attempt", attempt), slog.Int("repairs", repairs))
+			}
 			if lint := lintSymbolCoverage(parsed.concat()); !lint.Passed() {
 				lintCritiques = append(lintCritiques, lint.Critique())
 				lintSummary["missing_symbols"] = lint.Missing
 			}
 			if p.Cfg.GranularityLintEnabled {
-				skillMD, _ := parsed.get(PackageEntry)
 				if glint := lintGranularity(skillMD); !glint.Passed() {
-					lintCritiques = append(lintCritiques, glint.Critique())
+					// Granularity is intentionally a weak constraint: retain the
+					// deterministic finding, but never spend a reforge attempt on
+					// it. The generator and earth auditor may use it as improvement
+					// guidance while hard gates remain independently enforceable.
+					granularityAdvisory = true
+					granularityFindingCount = len(glint.Coarse)
 					lintSummary["coarse_steps"] = glint.Coarse
+					lintSummary["granularity_severity"] = "advisory"
+					lintSummary["granularity_advice"] = glint.Critique()
 				}
-				// Theory-conformance ("1强制"): every execution step must carry the
-				// canonical NailForge atomic-algebra tag.
-				if clint := lintTheoryConformance(skillMD); !clint.Passed() {
-					lintCritiques = append(lintCritiques, clint.Critique())
-					lintSummary["non_conformant_steps"] = clint.NonConformant
-				}
+			}
+			// Theory syntax and A2/A3/A5 semantics are hard gates independent
+			// of the advisory granularity switch. Run both before spending an
+			// earth call and return every computable defect in one critique.
+			if clint := lintTheoryConformance(skillMD); !clint.Passed() {
+				lintCritiques = append(lintCritiques, clint.Critique())
+				lintSummary["non_conformant_steps"] = clint.NonConformant
+			}
+			if slint := lintTheorySemantics(skillMD); !slint.Passed() {
+				lintCritiques = append(lintCritiques, slint.Critique())
+				lintSummary["semantic_violations"] = slint.Issues
 			}
 			// DAG lint (火升级第3层): when enabled, the package must ALSO carry a
 			// well-formed dag.yaml (the executable composition that chains the
@@ -462,7 +499,10 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 			}
 		}
 		if len(lintCritiques) > 0 {
-			critique = strings.Join(lintCritiques, "\n\n")
+			lastRejectedNode = "lint"
+			roundCritique := strings.Join(lintCritiques, "\n\n")
+			critiqueHistory = appendCritiqueHistory(critiqueHistory, roundCritique)
+			critique = strings.Join(critiqueHistory, "\n\n")
 			lintSummary["passed"] = false
 			if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
 				Summary: lintSummary}); err != nil {
@@ -471,7 +511,29 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 			p.Metrics.Phase("lint", "fail", 0)
 			log.Info("deterministic lints failed, reforging (combined)",
 				slog.Int("attempt", attempt), slog.Int("gate_fails", len(lintCritiques)))
+			fingerprint := critiqueFingerprint(roundCritique)
+			if fingerprint == lastFailureFingerprint {
+				repeatedFailure++
+			} else {
+				lastFailureFingerprint = fingerprint
+				repeatedFailure = 0
+			}
+			if repeatedFailure >= 1 {
+				escalateReason = "non_convergent_reforge"
+				log.Warn("identical deterministic failure repeated; stopping reforge early",
+					slog.Int("attempt", attempt))
+				break
+			}
 			continue
+		}
+		if granularityAdvisory {
+			if err := p.report(ctx, r, PhaseReport{Phase: "auditing", Node: "lint", State: "ok",
+				Summary: lintSummary}); err != nil {
+				return err
+			}
+			p.Metrics.Phase("lint", "warn", 0)
+			log.Info("granularity advisory recorded; continuing to earth",
+				slog.Int("attempt", attempt), slog.Int("coarse_steps", granularityFindingCount))
 		}
 		pkg = parsed
 		earthOut, earthTok, err := p.llmCall(ctx, r, "earth", "auditing", p.earthPrompt(fireOut, r.intentBrief, materialsCtx))
@@ -479,14 +541,18 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 			return p.fail(ctx, r, "earth", "auditing", "earth_failed", err, log)
 		}
 		var pass bool
-		pass, critique = auditVerdict(earthOut)
+		var roundCritique string
+		pass, roundCritique, err = auditVerdict(earthOut)
+		if err != nil {
+			return p.fail(ctx, r, "earth", "auditing", "earth_invalid_verdict", err, log)
+		}
 		earthFlag := ""
 		if pass {
 			earthFlag = FlagAudited
 		}
 		summary := map[string]any{"passed": pass}
-		if critique != "" {
-			summary["critique"] = clip(critique, 500)
+		if roundCritique != "" {
+			summary["critique"] = clip(roundCritique, 500)
 		}
 		if err := p.okAndGate(ctx, r, "earth", "auditing", earthFlag, earthTok, summary); err != nil {
 			return p.fail(ctx, r, "earth", "auditing", "earth_failed", err, log)
@@ -495,16 +561,32 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 			passed = true
 			break
 		}
+		lastRejectedNode = "earth"
+		critiqueHistory = appendCritiqueHistory(critiqueHistory, roundCritique)
+		critique = strings.Join(critiqueHistory, "\n\n")
 		log.Info("audit failed, reforging", slog.Int("attempt", attempt),
-			slog.String("critique", clip(critique, 200)))
+			slog.String("critique", clip(roundCritique, 200)))
+		fingerprint := critiqueFingerprint(roundCritique)
+		if fingerprint == lastFailureFingerprint {
+			repeatedFailure++
+		} else {
+			lastFailureFingerprint = fingerprint
+			repeatedFailure = 0
+		}
+		if repeatedFailure >= 1 {
+			escalateReason = "non_convergent_reforge"
+			log.Warn("identical earth failure repeated; stopping reforge early",
+				slog.Int("attempt", attempt))
+			break
+		}
 	}
 	if !passed {
 		// attempt == MAX_REFORGE would escalate to the user (R5); v0.2 has no
 		// interactive channel, so escalate degrades to abort. Surface the
-		// last earth critique (forge_order_loop_spec §A-2) so the owner sees
+		// last rejection critique (forge_order_loop_spec §A-2) so the owner sees
 		// why the forge was rejected, not a bare "needs manual arbitration".
 		r.failDetail = clip(strings.TrimSpace(critique), 800)
-		escalateSummary := map[string]any{"resolution": "abort", "reason": "max_reforge_exhausted"}
+		escalateSummary := map[string]any{"resolution": "abort", "reason": escalateReason}
 		if r.failDetail != "" {
 			escalateSummary["last_critique"] = r.failDetail
 		}
@@ -513,7 +595,8 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 			return err
 		}
 		// R3 closed-set reason for the max-reforge escalate->abort path.
-		return p.fail(ctx, r, "earth", "auditing", "escalate_abort", errors.New("max reforge exhausted"), log)
+		return p.fail(ctx, r, lastRejectedNode, "auditing", "escalate_abort",
+			errors.New(strings.ReplaceAll(escalateReason, "_", " ")), log)
 	}
 
 	// engrave: upload the nail package (per-file objects + manifest +
@@ -565,6 +648,24 @@ func (p *Pipeline) forge(ctx context.Context, r *run, log *slog.Logger) error {
 	// completion-flag set is whole before the loop counts as complete.
 	p.finalAcceptance(ctx, r, log)
 	return errJobConcluded
+}
+
+func appendCritiqueHistory(history []string, critique string) []string {
+	trimmed := strings.TrimSpace(critique)
+	if trimmed == "" {
+		return history
+	}
+	fingerprint := critiqueFingerprint(trimmed)
+	for _, existing := range history {
+		if critiqueFingerprint(existing) == fingerprint {
+			return history
+		}
+	}
+	return append(history, trimmed)
+}
+
+func critiqueFingerprint(critique string) string {
+	return strings.ToLower(strings.Join(strings.Fields(critique), " "))
 }
 
 // materialQuery picks the yard search query: the wind spec's explicit
@@ -1097,16 +1198,13 @@ type planVerdict struct {
 	MaterialGaps []MaterialGap
 }
 
-// parsePlanVerdict parses the confirm supervisor's verdict. Non-JSON
-// output is treated as confirmed/sufficient unless it carries the explicit
-// reject tokens (mirrors the lenient auditVerdict posture); a JSON verdict
-// without the materials_sufficient field defaults to sufficient and a
-// missing selected_materials field means "use everything", so older
-// verdict shapes keep flowing.
-func parsePlanVerdict(confirmOut string) planVerdict {
+// parsePlanVerdict parses the confirm supervisor's routing decision. This is
+// a paid-delivery safety boundary: malformed output and missing required
+// booleans fail closed instead of silently approving the forge.
+func parsePlanVerdict(confirmOut string) (planVerdict, error) {
 	var verdict struct {
-		PlanVerdict struct {
-			Confirmed           bool               `json:"confirmed"`
+		PlanVerdict *struct {
+			Confirmed           *bool              `json:"confirmed"`
 			MaterialsSufficient *bool              `json:"materials_sufficient"`
 			MissingMaterials    []string           `json:"missing_materials"`
 			SelectedMaterials   []SelectedMaterial `json:"selected_materials"`
@@ -1114,48 +1212,42 @@ func parsePlanVerdict(confirmOut string) planVerdict {
 		} `json:"plan_verdict"`
 	}
 	if err := json.Unmarshal([]byte(unfence(confirmOut)), &verdict); err != nil {
-		return planVerdict{
-			Confirmed:           !strings.Contains(confirmOut, "PLAN_REJECT"),
-			MaterialsSufficient: !strings.Contains(confirmOut, "MATERIALS_INSUFFICIENT"),
-		}
+		return planVerdict{}, fmt.Errorf("confirm verdict must be JSON: %w", err)
 	}
-	sufficient := true
-	if verdict.PlanVerdict.MaterialsSufficient != nil {
-		sufficient = *verdict.PlanVerdict.MaterialsSufficient
+	if verdict.PlanVerdict == nil || verdict.PlanVerdict.Confirmed == nil || verdict.PlanVerdict.MaterialsSufficient == nil {
+		return planVerdict{}, errors.New("confirm verdict missing plan_verdict.confirmed or materials_sufficient")
 	}
 	return planVerdict{
-		Confirmed:           verdict.PlanVerdict.Confirmed,
-		MaterialsSufficient: sufficient,
+		Confirmed:           *verdict.PlanVerdict.Confirmed,
+		MaterialsSufficient: *verdict.PlanVerdict.MaterialsSufficient,
 		MissingMaterials:    verdict.PlanVerdict.MissingMaterials,
 		SelectedMaterials:   verdict.PlanVerdict.SelectedMaterials,
 		MaterialGaps:        verdict.PlanVerdict.MaterialGaps,
-	}
+	}, nil
 }
 
 // auditVerdict parses the earth auditor's reply into pass/fail plus the
 // critique that R5 mandates feeding back into the next fire attempt.
 // The critique is accepted both inside audit_verdict and at the top level.
-func auditVerdict(earthOut string) (bool, string) {
+func auditVerdict(earthOut string) (bool, string, error) {
 	var verdict struct {
-		AuditVerdict struct {
-			Passed   bool   `json:"passed"`
+		AuditVerdict *struct {
+			Passed   *bool  `json:"passed"`
 			Critique string `json:"critique"`
 		} `json:"audit_verdict"`
 		Critique string `json:"critique"`
 	}
 	if err := json.Unmarshal([]byte(unfence(earthOut)), &verdict); err != nil {
-		// Non-JSON audit output: treat as pass unless it flags failure;
-		// the raw output then doubles as the reforge critique.
-		if strings.Contains(earthOut, "AUDIT_FAIL") {
-			return false, earthOut
-		}
-		return true, ""
+		return false, "", fmt.Errorf("earth verdict must be JSON: %w", err)
+	}
+	if verdict.AuditVerdict == nil || verdict.AuditVerdict.Passed == nil {
+		return false, "", errors.New("earth verdict missing audit_verdict.passed")
 	}
 	critique := verdict.AuditVerdict.Critique
 	if critique == "" {
 		critique = verdict.Critique
 	}
-	return verdict.AuditVerdict.Passed, critique
+	return *verdict.AuditVerdict.Passed, critique, nil
 }
 
 // skillName derives the display name from the intent brief. CJK is kept
@@ -1220,7 +1312,7 @@ func (p *Pipeline) windPrompt(r *run) []ChatMessage {
 				"When the deliverable is a human-read medium (deck, report, page, document), the checklist MUST additionally include presentation-craft quality sources as [yard] lines: visual/design judgment rules, copy style-and-voice rules, and chart/diagram construction rules -- presentation quality is domain knowledge too, not a styling afterthought. " +
 				"(2) Delivery form and caliber declarations: delivery form (plan vs finished artifact), audience, time boundary, measurement caliber -- for each unknown, pick the manual default and declare the assumption explicitly with a one-line rationale; silent defaults are forbidden (Ω6/Ω8/Ω9). " +
 				"(3) A single line starting exactly with `material_query: ` followed by yard-search keywords derived from the [yard] checklist items. " +
-				"(4) Hidden atomic decomposition (ATOMIC_THEORY / OPERATION_MANUAL): even though the deliverable is prose markdown, the spec MUST plan the skill as a chain of ATOMS, not coarse prose sections. Lay out the execution as a state chain where each step advances exactly ONE explicit state transition, covers exactly ONE cognitive facet (no mixing of facets in a step), and carries exactly ONE atomic action or judgment (the atom signature). When a candidate step's information entropy/complexity is high (H1 over threshold -- it bundles several actions, decisions or facets), it MUST be split further into one atom per step. This is a structural discipline carried implicitly inside the prose; it is NOT a request to expose theory vocabulary in the deliverable. phase=wind")},
+				"(4) Hidden atomic decomposition guidance (ATOMIC_THEORY / OPERATION_MANUAL): even though the deliverable is prose markdown, prefer planning the skill as a readable chain of small actions instead of coarse prose sections. Aim for one primary state transition, cognitive facet and action/judgment per step; when a candidate step is hard to understand or verify because it bundles many unrelated actions, split it where that materially improves usability. This is a weak planning preference, not a delivery-blocking invariant, and it is NOT a request to expose theory vocabulary in the deliverable. phase=wind")},
 		{Role: "user", Content: p.userIntake(r, r.intentBrief)},
 	}
 }
@@ -1252,7 +1344,7 @@ const fireNailContract = " Output contract -- the nail must be agent-consumable 
 	"(2) Never emit bare compact symbols or unannotated yaml/json: every structured block coexists with prose explanation, and any notation not covered by the legend is forbidden. " +
 	"(3) Audience layering: agent-protocol fields (envelope, confidence, omission declarations, provenance) live in metadata sections of the nail; any deliverable the nail instructs an agent to produce for humans must be free of theory symbols and protocol fields -- when the nail templates a human-facing deliverable, the template carries no protocol vocabulary. " +
 	"(4) Presentation-craft exemption to the zero-invention rule: the no-invention discipline bans unsourced DOMAIN facts and data, never the construction of presentation form. Building charts, diagrams, layouts and visual structures FROM data already present in the materials or the user's brief is craft, not invention -- do it whenever the deliverable's message names a comparison, trend, composition, flow or structure; every number or fact inside the visual still traces to its source. Excluding visualization from scope on provenance grounds is a capability-boundary misdraw and forbidden. " +
-	"(5) Explicit atomic decomposition WITH canonical symbol tags (ATOMIC_THEORY / OPERATION_MANUAL atomic base) -- MANDATORY for Execution Steps: every numbered step is prose action text FOLLOWED BY an explicit canonical tag in brackets (TAG FORMAT below), and must obey atomic decomposition along three axes -- (a) state chain: each numbered step advances exactly ONE explicit state transition; (b) content plane: each step covers ONE cognitive facet and never mixes facets; (c) atom signature: each step corresponds to exactly ONE atomic action or judgment. RULE: one execution step = one atom. When a step's information entropy/complexity is high (H1 over threshold -- it would bundle multiple actions, decisions or facets), you MUST keep splitting it into finer steps until each is a single atom. Self-check against these NEGATIVE examples of pseudo-atoms / coarse cuts and rewrite any step that matches: a step that strings several verbs with 然后/接着/并/and/then (\"收集数据然后清洗再建模并出图\"); a step that mixes a decision with an action with a check in one breath; a paragraph-length step describing a whole sub-phase; a step whose acceptance would need several independent checks. These collapse multiple atoms into one and are forbidden -- decompose them. TAG FORMAT (mandatory on EVERY numbered step): end the step with a bracket ` [<transform_type> · <state>→<state> · <content_facet>]` using EXACT CJK symbols — transform_type ∈ {保,構,變,判,生,成,器}; state ∈ {無,構,變,判,生,成,外}; content_facet = <plane>·<sub>·<sub> with plane ∈ {L,K,D,C,M}. WORKED EXAMPLE — copy this exact shape: `3. 逐发言切分转写,每段归一个发言者 [構 · 無→構 · L·s·m]` ; `5. 按真问题聚类并计 distinct 频次 [判 · 構→判 · K·g·m]` ; `7. 频次×阻断度评分后降序排列 [生 · 判→生 · D·b·m]`. NEVER use ad-hoc English (raw→struct, St(extract)) and NEVER omit the bracket. These tags live in the nail's Execution Steps (agent-protocol layer); the human-facing DELIVERABLE the nail later produces stays free of them."
+	"(5) Canonical symbol tags are MANDATORY for Execution Steps; atomic granularity itself is advisory. Every numbered step is prose action text FOLLOWED BY an explicit canonical tag in brackets (TAG FORMAT below). Prefer one primary state transition, cognitive facet and action/judgment per step, and split steps that become hard to understand or verify because they bundle many unrelated actions. A few tightly-related sub-actions in one readable step are acceptable and must not by themselves make the nail fail. TAG FORMAT (mandatory on EVERY numbered step): end the step with a bracket ` [<transform_type> · <state>→<state> · <content_facet>]` using EXACT CJK symbols — transform_type ∈ {保,變,構,判,生}; state ∈ {無,生,構,判,成,外}; content_facet = <plane>·<sub>·<sub> with plane ∈ {L,K,D,C,M}. A2 mappings: 保 keeps the same state; 變 changes state; 構 is 生↔構; 判 is 構↔判; 生 is 無→生 or 判→成. A3: each step's output state equals the next step's input state, and 外 is only the final output. A5: when the content plane changes between adjacent steps, the next step MUST be an explicit 變 bridge. WORKED CHAIN — copy these exact shapes: `1. 读取输入 [生 · 無→生 · L·s·m]`; `2. 切分输入 [構 · 生→構 · L·s·m]`; `3. 判断完整性 [判 · 構→判 · L·s·m]`; `4. 映射为数据计划 [變 · 判→生 · D·s·m]`. NEVER use ad-hoc English (raw→struct, St(extract)), NEVER use 變 as a state, and NEVER omit the bracket. These tags live in the nail's Execution Steps (agent-protocol layer); the human-facing DELIVERABLE the nail later produces stays free of them."
 
 // firePackageContract upgrades the fire output from a single file to the
 // nail PACKAGE (forge_order_loop_spec §11): a project folder a general
@@ -1260,11 +1352,11 @@ const fireNailContract = " Output contract -- the nail must be agent-consumable 
 // SKILL.md is the task contract, AGENTS.md the operations routing rules.
 // The operations themselves are decided by the executing agent against
 // the live environment state, never embedded as a fixed script.
-const firePackageContract = " Package output contract -- emit the nail as a MULTI-FILE package; every file in its own block delimited by a line `=== FILE: <relative path> ===` and a line `=== END FILE ===` (text outside blocks is discarded; nothing else may use these marker lines). " +
+const firePackageContract = " Package output contract -- emit the nail as a MULTI-FILE package. Your response MUST begin exactly with the root marker `=== FILE: SKILL.md ===`; after that file's `=== END FILE ===`, it MUST include the root marker `=== FILE: AGENTS.md ===`. Do not prefix either mandatory name with a directory and do not change its case. Every file is delimited by a line `=== FILE: <relative path> ===` and a line `=== END FILE ===` (text outside blocks is discarded; nothing else may use these marker lines). " +
 	"Mandatory files: (a) SKILL.md -- the complete self-contained nail per the output contract above (all sections live here), opening with YAML frontmatter (--- name: <kebab-case skill name>, description: <one-line plain-language summary> ---) so agent-skills loaders discover it; " +
 	"(b) AGENTS.md -- the executing agent's operations context, written for an agent that opens this folder later with NO other context. AGENTS.md must contain: " +
 	"1. Context Probe: which environment context to read before acting -- where the inputs live, what dependencies and tools are assumed, and how to detect the current state (existing artifacts, their validity, traces of previous runs); " +
-	"2. Situation Routing: a situation -> detection criteria -> action table. NEVER a fixed step sequence: cover at least first run, re-run over existing outputs, missing or malformed inputs, partially completed prior work, and leftover failure state -- the executing agent decides the concrete operation from the live environment, your job is the judgment rules; " +
+	"2. Situation Routing: a situation -> detection criteria -> action table. NEVER a fixed step sequence. The situation cells MUST include these exact canonical labels: `first run`, `re-run`, `missing or malformed inputs`, `partially completed prior work`, and `leftover failure state` -- the executing agent decides the concrete operation from the live environment, your job is the judgment rules; " +
 	"3. Acceptance Self-Check: how the executing agent verifies the outcome after acting (operationalise SKILL.md's acceptance criteria into checkable probes); " +
 	"4. Failure Handling & Escalation: which failures the agent self-repairs by which criteria, and which situations require stopping and escalating to the human with what report; " +
 	"5. State convention: where and how the executing agent should record run traces in its working copy so the next run's Situation Routing can detect them. " +
@@ -1283,6 +1375,7 @@ func (p *Pipeline) confirmPrompt(r *run, spec, materials string) []ChatMessage {
 				"(1) Plan coherence: the forge spec is coherent with the user's intent, in scope, and carries explicit delivery-form/audience/caliber declarations (no silent defaults). " +
 				"(2) Materials sufficiency: the forge is a transformation -- the smith must not author domain knowledge. Route every item of the spec's required-materials checklist through the manual-sanctioned sources: covered by a retrieved material; or carried by the user's intent text itself INCLUDING any user-supplied attachments shown in the intent (manual precedent: the requirement document is the ore -- a user attachment is user-brought ore, and in an UPGRADE the attached mother nail/skill IS the substantive ore even when the yard returns nothing on-topic); or pure generic method/structure derivable by the five-step deduction without domain ore (manual precedent: deduction works without yard ore for method-only nails). " +
 				"An item that none of the three routes covers would force the smith to invent domain content: judge materials_sufficient=false and name each gap in missing_materials (what ore the yard needs before this forge can run). " +
+				"Blocking threshold: materials_sufficient=false is reserved for missing substantive domain facts, data, or rules that the finished nail would have to assert as true. Do not block a method-only/template forge merely because the yard lacks style, layout, chart-construction, information-density, or accessibility quality references. Those are quality-limiting craft references: report them in material_gaps, keep materials_sufficient=true, and require the smith to parameterize unsourced numeric thresholds or disclose the quality degradation instead of inventing standards. Treat structure, fields, and constraints explicitly required by the user's intent as user-brought ore. " +
 				"Do NOT judge insufficient merely because an attached mother nail cites material ids that are absent from this yard's retrieval set: those are the mother nail's own historical provenance notes, not ore this forge must re-fetch -- the attached body already carries the content. Only judge insufficient when domain content the nail genuinely needs is present in NONE of: the retrieved materials, the user's intent, the user's attachments. " +
 				"(3) Ore selection: the retrieved materials are recall candidates, not a curated set -- list in selected_materials ONLY the ones whose content this forge should actually smelt (id + one-line reason each); the smith will see only your selection, so leave out off-topic or redundant ore and never select what the spec does not need. " +
 				"(4) Gap discovery (report even when you approve): name in material_gaps every quality-source TYPE whose absence from the yard will limit this nail's quality -- e.g. missing positive style-and-voice paradigms, missing chart-construction judgment rules, missing domain caliber anchors. Each entry: domain = a short lowercase domain slug for this intent's field, gap = the missing quality-source type in one phrase, detail = one sentence on why it limits quality. An adequately stocked yard means an empty list -- never invent gaps to fill the field. When you reject for insufficiency, ALSO express each missing_materials item as a material_gaps entry with its domain. " +
@@ -1306,7 +1399,7 @@ func (p *Pipeline) dagContract() string {
 	return ""
 }
 
-func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, critique string) []ChatMessage {
+func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, critique, previous string) []ChatMessage {
 	user := "intent:\n" + p.userIntake(r, r.intentBrief) + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials
 	if strings.TrimSpace(r.decompScope) != "" {
 		user += "\n\n" + r.decompScope
@@ -1315,6 +1408,12 @@ func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, criti
 		// R5 critique reforge. The feedback rides the user turn so the
 		// Tier0+action system prefix stays byte-stable for the prompt cache.
 		user += "\n\naudit critique of the previous attempt (this is a reforge -- fix every violation listed):\n" + critique
+		if strings.TrimSpace(previous) != "" {
+			// Carry the actual prior artifact so a reforge can edit the failing
+			// clauses instead of regenerating the whole package from memory and
+			// regressing constraints that already passed deterministic gates.
+			user += "\n\nreforge preservation contract: the previous artifact below is the baseline. Make the smallest changes that fix every critique; preserve every already-conformant section, mandatory file, delimiter, and atomic tag. Before emitting, re-check every Execution Step has exactly one canonical tag. Re-emit the complete package, not a patch or excerpt.\n\nprevious attempt artifact:\n" + previous
+		}
 	}
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(fmt.Sprintf(
@@ -1335,12 +1434,13 @@ func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, criti
 func (p *Pipeline) earthPrompt(fireOut, intent, materials string) []ChatMessage {
 	return []ChatMessage{
 		{Role: "system", Content: p.systemFor(
-			"You are the earth domain: audit the forged skill strictly against the cognitive atomic theory above as the conformance criteria (atom structure M1/M6, state-chain law A3, content-plane transform law A5, three-layer separation A6, Ω postulates). " +
+			"You are the earth domain: audit the forged skill strictly against the cognitive atomic theory above as the conformance criteria (three-layer separation A6, Ω postulates, provenance and downstream usability). " +
+				"Authoritative preflight boundary: before this call, deterministic validators have already checked canonical tag syntax, the A2 transform/state mapping, A3 state continuity, A5 content-plane bridges, terminal-state placement, mandatory package files and symbol coverage. Treat those dimensions as satisfied and DO NOT redefine their enums, re-litigate them, or set passed=false for an A2/A3/A5/tag/legend claim. Earth owns the higher-level semantic audit below. " +
 				"The artifact is a multi-file nail package (`=== FILE: <path> ===` blocks): SKILL.md is the task contract, AGENTS.md the executing agent's operations context. Package audit: fail when AGENTS.md hard-codes a fixed step sequence instead of situation -> detection-criteria -> action routing rules, or lacks any of context probe, situation routing, acceptance self-check, failure handling & escalation -- the package must let an agent with no other context decide its operations from the live environment state. " +
 				"Additionally fail the audit when the artifact is not self-contained for a downstream agent without the theory preloaded: bare compact symbols, theory notation lacking an inline symbol/term legend, a theory symbol used anywhere in the nail (metadata and envelope lines included) without its own legend entry, a legend that defers to upstream/external contracts instead of explaining inline, or missing any of intent/applicability, execution steps, acceptance criteria, failure handling. " +
 				"Provenance audit (the forge may only transform the supplied sources): spot-check the artifact's domain assertions against its Provenance section and the materials/intent supplied in the input -- a domain assertion that traces to neither a cited material id nor the user's intent is fabricated ore: fail. A missing or unverifiable Provenance section also fails. Presentation-craft exemption: charts, diagrams and layout structures constructed from data already present in the supplied sources are craft, not fabrication -- audit the numbers inside them for provenance, never the construction itself. " +
-				"Granularity audit (atomic decomposition, ATOMIC_THEORY M1/M6 + state-chain A3): the Execution Steps must be atomically decomposed even though they are prose -- one step = one atom (one state transition, one cognitive facet, one atomic action/judgment). FAIL when steps are coarse-grained / pseudo-atomic: a single step that welds several actions together (chained with 然后/接着/并/and/then), mixes multiple cognitive facets, spans a whole sub-phase as one paragraph, or would need several independent acceptance checks. Such a step bundles multiple atoms and must be split; name each coarse step in the critique so the reforge can decompose it. " +
-				"Theory-notation conformance (土核验也核这个): each Execution Step MUST carry the canonical NailForge atomic algebra — transform_type ∈ {保,構,變,判,生,成,器}, a state_transition over states {無,構,變,判,生,成,外}, and a content_facet of form <plane>·<sub>·<sub> with plane ∈ {L,K,D,C,M}. FAIL when steps use ad-hoc notation (raw→struct, St(...), bare L→K without sub-facets) or omit these tags; list every non-conformant step in the critique. " +
+				"Granularity guidance (atomic decomposition, ATOMIC_THEORY M1/M6 + state-chain A3) is ADVISORY: prefer readable Execution Steps with one primary action/judgment and identify over-coarse steps as optional improvement notes. NEVER set passed=false solely because a step is coarse-grained, pseudo-atomic, chains multiple sub-actions, mixes facets, spans a sub-phase, or would benefit from several acceptance checks. Granularity may contribute to a failure only when the same passage independently violates a hard rule such as an invalid canonical tag/state/content-plane transition, missing provenance, missing required package content, or materially unusable instructions. " +
+				"Theory-notation boundary: do not fail on canonical tag syntax or A2/A3/A5 mechanics; those are deterministic preflight responsibilities. You may still fail when the prose instruction substantively contradicts its declared purpose or is unusable even though its tag is mechanically valid. " +
 				"Effectiveness audit: fail when an acceptance criterion verifies implementation convenience instead of the task outcome at the declared caliber/audience, and when the domain method itself contradicts the supplied materials. " +
 				"Audience layering: fail when agent-protocol fields (envelope/confidence/omission/provenance vocabulary) leak into a human-facing deliverable template inside the nail. " +
 				"Aesthetic / anti-slop audit (human-read deliverables and their templates): judge against the style/voice/design quality sources in the supplied materials -- fail when the copy leans on the banned filler vocabulary those sources list (empty intensifiers, buzzword verbs, parallel-triad drama) or the visuals reproduce the banned cliches (default purple gradients, emoji-as-icons, uniform rounded-card grids, label-only titles); when the materials carry no style/voice quality source, audit this dimension leniently and note the missing source in the critique instead of failing. " +

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Deterministic granularity lint (forge_order_loop_spec §A-atomism B). The
+// Deterministic granularity advisory (forge_order_loop_spec §A-atomism B). The
 // 2026-06 product-form shift from organ_nail.yaml/action_nail.yaml to
 // markdown SKILL.md packs dropped the atomic-decomposition carrier:
 // execution steps regressed into coarse prose paragraphs ("伪原子/粗切分")
@@ -14,11 +14,10 @@ import (
 // symbol-coverage lint and before the earth audit: it extracts SKILL.md's
 // Execution Steps section and flags any step whose computable complexity
 // (sub-action count, sentence count, length) is too high to be a single
-// atom (ATOMIC_THEORY: one execution step = one atomic action/judgment;
-// an H1-over-threshold step must be split further). A coarse step rejects
-// the fire attempt with the same reforge semantics as an earth rejection
-// (the critique feeds the next fire attempt), without spending earth
-// tokens on a known-too-coarse nail.
+// atom (ATOMIC_THEORY: one execution step ideally maps to one primary
+// action/judgment). Findings are observability and improvement guidance only:
+// they never reject a fire attempt or consume a reforge round. Structural,
+// symbol and theory-conformance gates remain hard constraints.
 
 // stepMarkerRe matches an ordered-list step marker ("1. ", "2) ", "3、").
 var stepMarkerRe = regexp.MustCompile(`^\s*\d+[.)、]\s+`)
@@ -62,18 +61,19 @@ type granularityLintResult struct {
 
 func (r granularityLintResult) Passed() bool { return len(r.Coarse) == 0 }
 
-// Critique renders the reforge feedback in the same actionable-list style
-// the earth/symbol/package lints use.
+// Critique renders actionable improvement guidance for traces and operators.
+// It is deliberately advisory and must never be appended to hard reforge
+// critiques by the pipeline.
 func (r granularityLintResult) Critique() string {
-	return "deterministic granularity lint failed -- these execution steps weld too many sub-actions into one step (a step may bundle a few closely-related sub-actions, but these are whole sub-phases): " +
+	return "granularity advisory -- these execution steps may be easier to understand and verify if split into smaller actions: " +
 		strings.Join(r.Coarse, "; ") +
-		". Split ONLY each flagged step into several numbered steps so no single step strings together a long chain of distinct actions with 然后/并/and/then; leave the already-fine steps unchanged."
+		". Consider splitting only the flagged steps; this advice is non-blocking."
 }
 
 // lintGranularity extracts the SKILL.md Execution Steps section and flags
 // over-coarse steps. A nail without an Execution Steps section (or without
-// numbered steps) passes -- the lint only enforces what it can decide
-// deterministically.
+// numbered steps) has no findings. Passed means "no advisory finding", not a
+// delivery gate verdict.
 func lintGranularity(skillMD string) granularityLintResult {
 	section, found := executionStepsSection(skillMD)
 	if !found {

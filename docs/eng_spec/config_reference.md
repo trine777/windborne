@@ -9,7 +9,7 @@
 
 ## 0. 使用说明
 
-1. **单 `.env` 文件**，生产环境固定为生产机 `/home/ops/windborne/.env`，docker compose 经 `env_file`/`environment` 注入各容器（O1 单机 compose 定稿；`.env` 本体**绝不入 git**）。
+1. **单 `.env` 来源文件**，生产环境固定为生产机 `/home/ops/windborne/.env`；Compose 只通过逐服务 `environment` 白名单映射所需键，禁止把整份文件注入所有容器（`.env` 本体**绝不入 git**）。
 2. **模板 `.env.example` 由本表生成**（入 git）：必填键留空值 + 行注释来源指针；有默认键写默认值。本表是模板的唯一上游，改键先改本表。
 3. **权限 600**，属主 = 部署用户（生产机为 `ops:ops`，命令见 production_launch §2；SECURITY_DESIGN S7）。
 4. 列约定：**必填?** `✓`=无默认、启动时缺失即 fail-fast；空=有默认可省。**属主服务**=真实读取该键的进程（compose 全量注入，但代码只在属主读取）。时长值单位以「默认值」列字面为准（Go `time.ParseDuration` 形如 `15m`/`900s`；纯数字行单位见说明）。
@@ -20,7 +20,7 @@
 
 > **照填入口**：需站主在真实世界取得并写入生产 `.env` 的凭证类配置，已汇成人类可读的「配置符号清单」`docs/eng_spec/credentials_manifest.md`（按符号学三元结构 能指/所指/指称物 组织，标注态/注入点/作用域/激活后果/安全约束 + P0/可选行动清单）。该清单是**索引**，键的权威定义仍以本表为准。
 
-当前单 VPS 架构不引入 Vault/Doppler/1Password/GitHub Environments 作为运行时 secret store。生产凭证只落生产机 `/home/ops/windborne/.env`，文件权限必须是 `0600`、属主必须是 `ops:ops`，由 Docker Compose 的 `env_file` 注入容器；`.env.example` 只保留键名/空值/注释，不能出现真实值。
+当前单 VPS 架构不引入 Vault/Doppler/1Password/GitHub Environments 作为运行时 secret store。生产凭证只落生产机 `/home/ops/windborne/.env`，文件权限必须是 `0600`、属主必须是 `ops:ops`；Compose 从该文件插值并按服务显式映射，例如 JWT 私钥只进 account、微信商户私钥只进 payment。`.env.example` 只保留键名/空值/注释，不能出现真实值。
 
 证书、私钥等多行材料必须单行化后再写入 `.env`：优先使用 base64 DER（如 `openssl pkcs8 ... -outform DER | base64 | tr -d '\n'`），也可使用代码已支持的单行 PEM/base64 形态。禁止把真实 secret 提交 Git、写进 `.env.example`、暴露给任何 `NEXT_PUBLIC_*`、放入数据库普通业务表、写入日志/指标/截图/PR 描述。备份策略见 §12：普通备份 artifact 不包含 `.env`，如需备份只能做加密离线备份，恢复时人工回填。
 
@@ -29,11 +29,11 @@
 | 类别 | 键 | 未配置/未配齐行为 |
 |---|---|---|
 | WeChat 官方 CNY | `WECHATPAY_MCHID` / `WECHATPAY_APPID` / `WECHATPAY_MCH_SERIAL` / `WECHATPAY_MCH_PRIVATE_KEY` / `WECHATPAY_APIV3_KEY` / `WECHATPAY_WXPUB_KEY` / `WECHATPAY_WXPUB_KEY_ID` | 七键全空时官方微信通道休眠；任一已填但不全时启动拒绝；当前上线不再把 V免签作为必须前置。 |
-| BTCPay / USDT-TRON | `BTCPAY_URL` / `BTCPAY_STORE_ID` / `BTCPAY_API_KEY` / `BTCPAY_WEBHOOK_SECRET` | 未配齐时 TRON USDT 通道休眠/不可下单；`ENV=prod` 严格模式下按 payment 配置校验拒启。 |
+| BTCPay / USDT-TRON | `BTCPAY_ENABLED` + `BTCPAY_URL` / `BTCPAY_STORE_ID` / `BTCPAY_API_KEY` / `BTCPAY_WEBHOOK_SECRET` | **暂时停用**；总闸默认 `false`，不再阻断 `ENV=prod`。只有显式开启后才校验四键并允许下单。 |
 | SMTP | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | 注册邮箱验证与邮件找回共同依赖；dev 可日志降级；prod 任一缺失时 account 启动拒绝，避免健康检查全绿但注册不可用。 |
 | Discord 告警 | `DISCORD_WEBHOOK_URL` | 未配置时 alertmanager 不启用，业务服务不因此强停；填入后单独重启 alertmanager 并实测。 |
 | Discord 反馈 | `DISCORD_FEEDBACK_WEBHOOK_URL` | admin 服务用户反馈推送通道；**与告警 `DISCORD_WEBHOOK_URL` 不同 webhook/频道**。未配置时反馈仍正常落库/回复，仅跳过推送（debug 日志）；推送失败容错（超时/非 2xx 记 warn 日志，绝不阻断 `POST /v1/feedback`）。 |
-| USDT-BSC | `BSC_RPC_URL` / `BSC_USDT_ADDRESSES` / `BSC_USDT_CONTRACT` / `BSC_CONFIRMATIONS` | `BSC_RPC_URL` 与 `BSC_USDT_ADDRESSES` 未同时配置时 BSC 轨休眠；用户选择 BSC 时返回 ProviderUnavailable/503。 |
+| USDT-BSC | `BSC_ENABLED` + `BSC_RPC_URL` / `BSC_USDT_ADDRESSES` / `BSC_USDT_CONTRACT` / `BSC_CONFIRMATIONS` | **暂时停用**；总闸默认 `false`，残留 RPC/地址池不会自动启用，用户选择 BSC 返回 ProviderUnavailable/503。 |
 
 多机/多环境扩展时再迁 Vault/Doppler/1Password/GitHub Environments；迁移前不得在 GitHub Actions secrets 与生产机 `.env` 之间建立自动明文同步。
 
@@ -43,10 +43,10 @@
 
 | 键 | 默认值 | 必填? | 属主服务 | 说明 | 来源 |
 |---|---|---|---|---|---|
-| `ENV` | `prod` | | 全部 | `dev \| prod`；影响日志格式细节与 trace 采样档位 | O1 推导 + BE§5.3 |
+| `ENV` | `prod` | | 全部 | 只接受精确枚举 `dev \| prod`；未知拼写启动失败。生产发布脚本额外强制 `prod` | O1 推导 + BE§5.3 |
 | `LOG_LEVEL` | `INFO` | | 全部 | slog 级别；json_structured → stdout → docker json-file 50m×5（✅loki 降 P1，observability_spec §2.5 / ops_and_deploy §3.5） | BE§5.1 + observability_spec §2 |
 | `INTERNAL_TOKEN` | — | ✓ | 全部（含 forge-worker、gateway BFF 下游读 O8） | 64hex 随机，全服务共享一枚；全部 `/internal/**` 端点校验 `X-Internal-Token`，缺失/不符 403 | S4/S7 |
-| `PUBLIC_BASE_URL` | `http://localhost:8080` | ✓(生产) | payment（notifyUrl/webhook 注册）、account（凭据流文案）、front-proxy 域名同源 | 对外可达基址；`{PUBLIC_BASE_URL}/webhooks/wechat\|usdt` 逐单下发/注册 | P§1.0/§2.3 + CFG |
+| `PUBLIC_BASE_URL` | `http://localhost:8080` | ✓(生产) | payment（notifyUrl/webhook 注册）、account（凭据流文案）、front-proxy 域名同源 | 对外可达基址；生产 account/payment 强制 `https://`；`{PUBLIC_BASE_URL}/webhooks/wechat\|usdt` 逐单下发/注册 | P§1.0/§2.3 + CFG |
 | `ACCOUNT_URL` | `http://account:8081` | | gateway、commerce、nailforge | 服务间 REST 基址（compose DNS=服务名） | CFG + O1 |
 | `COMMERCE_URL` | `http://commerce:8082` | | gateway、entitlement（by-asset O6） | 同上 | CFG + O1 |
 | `PAYMENT_URL` | `http://payment:8083` | | gateway、commerce（CreateIntent） | 同上 | CFG + O1 |
@@ -91,6 +91,8 @@
 | `MINIO_SECRET_KEY` | — | ✓ | 同上 | 同上 | SC§2.2 |
 | `MINIO_BUCKET` | `windborne-artifacts` | | 同上 | 逻辑 key 不含 bucket/region/provider（可整体迁移） | SD 水域 1 + O1 推导 |
 | `SIGNED_URL_TTL` | `10m` | | entitlement（buyer）、nailforge（owner） | 下载签名 URL 短窗；过期前端静默重签 | NF§7.1 |
+| `NAIL_PACK_SHA256` | — | ✓(生产发布) | release host only | 付费理论包 `nail_packs/workshop-theory-pack-v1.tar.gz` 的批准 SHA-256；发布在 rollout 前经公网 presigned URL 完整下载，并同时校验 SHA 与 tar 完整性。不得以运行时现算值覆盖批准值 | paid-asset release gate |
+| `NAIL_PACK_SOURCE` | — | 首发必填 | release host only | `--first-deploy` 使用的本地批准归档路径；脚本先校验 `NAIL_PACK_SHA256`/tar，再只启动 MinIO 并入桶，之后才启动应用与公网边缘。普通升级不读取此键 | paid-asset bootstrap gate |
 
 ## 5. gateway（:8080）
 
@@ -132,6 +134,7 @@
 | 键 | 默认值 | 必填? | 属主服务 | 说明 | 来源 |
 |---|---|---|---|---|---|
 | `COMMERCE_HTTP_ADDR` | `:8082` | | commerce | → 容器内 `HTTP_ADDR` | SC§1 |
+| `PAYMENT_TEST_NAILPACK_PRICE_RMB` | 空 | 仅 dev | commerce | 本地真实支付验收临时价；`ENV=prod` 时配置层与发布脚本双重拒绝，绝不可进入生产 | payment acceptance hook |
 
 > commerce 无其它专属键：下单 provider 由请求体传入（O5），placed 兜底 expire sweep 周期为代码常量（P§1.7-d 注）。
 >
@@ -153,12 +156,14 @@
 | `WECHATPAY_DESCRIPTION` | `windborne 数字商品` | | payment | Native 下单 `description`（用户账单可见的商品描述） | 同上 |
 | `VMQ_BASE_URL` | — | CNY 轨二选一† | payment | V免签部署地址（vmqphp 自托管，部署归属见 ops_and_deploy.md）；**兜底轨**：WECHATPAY_* 未配齐时回落至此 | P§1.0 + CFG |
 | `VMQ_KEY` | — | 同上† | payment | V免签通讯密钥（md5 验签共享秘密）；绝不入库/日志/前端。✅已裁决 旧名 `VMQ_COMM_KEY` 作废（§14-1） | P§1.0 + CFG |
-| `BTCPAY_URL` | — | ✓ | payment | BTCPay Server 基址。✅已裁决 以骨架键名为准，P§2.1 行文 `BTCPAY_BASE_URL` 归一至此（§14-2） | CFG + P§2.1 |
-| `BTCPAY_STORE_ID` | — | ✓ | payment | Greenfield store id | P§2.1 + CFG |
-| `BTCPAY_API_KEY` | — | ✓ | payment | 权限最小集 cancreateinvoice+canviewinvoices（+bootstrap webhooks）；鉴权头 `Authorization: token …` | P§2.1 + CFG |
-| `BTCPAY_WEBHOOK_SECRET` | — | ✓ | payment | webhook 创建仅返一次的 secret；`BTCPay-Sig` HMAC-SHA256 raw-body 验签 | P§2.1/§2.3 + CFG |
+| `BTCPAY_ENABLED` | `false` | | payment | **2026-07-17 暂停总闸**；仅重新评审后显式开启。`false` 时凭证即使残留也不接单 | 当前裁决 + CFG |
+| `BTCPAY_URL` | — | 启用时必填 | payment | BTCPay Server 基址。✅已裁决 以骨架键名为准，P§2.1 行文 `BTCPAY_BASE_URL` 归一至此（§14-2） | CFG + P§2.1 |
+| `BTCPAY_STORE_ID` | — | 启用时必填 | payment | Greenfield store id | P§2.1 + CFG |
+| `BTCPAY_API_KEY` | — | 启用时必填 | payment | 权限最小集 cancreateinvoice+canviewinvoices（+bootstrap webhooks）；鉴权头 `Authorization: token …` | P§2.1 + CFG |
+| `BTCPAY_WEBHOOK_SECRET` | — | 启用时必填 | payment | webhook 创建仅返一次的 secret；`BTCPay-Sig` HMAC-SHA256 raw-body 验签 | P§2.1/§2.3 + CFG |
 | `BTCPAY_SPEED_POLICY` | `LowMediumSpeed` | | payment | TRON 重映射 ≥12 块（≈36s）；可改 `MediumSpeed`（≥6 块） | P§0.2/§2.2 |
-| `BSC_RPC_URL` | — | ‡ | payment | BSC JSON-RPC 端点（公共 `https://bsc-dataseed.binance.org` 即可，只读）；USDT-BSC 自建轨开关之一 | P§2A.4 |
+| `BSC_ENABLED` | `false` | | payment | **2026-07-17 暂停总闸**；`false` 时 RPC/地址池不会被装载为支付轨 | 当前裁决 + CFG |
+| `BSC_RPC_URL` | — | 启用时必填‡ | payment | BSC JSON-RPC 端点（公共 `https://bsc-dataseed.binance.org` 即可，只读） | P§2A.4 |
 | `BSC_USDT_ADDRESSES` | — | ‡ | payment | BEP-20 USDT 静态收款地址池（逗号分隔 0x 地址，站主自持私钥）；USDT-BSC 轨开关之二 | P§2A.4 |
 | `BSC_USDT_CONTRACT` | `0x55d398326f99059fF775485246999027B3197955` | | payment | 主网 BEP-20 USDT 合约（**18 decimals**；TRON USDT 是 6）；测试网覆写用 | P§2A.2 |
 | `BSC_CONFIRMATIONS` | `15` | | payment | BSC watcher 终局确认块数（~45s） | P§2A.1 |
@@ -168,7 +173,7 @@
 | `PROVIDER_POLL_INTERVAL` | `30s` | | payment | provider_poll_reconciler 周期（webhook 是加速器，poller 是地板，P3） | P§0.2/§5.1 |
 | `AMOUNT_LOCK_GRACE` | `24h` | | payment | δ 槽释放后不复用宽限期；与 BTCPay monitoringExpiration 1440min 对齐 | P§0.2/§4.1 |
 
-> ‡ **USDT-BSC 轨可选规则（2026-06-13 多链增补）**：`BSC_RPC_URL` 与 `BSC_USDT_ADDRESSES` **两键都配才启用** `usdt_bsc` 轨（prod 不强制——没配就不开 BSC 轨，下单选 BSC 返回 503 ProviderUnavailable）；TRON 轨（BTCPAY_*）不受影响。
+> ‡ **USDT-BSC 暂停规则（2026-07-17）**：默认 `BSC_ENABLED=false`。恢复时必须同时显式设为 `true` 并配置 `BSC_RPC_URL`、`BSC_USDT_ADDRESSES`；否则下单返回 503 ProviderUnavailable。
 >
 > † **CNY 轨必填规则（ENV=prod fail-fast，2026-06-13 官方接入）**：`WECHATPAY_*` 七个无默认键全配 → 官方轨成立，`VMQ_BASE_URL`/`VMQ_KEY` 可省；任一 `WECHATPAY_*` 已设但不全 → 启动失败并列出缺失键；`WECHATPAY_*` 全空 → 回落要求 VMQ 两键。适配器选择优先级：官方微信支付 > V免签 > mock（仅 dev/test）。官方轨回调为 `POST /webhooks/wechatpay`（验签=微信支付公钥 RSA-SHA256，解密=APIv3 密钥 AES-256-GCM）；官方轨金额精确无尾差（`is_auto=0`、reallyPrice=标价），CNY 金额锁仍按 reallyPrice 落锁，语义不变。
 
@@ -183,14 +188,14 @@
 | `TOKEN_GATE_INPUT_FACTOR` | `50` | | nailforge | L0 粗闸输入放大系数：`est = BASE + ceil(chars/2)×FACTOR` | R4 |
 | `INTENT_MAX_CHARS` | `4000` | | nailforge | D2 形态闸，超 → 400 INTENT_TOO_LONG | R4 |
 | `FREE_FORGE_TOKEN_BUDGET` | `1000000` | | nailforge + forge-worker | 首免线累计上限（≤ 付费线；v0.2 同值） | R4 + code |
-| `MAX_REFORGE` | `5` | | forge-worker | fire⇄earth 质量回炼上限；==上限 → escalate | R4/R5 + code |
+| `MAX_REFORGE` | `2` | | forge-worker | 初次 fire 后最多 2 次回炼（共 3 次）；相同硬错误连续出现则提前 non-convergent escalate | R4/R5 + code |
 | `FORGE_MATERIAL_LIMIT` | `20` | | forge-worker | materials 节点单 query 召回 top-N（service 端上限 20）；提宽缓解短意图召回过窄 | forge_order_loop_spec §8.3.2/§9.4 |
 | `AUTO_ADJUST_MAX` | `2` | | forge-worker | confirm 判缺料后的自动检索调整内循环最大额外轮次（进火前扣 0；只扩检索努力、不放宽充分度判据）；用尽仍缺料且无可机读附件 → fail_release(insufficient_materials) | forge_order_loop_spec §8.3.2 |
-| `FORGE_GRANULARITY_LINT` | `true` | | forge-worker | 执行步骤粒度与 theory conformance 确定性门 | forge_order_loop_spec §13 |
+| `FORGE_GRANULARITY_LINT` | `true` | | forge-worker | 开启执行步骤粒度建议扫描（非阻断）；A2/A3/A5 theory-conformance 硬门独立、不可被本开关关闭 | forge_order_loop_spec §13 |
 | `FORGE_FIRE_ATOMIC` | `false` | | forge-worker | 多步原子 fire 实验开关；关闭时使用稳定单次 fire | forge_order_loop_spec §13 |
 | `FIRE_PLAN_RETRY` | `2` | | forge-worker | atomic fire 计划重规划上限 | forge_order_loop_spec §13 |
 | `FORGE_DAG_LINT` | `false` | | forge-worker | `dag.yaml` composition lint 实验开关 | forge_order_loop_spec §13 |
-| `FORGE_DECOMP_ENABLED` | `true` | | nailforge + forge-worker | decomposition 分档计费与选择闸总开关 | forge_order_loop_spec §13.4 |
+| `FORGE_DECOMP_ENABLED` | `false` | | nailforge + forge-worker | decomposition 分档计费预览开关；N 个计费包尚未映射为 N 个独立产物，生产环境强制拒绝 `true` | forge_order_loop_spec §13.4 |
 | `FORGE_DECOMP_PACKAGES_PER_UNIT` | `5` | | nailforge + forge-worker | 每 500 credits 计费单元包含的独立包数 | forge_order_loop_spec §13.4 |
 | `FORGE_DECOMP_MAX_UNITS` | `3` | | nailforge + forge-worker | 最大计费单元数，默认最多 15 包 | forge_order_loop_spec §13.4 |
 | `ENGRAVE_GRACE` | `60s` | | nailforge | reconcile-sweeper 补偿宽限（skills_landed=false 扫描谓词） | R3 |
@@ -215,6 +220,8 @@
 | `DEEPSEEK_MODEL` | `deepseek-v4-pro` | | forge-worker | 当前默认模型；变更需同步价卡、成本与时延验收 | P§3.2/§3.4 + code |
 | `RELAY_MAX_INFLIGHT_PER_KEY` | `4` | | forge-worker | 每 key 本地信号量（保守闸非上游镜像）；调度 least-loaded；429 换 key / 5xx 同 key 退避 | P§3.4/P7 + SD④C18 |
 | `LLM_TIMEOUT_S` | `900` | | forge-worker | 单原子 LLM 调用 wall-clock 上限（秒） | SD④C19 |
+| `LLM_CONTEXT_WINDOW_TOKENS` | `1000000` | | forge-worker | DeepSeek V4 公布的总上下文长度（输入+输出） | provider contract + code |
+| `LLM_CONTEXT_SAFETY_PERCENT` | `75` | | forge-worker | 本地调用前安全窗；估算输入 + `ATOM_MAX_TOKENS` 超过 750K 时不请求真实 API | current decision + code |
 | `PRICE_CARD` | — | 已停用 | 无 | 当前价卡为 forge-worker 内置的 model-aware 常量（Flash/Pro 分开，`as_of=2026-07-16`）；模型或价格变化必须改代码并跑成本单测 | P§0.2/§3.2/§3.3 + code |
 | `WORKER_SLOTS_PER_PROC` | `8` | | forge-worker | 单进程锻造槽（并发 in-flight 上限的本地轴） | SD④C18 |
 | `BACKFILL_MAX_CONCURRENT` | `2` | | forge-worker | water 文档 backfill 并发上限（④C18 建议 2-3，取 2） | SD④C18 |

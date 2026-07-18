@@ -1,6 +1,10 @@
 package forgeworker
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+)
 
 // A well-decomposed nail: each execution step is one short atomic action.
 const fineGrainedSkill = `# Some Nail
@@ -39,13 +43,57 @@ func TestLintGranularityPassesFineGrained(t *testing.T) {
 func TestLintGranularityFlagsCoarseStep(t *testing.T) {
 	res := lintGranularity(coarseGrainedSkill)
 	if res.Passed() {
-		t.Fatalf("coarse skill should fail the granularity lint")
+		t.Fatalf("coarse skill should produce a granularity advisory")
 	}
 	if len(res.Coarse) == 0 {
 		t.Fatalf("expected at least one coarse finding")
 	}
 	if res.Critique() == "" {
-		t.Fatalf("critique must be non-empty on failure")
+		t.Fatalf("advisory guidance must be non-empty when findings exist")
+	}
+}
+
+type coarseAdvisoryLLM struct{ inner *MockDeepSeek }
+
+func (c *coarseAdvisoryLLM) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	resp, err := c.inner.ChatCompletion(ctx, req)
+	if err == nil && ContainsPhase(req, "fire") {
+		coarse := "读取输入，然后解析字段，接着校验 schema，随后归一化错误值，再写入结果，并记录审计日志，同时更新缓存，其次重建索引，之后通知下游刷新，以及最后回收临时资源"
+		resp.Content = strings.Replace(resp.Content, "mock step", coarse, 1)
+	}
+	return resp, err
+}
+
+func TestPipelineGranularityFindingIsAdvisory(t *testing.T) {
+	control := newFakeControl("paid")
+	pipe, _ := newTestPipeline(control, &coarseAdvisoryLLM{inner: &MockDeepSeek{}})
+	pipe.Cfg.GranularityLintEnabled = true
+	pipe.Cfg.MaxReforge = 0
+
+	if err := pipe.Run(context.Background(), testJob()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if got := strings.Count(strings.Join(control.nodes(), ","), "fire/started"); got != 1 {
+		t.Fatalf("fire attempts = %d, want 1; granularity advice must not reforge", got)
+	}
+	var lint *PhaseReport
+	for i := range control.phases {
+		if control.phases[i].Node == "lint" {
+			lint = &control.phases[i]
+		}
+	}
+	if lint == nil {
+		t.Fatal("expected an observable lint advisory report")
+	}
+	if passed, _ := lint.Summary["passed"].(bool); !passed {
+		t.Fatalf("advisory report must remain passed: %+v", lint.Summary)
+	}
+	if severity, _ := lint.Summary["granularity_severity"].(string); severity != "advisory" {
+		t.Fatalf("granularity severity = %q, want advisory", severity)
+	}
+	if _, ok := lint.Summary["coarse_steps"]; !ok {
+		t.Fatalf("advisory report missing coarse_steps: %+v", lint.Summary)
 	}
 }
 

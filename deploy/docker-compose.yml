@@ -11,13 +11,21 @@ x-logging: &default-logging
     max-size: 50m
     max-file: "5"
 
+# Non-secret baseline shared by Go services. Service credentials are mapped
+# explicitly below; never inject the whole production .env into every process.
+x-go-common-env: &go-common-env
+  ENV: ${ENV:-prod}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+  NATS_URL: ${NATS_URL:-nats://nats:4222}
+  MIGRATE_ON_START: ${MIGRATE_ON_START:-true}
+  OBS_HASH_SALT: ${OBS_HASH_SALT}
+  TRACE_SAMPLE_RATE: ${TRACE_SAMPLE_RATE:-0.1}
+
 x-go-service: &go-service
   restart: unless-stopped
   logging: *default-logging
   networks: [internal]
-  env_file:
-    - path: ../.env
-      required: false
   depends_on:
     postgres:
       condition: service_healthy
@@ -52,6 +60,8 @@ services:
     logging: *default-logging
     # Browser application only. Operator/admin access remains internal/SSH.
     networks: [edge]
+    environment:
+      INTERNAL_API_BASE: http://gateway:8080
     healthcheck:
       # 127.0.0.1, not localhost: node binds IPv4 only (HOSTNAME=0.0.0.0)
       # and busybox wget prefers ::1 for localhost -> false unhealthy.
@@ -65,11 +75,23 @@ services:
     restart: unless-stopped
     logging: *default-logging
     networks: [edge, internal]
-    env_file:
-      - path: ../.env
-        required: false
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${GATEWAY_HTTP_ADDR:-:8080}
+      GATEWAY_JWT_PUBLIC_KEYS: ${GATEWAY_JWT_PUBLIC_KEYS}
+      ACCOUNT_URL: ${ACCOUNT_URL:-http://account:8081}
+      COMMERCE_URL: ${COMMERCE_URL:-http://commerce:8082}
+      PAYMENT_URL: ${PAYMENT_URL:-http://payment:8083}
+      ENTITLEMENT_URL: ${ENTITLEMENT_URL:-http://entitlement:8084}
+      NAILFORGE_URL: ${NAILFORGE_URL:-http://nailforge-control:8085}
+      ADMIN_URL: ${ADMIN_URL:-http://admin:8087}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-windborne-artifacts}
+      RATE_LIMIT_GLOBAL: ${RATE_LIMIT_GLOBAL:-100}
+      RATE_LIMIT_LOGIN: ${RATE_LIMIT_LOGIN:-5}
     depends_on:
       - account
       - commerce
@@ -81,29 +103,89 @@ services:
     <<: *go-service
     image: windborne/account:${IMAGE_TAG:-dev}
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${ACCOUNT_HTTP_ADDR:-:8081}
       DATABASE_URL: ${ACCOUNT_DB_DSN}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      ACCOUNT_JWT_PRIVATE_KEY: ${ACCOUNT_JWT_PRIVATE_KEY}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-900}
+      REFRESH_TTL: ${REFRESH_TTL:-720h}
+      NONCE_TTL: ${NONCE_TTL:-5m}
+      RESERVATION_TTL: ${RESERVATION_TTL:-40m}
+      RESET_TOKEN_TTL: ${RESET_TOKEN_TTL:-30m}
+      ARGON2_MEMORY: ${ARGON2_MEMORY:-65536}
+      ARGON2_TIME: ${ARGON2_TIME:-3}
+      ARGON2_THREADS: ${ARGON2_THREADS:-2}
+      LOGIN_LOCKOUT_THRESHOLD: ${LOGIN_LOCKOUT_THRESHOLD:-5}
+      LOGIN_LOCKOUT_MINUTES: ${LOGIN_LOCKOUT_MINUTES:-15}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
+      SMTP_FROM: ${SMTP_FROM:-}
 
   commerce:
     <<: *go-service
     image: windborne/commerce:${IMAGE_TAG:-dev}
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${COMMERCE_HTTP_ADDR:-:8082}
       DATABASE_URL: ${COMMERCE_DB_DSN}
+      PAYMENT_URL: ${PAYMENT_URL:-http://payment:8083}
+      INTENT_TTL_CNY: ${INTENT_TTL_CNY:-5m}
+      INTENT_TTL_USDT: ${INTENT_TTL_USDT:-30m}
+      PAYMENT_TEST_NAILPACK_PRICE_RMB: ${PAYMENT_TEST_NAILPACK_PRICE_RMB:-}
 
   payment:
     <<: *go-service
     image: windborne/payment:${IMAGE_TAG:-dev}
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${PAYMENT_HTTP_ADDR:-:8083}
       DATABASE_URL: ${PAYMENT_DB_DSN}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      WECHATPAY_BASE_URL: ${WECHATPAY_BASE_URL:-https://api.mch.weixin.qq.com}
+      WECHATPAY_MCHID: ${WECHATPAY_MCHID:-}
+      WECHATPAY_APPID: ${WECHATPAY_APPID:-}
+      WECHATPAY_MCH_SERIAL: ${WECHATPAY_MCH_SERIAL:-}
+      WECHATPAY_MCH_PRIVATE_KEY: ${WECHATPAY_MCH_PRIVATE_KEY:-}
+      WECHATPAY_APIV3_KEY: ${WECHATPAY_APIV3_KEY:-}
+      WECHATPAY_WXPUB_KEY: ${WECHATPAY_WXPUB_KEY:-}
+      WECHATPAY_WXPUB_KEY_ID: ${WECHATPAY_WXPUB_KEY_ID:-}
+      WECHATPAY_DESCRIPTION: ${WECHATPAY_DESCRIPTION:-windborne 数字商品}
+      VMQ_BASE_URL: ${VMQ_BASE_URL:-}
+      VMQ_KEY: ${VMQ_KEY:-}
+      BTCPAY_ENABLED: ${BTCPAY_ENABLED:-false}
+      BTCPAY_URL: ${BTCPAY_URL:-}
+      BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
+      BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
+      BTCPAY_WEBHOOK_SECRET: ${BTCPAY_WEBHOOK_SECRET:-}
+      BTCPAY_SPEED_POLICY: ${BTCPAY_SPEED_POLICY:-LowMediumSpeed}
+      BSC_ENABLED: ${BSC_ENABLED:-false}
+      BSC_RPC_URL: ${BSC_RPC_URL:-}
+      BSC_USDT_CONTRACT: ${BSC_USDT_CONTRACT:-0x55d398326f99059fF775485246999027B3197955}
+      BSC_USDT_ADDRESSES: ${BSC_USDT_ADDRESSES:-}
+      BSC_CONFIRMATIONS: ${BSC_CONFIRMATIONS:-15}
+      FX_USDT_CNY: ${FX_USDT_CNY:-6}
+      INTENT_TTL_CNY: ${INTENT_TTL_CNY:-5m}
+      INTENT_TTL_USDT: ${INTENT_TTL_USDT:-30m}
+      PROVIDER_POLL_INTERVAL: ${PROVIDER_POLL_INTERVAL:-30s}
+      AMOUNT_LOCK_GRACE: ${AMOUNT_LOCK_GRACE:-24h}
 
   entitlement:
     <<: *go-service
     image: windborne/entitlement:${IMAGE_TAG:-dev}
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${ENTITLEMENT_HTTP_ADDR:-:8084}
       DATABASE_URL: ${ENTITLEMENT_DB_DSN}
+      COMMERCE_URL: ${COMMERCE_URL:-http://commerce:8082}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-windborne-artifacts}
+      SIGNED_URL_TTL: ${SIGNED_URL_TTL:-10m}
     depends_on:
       postgres:
         condition: service_healthy
@@ -116,8 +198,36 @@ services:
     <<: *go-service
     image: windborne/nailforge:${IMAGE_TAG:-dev}
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${NAILFORGE_HTTP_ADDR:-:8085}
       DATABASE_URL: ${FORGE_DB_DSN}
+      ACCOUNT_URL: ${ACCOUNT_URL:-http://account:8081}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-windborne-artifacts}
+      SIGNED_URL_TTL: ${SIGNED_URL_TTL:-10m}
+      EMBEDDING_URL: ${EMBEDDING_URL:-http://embedding:80}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      FORGE_TOKEN_BUDGET: ${FORGE_TOKEN_BUDGET:-1000000}
+      TOKEN_GATE_BASE_TOKENS: ${TOKEN_GATE_BASE_TOKENS:-150000}
+      TOKEN_GATE_INPUT_FACTOR: ${TOKEN_GATE_INPUT_FACTOR:-50}
+      INTENT_MAX_CHARS: ${INTENT_MAX_CHARS:-4000}
+      MAX_REFORGE: ${MAX_REFORGE:-2}
+      FORGE_DECOMP_ENABLED: ${FORGE_DECOMP_ENABLED:-false}
+      FORGE_DECOMP_PACKAGES_PER_UNIT: ${FORGE_DECOMP_PACKAGES_PER_UNIT:-5}
+      FORGE_DECOMP_MAX_UNITS: ${FORGE_DECOMP_MAX_UNITS:-3}
+      ENGRAVE_GRACE: ${ENGRAVE_GRACE:-1m}
+      ACCEPT_DEADLINE: ${ACCEPT_DEADLINE:-5m}
+      QUEUE_DEADLINE: ${QUEUE_DEADLINE:-15m}
+      FORGE_ATTACHMENT_MAX_BYTES: ${FORGE_ATTACHMENT_MAX_BYTES:-5242880}
+      FORGE_ATTACHMENT_MAX_COUNT: ${FORGE_ATTACHMENT_MAX_COUNT:-5}
+      CLARIFY_ENABLED: ${CLARIFY_ENABLED:-true}
+      CLARIFY_MAX_ROUNDS: ${CLARIFY_MAX_ROUNDS:-1}
+      CLARIFY_DEADLINE: ${CLARIFY_DEADLINE:-24h}
+      MAX_ACTIVE_SESSIONS_PER_ACCOUNT: ${MAX_ACTIVE_SESSIONS_PER_ACCOUNT:-3}
 
   # Admin console (admin_console_spec): internal network only -- Caddy and
   # gateway never route /admin/**; operator access = SSH + internal curl.
@@ -125,8 +235,14 @@ services:
     <<: *go-service
     image: windborne/admin:${IMAGE_TAG:-dev}
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${ADMIN_HTTP_ADDR:-:8087}
       DATABASE_URL: ${ADMIN_DB_DSN}
+      ADMIN_TOKEN: ${ADMIN_TOKEN}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:9090}
+      NAILFORGE_URL: ${NAILFORGE_URL:-http://nailforge-control:8085}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      DISCORD_FEEDBACK_WEBHOOK_URL: ${DISCORD_FEEDBACK_WEBHOOK_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -137,7 +253,42 @@ services:
     <<: *go-service
     image: windborne/forge-worker:${IMAGE_TAG:-dev}
     environment:
+      <<: *go-common-env
       HTTP_ADDR: ${FORGE_WORKER_HTTP_ADDR:-:8090}
+      NAILFORGE_URL: ${NAILFORGE_URL:-http://nailforge-control:8085}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-windborne-artifacts}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_KEYS: ${DEEPSEEK_KEYS}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-pro}
+      RELAY_MAX_INFLIGHT_PER_KEY: ${RELAY_MAX_INFLIGHT_PER_KEY:-4}
+      LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-900}
+      LLM_CONTEXT_WINDOW_TOKENS: ${LLM_CONTEXT_WINDOW_TOKENS:-1000000}
+      LLM_CONTEXT_SAFETY_PERCENT: ${LLM_CONTEXT_SAFETY_PERCENT:-75}
+      WORKER_SLOTS_PER_PROC: ${WORKER_SLOTS_PER_PROC:-8}
+      THEORY_SOP_MAX_CHARS: ${THEORY_SOP_MAX_CHARS:-600000}
+      THEORY_DIR: ${THEORY_DIR:-}
+      FORGE_TOKEN_BUDGET: ${FORGE_TOKEN_BUDGET:-1000000}
+      FREE_FORGE_TOKEN_BUDGET: ${FREE_FORGE_TOKEN_BUDGET:-1000000}
+      ATOM_MAX_TOKENS: ${ATOM_MAX_TOKENS:-32000}
+      MAX_REFORGE: ${MAX_REFORGE:-2}
+      FORGE_MATERIAL_LIMIT: ${FORGE_MATERIAL_LIMIT:-20}
+      AUTO_ADJUST_MAX: ${AUTO_ADJUST_MAX:-2}
+      FORGE_GRANULARITY_LINT: ${FORGE_GRANULARITY_LINT:-true}
+      FORGE_FIRE_ATOMIC: ${FORGE_FIRE_ATOMIC:-false}
+      FIRE_PLAN_RETRY: ${FIRE_PLAN_RETRY:-2}
+      FORGE_DAG_LINT: ${FORGE_DAG_LINT:-false}
+      FORGE_DECOMP_ENABLED: ${FORGE_DECOMP_ENABLED:-false}
+      FORGE_DECOMP_PACKAGES_PER_UNIT: ${FORGE_DECOMP_PACKAGES_PER_UNIT:-5}
+      FORGE_DECOMP_MAX_UNITS: ${FORGE_DECOMP_MAX_UNITS:-3}
+      CLARIFY_ENABLED: ${CLARIFY_ENABLED:-true}
+      CLARIFY_MAX_ROUNDS: ${CLARIFY_MAX_ROUNDS:-1}
+      # Forge is a production capability: missing provider credentials must
+      # fail closed before the worker subscribes, never fall back to Mock.
+      FORGE_REQUIRE_REAL_LLM: "true"
     depends_on:
       nats:
         condition: service_healthy
@@ -265,9 +416,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
     networks: [internal]
-    env_file:
-      - path: ../.env
-        required: false
+    environment:
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
     # alertmanager has no native env expansion: render the template with
     # the Discord webhook from .env, then exec the real binary.
     # Literal block scalar (|) -- NOT folded (>): folding collapses the

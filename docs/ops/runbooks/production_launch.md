@@ -176,10 +176,15 @@ scripts/ops_context.sh
 ## §5 全栈拉起（复用 release.sh）
 
 ```
-5.1 scripts/release.sh --first-deploy            # ci→build→staging 闸(GL-1..5)→set_tag→up→healthz
+5.0 首发资产前置（替代下文历史 §6.2 的“上线后再上传”顺序）：
+    cp /安全来源/workshop-theory-pack-v1.tar.gz /home/ops/windborne/workshop-theory-pack-v1.tar.gz
+    sha256sum /home/ops/windborne/workshop-theory-pack-v1.tar.gz   # 与批准清单核对后，将值写 NAIL_PACK_SHA256
+    # .env: NAIL_PACK_SOURCE=/home/ops/windborne/workshop-theory-pack-v1.tar.gz
+5.1 scripts/release.sh --first-deploy            # 校验本地 SHA/tar→只启 MinIO 入桶→rollout→公网签名下载复验
     判据：末行 OPS_RESULT OK；任一步 FAIL 按行内提示处置后重跑
     注①：生产命令已自动叠加 deploy/compose.prod.yml（资源限额+pg 调优）
     注②：全新 postgres 卷由 init.sh 自动建 7 库 + pgvector，无需手工建库
+    注③：普通升级不使用 NAIL_PACK_SOURCE；rollout 前直接对现网 storage 做 presigned GET+SHA+tar 闸
 5.2 embedding 首启拉模型 ~2.3GB（出向放行已在 §0 验证）：
     docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/compose.prod.yml \
       logs embedding | tail -5                   # "Ready" 即过

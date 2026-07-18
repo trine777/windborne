@@ -20,19 +20,19 @@ const (
 )
 
 const (
-	decompMaxPackagesPerNode = 50       // hard ceiling on a single LLM proposal
-	decompSweepBatch         = 50       // decompose-timeout sweep page size
-	decompPackageTitleCap    = 200      // rune cap per package title
+	decompMaxPackagesPerNode = 50  // hard ceiling on a single LLM proposal
+	decompSweepBatch         = 50  // decompose-timeout sweep page size
+	decompPackageTitleCap    = 200 // rune cap per package title
 )
 
 // DecompTier is the billed-tier projection of a package count under the
 // ladder (forge_order_loop_spec §13.4): units (500 reservation units),
 // credits, and over_limit when the count breaks the ceiling.
 type DecompTier struct {
-	Count     int  `json:"count"`
-	Units     int  `json:"units"`
+	Count     int   `json:"count"`
+	Units     int   `json:"units"`
 	Credits   int64 `json:"credits"`
-	OverLimit bool `json:"over_limit"`
+	OverLimit bool  `json:"over_limit"`
 }
 
 func (s *Service) decompTier(count int) DecompTier {
@@ -379,9 +379,9 @@ func (s *Service) reserveExtraUnits(ctx context.Context, job ForgeJob, units int
 	return out, nil
 }
 
-// commitExtras commits every still-reserved extra unit (paid), tolerating a
-// not-held reply as an idempotent replay. Mutates each unit's state in
-// place so the caller persists the committed marks.
+// commitExtras commits every still-reserved extra unit (paid). Account's
+// committed replay returns success; ResNotHeld means released/wrong-kind and
+// must fail closed so delivery can never proceed without the matching debit.
 func (s *Service) commitExtras(ctx context.Context, job *ForgeJob) error {
 	for i := range job.ExtraReservations {
 		e := &job.ExtraReservations[i]
@@ -389,7 +389,7 @@ func (s *Service) commitExtras(ctx context.Context, job *ForgeJob) error {
 			continue
 		}
 		err := s.wallet.Commit(ctx, e.ReservationID)
-		if err != nil && !isResNotHeld(err) {
+		if err != nil {
 			return err
 		}
 		e.State = ExtraReservationCommitted
