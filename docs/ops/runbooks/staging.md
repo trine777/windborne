@@ -36,6 +36,11 @@ make staging-ps          # 状态
   / `POSTGRES_PASSWORD` / `ADMIN_TOKEN` —— **务必与正式不同**。
 - `DEEPSEEK_KEYS` —— 必须是真实 API；为空直接拒绝预发布。
 - 官方 `WECHATPAY_*` 七键 —— 微信没有 testnet，必须是真实 API 配置；金线可用 `GL_SKIP` 跳过实际扣款，但不能用 mock 或测试价格覆盖。
+- 公网 staging DNS 尚未切入时，可将 `PUBLIC_BASE_URL/STAGING_BASE_URL` 设为
+  `http://localhost:8080`、`MINIO_PUBLIC_ENDPOINT` 设为
+  `http://storage.localhost:8080`，并令 Caddy 的 `PUBLIC_HOST/STORAGE_HOST`
+  分别为 `http://localhost` / `http://storage.localhost`。契约只允许这组
+  明确的回环 HTTP；任意外部明文 HTTP 仍会被拒绝。生产始终强制 HTTPS。
 - 金线参数:`STAGING_BASE_URL`、`GL_SKIP=GL-1,GL-3`(默认跳过需真钱的两轨)。
 
 ## 隔离铁律(验证过)

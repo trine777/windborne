@@ -74,6 +74,14 @@ expect_fail "provider failure is redacted" 'key=WECHATPAY_APIV3_KEY' "$checker" 
 if grep -q 'do-not-print-this-secret' "$tmp/out"; then echo "not ok - provider value leaked"; exit 1; fi
 
 write_fixture "$tmp/staging" dev
+sed -e 's#^PUBLIC_BASE_URL=.*#PUBLIC_BASE_URL=http://localhost:8080#' \
+    -e 's#^MINIO_PUBLIC_ENDPOINT=.*#MINIO_PUBLIC_ENDPOINT=http://storage.localhost:8080#' \
+    "$tmp/staging" >"$tmp/staging-loopback"; chmod 600 "$tmp/staging-loopback"
+expect_ok "staging loopback HTTP" "$checker" --mode=staging --env-file="$tmp/staging-loopback"
+
+sed 's#^PUBLIC_BASE_URL=.*#PUBLIC_BASE_URL=http://staging.example.com#' "$tmp/staging" >"$tmp/staging-cleartext"; chmod 600 "$tmp/staging-cleartext"
+expect_fail "staging external HTTP forbidden" 'key=PUBLIC_BASE_URL' "$checker" --mode=staging --env-file="$tmp/staging-cleartext"
+
 sed '/^DEEPSEEK_KEYS=/d' "$tmp/staging" >"$tmp/no-llm"; chmod 600 "$tmp/no-llm"
 expect_fail "staging requires real LLM" 'key=DEEPSEEK_KEYS' "$checker" --mode=staging --env-file="$tmp/no-llm"
 
