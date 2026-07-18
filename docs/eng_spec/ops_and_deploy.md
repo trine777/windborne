@@ -525,15 +525,15 @@ build/nail_pack/<name>-<version>/
 
 ## §11 GitHub CI/CD（✅2026-06-12 新增）
 
-> 站主指令「部署搭建好cicd 生产级」。远端 = `github.com/trine777/windborne`（私有，已存在）；发布通道维持 §10 / production_launch §0.3 裁决（git push → 生产机 git pull + 本地构建），CI/CD 不引入 registry（registry 通道仍 P1，见 OPEN_ISSUES §4）。
+> 站主指令「部署搭建好cicd 生产级」。远端 = `github.com/trine777/windborne`（私有，已存在）。2026-07-18 起目标切换为 GCP greenfield Demo：GitHub OIDC → Google WIF → IAP SSH → 主机本地构建；公网 22 不开放。CI/CD 不引入 registry（registry 通道仍 P1，见 OPEN_ISSUES §4）。
 
 ### 11.1 三条 workflow（`.github/workflows/`）
 
 | workflow | 触发 | 内容 |
 |---|---|---|
 | `ci.yml` | push(main) / PR 自动 | 五 lane 并行：① Go build/vet/test（= `make ci` Go 段 + build）② web typecheck + vitest ③ `secret_scan.sh` ④ compose config validate（prod/staging 两套叠加，`.env.example` 渲染）⑤ `migrate_dryrun.sh`（runner 原生 docker 起一次性 pgvector 容器，up→down→up 全 schema） |
-| `cd-deploy.yml` | **手动** workflow_dispatch（单人站节奏，生产发布必须人工触发） | SSH 到生产机：`git fetch + checkout <ref>` → `scripts/release.sh`（全部闸门内置：ci→build→staging 金线→set_tag→rollout→healthz）；输入项 ref / skip_staging / first_deploy |
-| `cd-rollback.yml` | **手动** workflow_dispatch | SSH 到生产机执行 `scripts/rollback.sh [tag]`（无参 = 回 `.env.image_tag.prev`） |
+| `cd-deploy.yml` | **手动** workflow_dispatch（单人站节奏，生产发布必须人工触发） | OIDC/WIF 鉴权并经 IAP SSH，将 main 中已审查 commit 同步到 `/srv/windborne/releases/<commit>` 后执行 `scripts/release.sh`；成功才更新 `current` |
+| `cd-rollback.yml` | **手动** workflow_dispatch | 经同一 IAP 通道在 GCP `current` 执行 `scripts/rollback.sh [tag]`（无参 = 回 `.env.image_tag.prev`） |
 
 设计要点：
 - **闸门单源**：CD 不复制任何闸——`release.sh` 是唯一发布载体，GitHub 只是触发器 + 审计日志；本地手跑 `release.sh` 与 CD 触发完全等价（生产机断网/GitHub 故障时 SSH 手跑即逃生通道）。
@@ -542,18 +542,20 @@ build/nail_pack/<name>-<version>/
 - **GL-1 半自动注意**：staging 金线含人工真单付款（§8.2），CD 触发后需留意 Discord 通知完成付款，或生产机 `.env.staging` 配 `GL_SKIP` 调整。
 - **敏感信息零入仓**：workflow 仅引用 secrets（见 11.2）；`.env`/`data/`/`*.key` 由 .gitignore 拦截，secret_scan lane 双保险。
 
-### 11.2 Environment `production` secrets 清单（✅站主已配 2026-06-12：4 secrets + main 分支限制）
+### 11.2 Environment `production` 配置清单（2026-07-18 GCP Demo）
 
 | secret | 内容 |
 |---|---|
-| `PROD_SSH_KEY` | 部署专用 ed25519 私钥（公钥进生产机 ops 用户 authorized_keys；建议独立于站主日常密钥） |
-| `PROD_HOST` / `PROD_USER` / `PROD_APP_DIR` | 生产机地址 / `ops` / `/home/ops/windborne` |
-| `PROD_KNOWN_HOSTS`（可选） | `ssh-keyscan <host>` 输出（host key 钉死；缺省 accept-new 首连信任） |
+| `PROD_SSH_KEY` | 部署专用 ed25519 私钥（公钥进入 GCP 用户 `authorized_keys`） |
+| `PROD_USER` / `PROD_APP_DIR` | `trine` / `/srv/windborne` |
+| `PROD_KNOWN_HOSTS` | 必填；以 `windborne-gcp` 为 HostKeyAlias 的固定 ED25519 host key，禁止 accept-new |
+| Variables | `GCP_PROJECT`、`GCP_ZONE`、`GCP_INSTANCE`、`GCP_WORKLOAD_IDENTITY_PROVIDER`、`GCP_DEPLOY_SERVICE_ACCOUNT` |
 
-### 11.3 状态（2026-06-12）
+### 11.3 状态（2026-07-18）
 
 - CI：已推送即生效；本地等价证据全绿（make ci + web 61 测试 + compose 两套 config + migrate dryrun）。
-- CD：**待联调**——主机部署 agent 正在 139.180.146.142 执行首次部署，本波不 SSH 生产机；secrets 已配齐（11.2），待 SOP §3 出现主机部署完成心跳后，做一次真实 `cd-deploy` 链路验证（OPEN_ISSUES §7.17 登记）。
+- Vultr 已弃用且历史数据不迁移；GCP WIF/IAP 与 `/srv/windborne` release 目录已初始化。
+- CD 待 GitHub Environment 配置更新、PR 合入 main 后做真实 staging 联调。
 
 ---
 

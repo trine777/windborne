@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: production-release
@@ -49,31 +50,33 @@ jobs:
             exit 1
           fi
 
-      - name: setup ssh
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          if [ -n "${{ secrets.PROD_KNOWN_HOSTS }}" ]; then
-            printf '%s\n' "${{ secrets.PROD_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-            chmod 644 ~/.ssh/known_hosts
-            echo "STRICT_OPT=yes" >> "$GITHUB_ENV"
-          else
-            echo "STRICT_OPT=accept-new" >> "$GITHUB_ENV"
-          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: setup GCP IAP SSH
+        uses: ./.github/actions/setup-gcp-iap
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project: ${{ vars.GCP_PROJECT }}
+          zone: ${{ vars.GCP_ZONE }}
+          instance: ${{ vars.GCP_INSTANCE }}
+          ssh_user: ${{ secrets.PROD_USER }}
+          ssh_private_key: ${{ secrets.PROD_SSH_KEY }}
+          known_hosts: ${{ secrets.PROD_KNOWN_HOSTS }}
 
       - name: rollback on production host
         env:
           ROLLBACK_TAG: ${{ inputs.tag }}
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
         run: |
           if [ -n "$ROLLBACK_TAG" ] && ! [[ "$ROLLBACK_TAG" =~ ^[0-9a-f]{7,40}$ ]]; then
             echo "tag 必须是 7–40 位小写十六进制 commit SHA" >&2
             exit 1
           fi
-          ssh -i ~/.ssh/deploy_key \
-              -o StrictHostKeyChecking="$STRICT_OPT" \
-              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
-              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+          ssh windborne-gcp \
               "set -euo pipefail
-               cd '${{ secrets.PROD_APP_DIR }}'
+               cd '$APP_BASE/current'
                scripts/rollback.sh '$ROLLBACK_TAG'"

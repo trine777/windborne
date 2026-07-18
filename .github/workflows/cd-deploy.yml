@@ -1,12 +1,10 @@
 # CD：生产发布（手动触发，单人站节奏）。
-# 链路 = production_launch §0.3 发布通道：SSH 到生产机 git pull + 本地构建，
+# 链路 = GitHub OIDC → Google WIF → IAP SSH：同步已审查 commit 到 GCP Demo 并本地构建，
 # 全部闸门内置于 scripts/release.sh（ci→build→staging 金线→set_tag→rollout→healthz）。
 # Secrets（GitHub Environment "production"）：
-#   PROD_SSH_KEY     部署私钥（生产机 ops 用户 authorized_keys 对应）
-#   PROD_HOST        生产机 IP/域名
-#   PROD_USER        SSH 用户（ops）
-#   PROD_APP_DIR     仓库路径（/home/ops/windborne）
-#   PROD_KNOWN_HOSTS 可选：ssh-keyscan 输出（host key 钉死；缺省 accept-new）
+#   PROD_SSH_KEY / PROD_KNOWN_HOSTS / PROD_USER / PROD_APP_DIR（/srv/windborne）
+# Variables：GCP_PROJECT / GCP_ZONE / GCP_INSTANCE /
+#   GCP_WORKLOAD_IDENTITY_PROVIDER / GCP_DEPLOY_SERVICE_ACCOUNT
 # 审批闸现状（2026-06-12）：GitHub Free 私库不提供 Deployment protection rules
 # （required reviewers 不可用）——用 confirm 必填输入（须手输 DEPLOY）作免费替代闸；
 # environment 的 main 分支限制仍生效（站主已配）。environment 引用保持不变：
@@ -37,6 +35,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: production-release
@@ -94,23 +93,27 @@ jobs:
             exit 1
           fi
 
-      - name: setup ssh
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          if [ -n "${{ secrets.PROD_KNOWN_HOSTS }}" ]; then
-            printf '%s\n' "${{ secrets.PROD_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-            chmod 644 ~/.ssh/known_hosts
-            echo "STRICT_OPT=yes" >> "$GITHUB_ENV"
-          else
-            echo "STRICT_OPT=accept-new" >> "$GITHUB_ENV"
-          fi
+      - name: setup GCP IAP SSH
+        uses: ./.github/actions/setup-gcp-iap
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project: ${{ vars.GCP_PROJECT }}
+          zone: ${{ vars.GCP_ZONE }}
+          instance: ${{ vars.GCP_INSTANCE }}
+          ssh_user: ${{ secrets.PROD_USER }}
+          ssh_private_key: ${{ secrets.PROD_SSH_KEY }}
+          known_hosts: ${{ secrets.PROD_KNOWN_HOSTS }}
 
       - name: sync workspace to production host
+        env:
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
+          RELEASE_SHA: ${{ steps.ver.outputs.sha }}
         run: |
+          ssh windborne-gcp \
+            "set -euo pipefail; install -d -m 0750 '$APP_BASE/releases/$RELEASE_SHA'"
           rsync -az --delete \
-            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=$STRICT_OPT -o ServerAliveInterval=30 -o ServerAliveCountMax=10" \
+            -e ssh \
             --exclude '.git/' \
             --exclude '.env' \
             --exclude '.env.*' \
@@ -120,18 +123,26 @@ jobs:
             --exclude 'web/.next/' \
             --exclude '*.pptx' \
             --exclude 'backend/embed-backfill-linux' \
-            ./ "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}:${{ secrets.PROD_APP_DIR }}/"
+            --exclude 'gha-creds-*.json' \
+            ./ "windborne-gcp:$APP_BASE/releases/$RELEASE_SHA/"
+          ssh windborne-gcp \
+            "set -euo pipefail
+             ln -sfn '$APP_BASE/shared/.env' '$APP_BASE/releases/$RELEASE_SHA/.env'
+             ln -sfn '$APP_BASE/shared/.env.staging' '$APP_BASE/releases/$RELEASE_SHA/.env.staging'
+             ln -sfn '$APP_BASE/shared/data' '$APP_BASE/releases/$RELEASE_SHA/data'
+             ln -sfn '/srv/windborne-backups' '$APP_BASE/releases/$RELEASE_SHA/backups'"
 
       - name: release on production host
+        env:
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
+          RELEASE_SHA: ${{ steps.ver.outputs.sha }}
         run: |
           FLAGS="--skip-ci"
           [ "${{ inputs.skip_staging }}" = "true" ] && FLAGS="$FLAGS --skip-staging"
           [ "${{ inputs.first_deploy }}" = "true" ] && FLAGS="$FLAGS --first-deploy"
           echo "::notice::发布已审查版本 ${{ steps.ver.outputs.sha }} → 正式（经 staging 金线闸）"
-          ssh -i ~/.ssh/deploy_key \
-              -o StrictHostKeyChecking="$STRICT_OPT" \
-              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
-              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+          ssh windborne-gcp \
               "set -euo pipefail
-               cd '${{ secrets.PROD_APP_DIR }}'
-               scripts/release.sh '${{ steps.ver.outputs.short_sha }}' $FLAGS --allow-dirty"
+               cd '$APP_BASE/releases/$RELEASE_SHA'
+               scripts/release.sh '${{ steps.ver.outputs.short_sha }}' $FLAGS --allow-dirty
+               ln -sfn '$APP_BASE/releases/$RELEASE_SHA' '$APP_BASE/current'"

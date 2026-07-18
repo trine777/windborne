@@ -2,9 +2,8 @@
 # GL-1..5 金线，**正式分毫不动**。与「发布按钮」(cd-deploy) 共用同一条带闸流水线
 # (scripts/release.sh)，只是 --staging-only 在 staging 验完即停 —— 保证「你在预发布
 # 测的那一版，就是发布按钮会晋级的那一版」。
-# Secrets（Environment "production"，与 cd-deploy 同源）：
-#   PROD_SSH_KEY / PROD_HOST / PROD_USER / PROD_APP_DIR / PROD_KNOWN_HOSTS(可选)
-# 前置：正式机 PROD_APP_DIR 下已有 .env.staging（cp .env.staging.example 后填密钥）。
+# 连接 = GitHub OIDC → Google WIF → IAP SSH；配置与 cd-deploy 同源。
+# 前置：GCP Demo 的 shared 目录下已有 .env 和 .env.staging。
 name: 预发布 (pre-release)
 
 on:
@@ -20,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: staging-ops
@@ -69,46 +69,68 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHA:0:12}" >> "$GITHUB_OUTPUT"
 
-      - name: setup ssh
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          if [ -n "${{ secrets.PROD_KNOWN_HOSTS }}" ]; then
-            printf '%s\n' "${{ secrets.PROD_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-            chmod 644 ~/.ssh/known_hosts
-            echo "STRICT_OPT=yes" >> "$GITHUB_ENV"
-          else
-            echo "STRICT_OPT=accept-new" >> "$GITHUB_ENV"
-          fi
+      - uses: actions/checkout@v4
+        if: ${{ inputs.teardown }}
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: setup GCP IAP SSH
+        uses: ./.github/actions/setup-gcp-iap
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project: ${{ vars.GCP_PROJECT }}
+          zone: ${{ vars.GCP_ZONE }}
+          instance: ${{ vars.GCP_INSTANCE }}
+          ssh_user: ${{ secrets.PROD_USER }}
+          ssh_private_key: ${{ secrets.PROD_SSH_KEY }}
+          known_hosts: ${{ secrets.PROD_KNOWN_HOSTS }}
 
       # 拆栈分支：用完即 down，不需要同步代码
       - name: teardown staging
         if: ${{ inputs.teardown }}
+        env:
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="$STRICT_OPT" \
-              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
-              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
-              "set -euo pipefail; cd '${{ secrets.PROD_APP_DIR }}'; make staging-down"
+          ssh windborne-gcp \
+            "set -euo pipefail
+             [ -L '$APP_BASE/staging-current' ] || { echo 'staging-current missing; already down'; exit 0; }
+             cd '$APP_BASE/staging-current'
+             make staging-down"
 
       # 预发布分支：同步该版本代码 → 构建 + 起 staging + 金线（不碰正式）
       - name: sync version workspace to host
         if: ${{ !inputs.teardown }}
+        env:
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
+          RELEASE_SHA: ${{ steps.ver.outputs.sha }}
         run: |
+          ssh windborne-gcp \
+            "set -euo pipefail; install -d -m 0750 '$APP_BASE/releases/$RELEASE_SHA'"
           rsync -az --delete \
-            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=$STRICT_OPT -o ServerAliveInterval=30 -o ServerAliveCountMax=10" \
+            -e ssh \
             --exclude '.git/' --exclude '.env' --exclude '.env.*' \
             --exclude 'data/' --exclude 'backups/' --exclude 'node_modules/' \
             --exclude 'web/.next/' --exclude '*.pptx' --exclude 'backend/embed-backfill-linux' \
-            ./ "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}:${{ secrets.PROD_APP_DIR }}/"
+            --exclude 'gha-creds-*.json' \
+            ./ "windborne-gcp:$APP_BASE/releases/$RELEASE_SHA/"
+          ssh windborne-gcp \
+            "set -euo pipefail
+             ln -sfn '$APP_BASE/shared/.env' '$APP_BASE/releases/$RELEASE_SHA/.env'
+             ln -sfn '$APP_BASE/shared/.env.staging' '$APP_BASE/releases/$RELEASE_SHA/.env.staging'
+             ln -sfn '$APP_BASE/shared/data' '$APP_BASE/releases/$RELEASE_SHA/data'
+             ln -sfn '/srv/windborne-backups' '$APP_BASE/releases/$RELEASE_SHA/backups'
+             ln -sfn '$APP_BASE/releases/$RELEASE_SHA' '$APP_BASE/staging-current'"
 
       - name: pre-release on staging (goldline, prod untouched)
         if: ${{ !inputs.teardown }}
+        env:
+          APP_BASE: ${{ secrets.PROD_APP_DIR }}
+          RELEASE_SHA: ${{ steps.ver.outputs.sha }}
         run: |
           echo "::notice::预发布已审查版本 ${{ steps.ver.outputs.sha }} → staging 金线"
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking="$STRICT_OPT" \
-              -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
-              "${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}" \
+          ssh windborne-gcp \
               "set -euo pipefail
-               cd '${{ secrets.PROD_APP_DIR }}'
+               cd '$APP_BASE/releases/$RELEASE_SHA'
                scripts/release.sh '${{ steps.ver.outputs.short_sha }}' --skip-ci --staging-only --allow-dirty"

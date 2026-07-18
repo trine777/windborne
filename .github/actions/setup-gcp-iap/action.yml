@@ -1,0 +1,75 @@
+name: Setup GCP IAP SSH
+description: Authenticate with GitHub OIDC and configure pinned SSH through Google IAP.
+
+inputs:
+  workload_identity_provider:
+    description: Full Google Workload Identity Provider resource name.
+    required: true
+  service_account:
+    description: Google service account impersonated by the GitHub identity.
+    required: true
+  project:
+    description: Google Cloud project ID.
+    required: true
+  zone:
+    description: Compute Engine zone.
+    required: true
+  instance:
+    description: Compute Engine instance name.
+    required: true
+  ssh_user:
+    description: Remote SSH user.
+    required: true
+  ssh_private_key:
+    description: Dedicated SSH private key.
+    required: true
+  known_hosts:
+    description: Pinned windborne-gcp SSH known_hosts entry.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Authenticate to Google Cloud
+      uses: google-github-actions/auth@v3
+      with:
+        workload_identity_provider: ${{ inputs.workload_identity_provider }}
+        service_account: ${{ inputs.service_account }}
+
+    - name: Setup gcloud
+      uses: google-github-actions/setup-gcloud@v2
+
+    - name: Configure pinned IAP SSH
+      shell: bash
+      env:
+        GCP_PROJECT: ${{ inputs.project }}
+        GCP_ZONE: ${{ inputs.zone }}
+        GCP_INSTANCE: ${{ inputs.instance }}
+        PROD_USER: ${{ inputs.ssh_user }}
+        PROD_SSH_KEY: ${{ inputs.ssh_private_key }}
+        PROD_KNOWN_HOSTS: ${{ inputs.known_hosts }}
+      run: |
+        for name in GCP_PROJECT GCP_ZONE GCP_INSTANCE PROD_USER PROD_SSH_KEY PROD_KNOWN_HOSTS; do
+          [ -n "${!name:-}" ] || { echo "Missing production configuration: $name" >&2; exit 1; }
+        done
+        mkdir -p ~/.ssh
+        chmod 700 ~/.ssh
+        printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/deploy_key
+        chmod 600 ~/.ssh/deploy_key
+        printf '%s\n' "$PROD_KNOWN_HOSTS" > ~/.ssh/known_hosts
+        chmod 644 ~/.ssh/known_hosts
+        printf '%s\n' \
+          'Host windborne-gcp' \
+          "  HostName $GCP_INSTANCE" \
+          "  User $PROD_USER" \
+          '  HostKeyAlias windborne-gcp' \
+          '  IdentityFile ~/.ssh/deploy_key' \
+          '  IdentitiesOnly yes' \
+          '  StrictHostKeyChecking yes' \
+          '  UserKnownHostsFile ~/.ssh/known_hosts' \
+          '  ServerAliveInterval 30' \
+          '  ServerAliveCountMax 10' \
+          "  ProxyCommand gcloud compute start-iap-tunnel $GCP_INSTANCE 22 --listen-on-stdin --project=$GCP_PROJECT --zone=$GCP_ZONE --verbosity=warning" \
+          > ~/.ssh/config
+        chmod 600 ~/.ssh/config
+        ssh windborne-gcp 'true'
