@@ -70,8 +70,10 @@ if [ "$STAGING_ONLY" != "1" ]; then
   "${PROD_ENV_CHECK[@]}" \
     || { echo "precondition: production environment contract failed" >&2; exit 2; }
 fi
-grep -qE '^IMAGE_TAG=' .env 2>/dev/null \
-  || { echo "precondition: .env missing IMAGE_TAG line" >&2; exit 2; }
+if [ "$STAGING_ONLY" != "1" ]; then
+  grep -qE '^IMAGE_TAG=' .env 2>/dev/null \
+    || { echo "precondition: .env missing IMAGE_TAG line" >&2; exit 2; }
+fi
 # Fail before an actual production rollout when the newly enforced account
 # mail contract is absent. SMTP_FROM is intentionally optional at runtime and
 # falls back to SMTP_USER; a staging-only run must not depend on prod SMTP.
