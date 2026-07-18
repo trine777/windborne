@@ -12,6 +12,7 @@
 #   GL_NAIL_PACK_ID      nail pack product id for GL-4 entitlement (default seed id)
 #   GL_PAY_PROVIDER      wechat_vmq | usdt_btcpay   (default wechat_vmq)
 #   GL_PAY_TIMEOUT       seconds to wait for the human payment step (default 300)
+#   GL2_INTENT           complete first-free forge intent (default: meeting PPT skill)
 #   GL_SKIP              comma list, e.g. GL_SKIP=GL-1,GL-4
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -22,6 +23,7 @@ PRODUCT=${GL_PRODUCT_ID:-5d4f1a9c-2b87-4f3e-9a61-0c2d8f5e7a01}
 NAIL_PACK=${GL_NAIL_PACK_ID:-9e7b3c61-84d5-4a2f-b1c8-6f0a4d9e2b02}
 PROVIDER=${GL_PAY_PROVIDER:-wechat_vmq}
 PAY_TIMEOUT=${GL_PAY_TIMEOUT:-300}
+GL2_INTENT=${GL2_INTENT:-Create a reusable Agent skill that turns supplied meeting facts into a 16:9 weekly project status meeting PPTX for company leadership. Inputs are the meeting title and date, attendees, agenda, completed work, metrics, risks, decisions, and next actions. Produce 8-10 concise professional Chinese slides: title, agenda, executive summary, progress, metrics, risks, decisions, actions, and optional appendix. Use a neutral professional visual style with no brand assets required. Use only supplied facts, label missing data, and include an owner and deadline for every action. Acceptance requires a readable 1920x1080 PPTX that opens successfully, contains every applicable section, and invents no facts.}
 RUN_TAG="$(date +%Y%m%d-%H%M%S)"
 STAGING_COMPOSE=(docker compose -p windborne-staging
   --env-file .env.staging
@@ -134,18 +136,28 @@ fi
 # --- GL-2 首免锻造金线（真 DeepSeek 全自动） --------------------------------
 note "GL-2 first-free forge goldline (real DeepSeek)"
 if skipped GL-2; then record GL-2 SKIP "GL_SKIP"; else
+  GL2_PAYLOAD=$(python3 - "$GL2_INTENT" <<'PY'
+import json, sys
+print(json.dumps({"intent_brief": sys.argv[1]}))
+PY
+  )
   FORGE=$(curl -fsS -X POST "$BASE/v1/forge" -H "Authorization: Bearer $JWT" \
     -H 'Content-Type: application/json' -H "Idempotency-Key: gl2-$RUN_TAG" \
-    -d '{"intent_brief":"Forge a nail that turns a weekly reading list into a prioritised summary with action items."}')
+    -d "$GL2_PAYLOAD")
   FORGE_ID=$(echo "$FORGE" | jqr "['forge_id']")
   if [ -z "$FORGE_ID" ]; then record GL-2 FAIL "create forge: $(echo "$FORGE" | head -c 120)"; else
     STATUS=""
     for _ in $(seq 1 150); do   # 真 LLM 分钟级：上限 ~12.5min
       STATUS=$(curl -fsS "$BASE/v1/forge/$FORGE_ID" -H "Authorization: Bearer $JWT" || true)
-      echo "$STATUS" | grep -Eq '"status":"(done|failed|rejected)"' && break
+      # A goldline intent is fully specified and has no human in the loop.
+      # Treat a clarification gate as an immediate, diagnosable red result
+      # instead of sleeping until the 12.5-minute terminal timeout.
+      echo "$STATUS" | grep -Eq '"status":"(done|failed|rejected|clarifying)"' && break
       sleep 5
     done
-    if ! echo "$STATUS" | grep -q '"status":"done"'; then
+    if echo "$STATUS" | grep -q '"status":"clarifying"'; then
+      record GL-2 FAIL "完整金线意图仍要求 owner clarification"
+    elif ! echo "$STATUS" | grep -q '"status":"done"'; then
       record GL-2 FAIL "forge 终态非 done: $(echo "$STATUS" | head -c 160)"
     else
       for _ in $(seq 1 30); do

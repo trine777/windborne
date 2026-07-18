@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: shell syntax and contract cases
         run: |
-          bash -n scripts/release_env_check.sh scripts/release_env_check_test.sh ops-agent/bin/ops
+          bash -n scripts/release_env_check.sh scripts/release_env_check_test.sh scripts/staging_goldline.sh ops-agent/bin/ops
           scripts/release_env_check_test.sh
 
   go:

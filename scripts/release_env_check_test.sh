@@ -130,4 +130,15 @@ grep -Fq "receiver: noop" deploy/compose.staging.yml \
   || { echo "not ok - staging alertmanager has no empty-hook fallback"; exit 1; }
 echo "ok - staging alertmanager tolerates an unset Discord hook"
 
+# The unattended real-LLM goldline must use a complete production-like case;
+# if intake still asks the owner, it must fail fast instead of consuming the
+# full terminal poll window with no actor available to answer.
+for marker in 'meeting PPTX' 'company leadership' 'Inputs are' 'Acceptance requires'; do
+  grep -Fq "$marker" scripts/staging_goldline.sh \
+    || { echo "not ok - GL-2 intent is missing $marker"; exit 1; }
+done
+grep -Fq 'done|failed|rejected|clarifying' scripts/staging_goldline.sh \
+  || { echo "not ok - GL-2 does not stop on clarification"; exit 1; }
+echo "ok - GL-2 has a complete meeting-PPT intent and clarification stop"
+
 echo "OPS_RESULT OK release-env-check-tests"
