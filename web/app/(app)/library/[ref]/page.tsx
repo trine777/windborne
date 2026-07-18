@@ -57,7 +57,10 @@ function downloadButton(
         color: "var(--ws-error)",
       };
     case "gone":
-      return { label: t("catalog.downloadGone"), disabled: true, loading: false, color: "var(--ws-error)" };
+      // A withdrawn blob may later be restored by support. Keep 410 terminal
+      // (no automatic retry), but leave an explicit manual retry path so the
+      // user does not need to hard-refresh the page after recovery.
+      return { label: t("catalog.download"), disabled: false, loading: false, color: "var(--ws-error)" };
     case "unavailable":
       return {
         label: t("catalog.downloadUnavailable", { sec: state.nextRetryInSec }),

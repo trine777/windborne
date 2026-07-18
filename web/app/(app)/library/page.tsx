@@ -119,7 +119,9 @@ function downloadButton(
         color: "var(--ws-error)",
       };
     case "gone":
-      return { label: t("catalog.downloadGone"), disabled: true, loading: false, color: "var(--ws-error)" };
+      // 410 is terminal for automatic retries, but support can restore the
+      // object later. Preserve a manual retry path without requiring reload.
+      return { label: t("catalog.download"), disabled: false, loading: false, color: "var(--ws-error)" };
     case "unavailable":
       return {
         label: t("catalog.downloadUnavailable", { sec: state.nextRetryInSec }),
