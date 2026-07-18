@@ -207,8 +207,21 @@ note "GL-4 delivery goldline (signed URL from PUBLIC viewpoint)"
 if skipped GL-4; then record GL-4 SKIP "GL_SKIP"; else
   # 权益获取走 USDT testnet 真单（推荐）或预先人工授权；此处直接探下载面：
   # 已有权益(owner 技能 or nail_pack)任一可用。优先用 GL-2 锻出的 owner 技能。
-  SKILLS=$(curl -fsS "$BASE/me/skills" -H "Authorization: Bearer $JWT" || true)
-  SKILL_ID=$(echo "$SKILLS" | python3 -c "import sys,json;d=json.load(sys.stdin);i=d.get('items') or [];print(i[0]['id'] if i else '')" 2>/dev/null)
+  # The accepted forge status is the authoritative synchronous landing result
+  # and already carries skill_id. Prefer it over a separate list read; keep a
+  # bounded list retry only for GL-2-skipped/manual-entitlement runs.
+  SKILL_ID=""
+  if [ -n "${STATUS:-}" ]; then
+    SKILL_ID=$(echo "$STATUS" | jqr "['skill_id']")
+  fi
+  if [ -z "$SKILL_ID" ]; then
+    for _ in $(seq 1 15); do
+      SKILLS=$(curl -fsS "$BASE/me/skills" -H "Authorization: Bearer $JWT" || true)
+      SKILL_ID=$(echo "$SKILLS" | python3 -c "import sys,json;d=json.load(sys.stdin);i=d.get('items') or [];print(i[0]['id'] if i else '')" 2>/dev/null)
+      [ -n "$SKILL_ID" ] && break
+      sleep 2
+    done
+  fi
   if [ -z "$SKILL_ID" ]; then record GL-4 FAIL "无 owner 技能可探下载面（GL-2 未产出？）"; else
     DL=$(curl -fsS "$BASE/me/skills/$SKILL_ID/download" -H "Authorization: Bearer $JWT" || true)
     SIGNED=$(echo "$DL" | jqr "['signed_url']")

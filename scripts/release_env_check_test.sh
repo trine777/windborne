@@ -141,4 +141,10 @@ grep -Fq 'done|failed|rejected|clarifying' scripts/staging_goldline.sh \
   || { echo "not ok - GL-2 does not stop on clarification"; exit 1; }
 echo "ok - GL-2 has a complete meeting-PPT intent and clarification stop"
 
+grep -Fq 'SKILL_ID=$(echo "$STATUS" | jqr "['"'"'skill_id'"'"']")' scripts/staging_goldline.sh \
+  || { echo "not ok - GL-4 ignores the accepted forge skill_id"; exit 1; }
+grep -Fq 'for _ in $(seq 1 15)' scripts/staging_goldline.sh \
+  || { echo "not ok - GL-4 has no bounded skill-list fallback"; exit 1; }
+echo "ok - GL-4 uses accepted forge skill_id with bounded fallback"
+
 echo "OPS_RESULT OK release-env-check-tests"
