@@ -85,8 +85,16 @@ PY
 
 # ---------------------------------------------------------------------------
 note "edge health"
-curl -fsS -m 5 "$BASE/v1/products/$PRODUCT" > /dev/null \
-  || { echo "edge unreachable / product missing: $BASE"; exit 1; }
+EDGE_READY=0
+for _ in $(seq 1 30); do
+  if curl -fsS -m 5 "$BASE/v1/products/$PRODUCT" > /dev/null 2>&1; then
+    EDGE_READY=1
+    break
+  fi
+  sleep 2
+done
+[ "$EDGE_READY" = "1" ] \
+  || { echo "edge unreachable / product missing after 60s: $BASE"; exit 1; }
 
 note "register fresh staging account"
 UID_MAIL="gl-${RUN_TAG}@staging.windborne.local"
