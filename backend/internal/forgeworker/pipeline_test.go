@@ -1208,6 +1208,28 @@ func TestFireReforgePromptCarriesPreviousArtifact(t *testing.T) {
 	}
 }
 
+func TestFirePromptCarriesCompleteHardGateChecklist(t *testing.T) {
+	pipe, _ := newTestPipeline(newFakeControl("paid"), &MockDeepSeek{})
+	r := &run{intentBrief: "build a reusable meeting-deck skill"}
+
+	for _, attempt := range []int{0, 1} {
+		messages := pipe.firePrompt(r, "spec", "materials", attempt, "repair the prior output", "previous package")
+		user := messages[1].Content
+		for _, want := range []string{
+			"Pre-emission hard-gate checklist",
+			"first run, re-run, missing or malformed inputs",
+			"canonical skeleton",
+			"numeric confidence from 0 to 1",
+			"A2 mapping, A3 state continuity, A5",
+			"trace every domain-bearing section",
+		} {
+			if !strings.Contains(user, want) {
+				t.Fatalf("attempt %d user prompt missing %q", attempt, want)
+			}
+		}
+	}
+}
+
 // TestPipelineMaterialsInjectionCarriesIDs verifies the structured,
 // id-cited injection (§8.3/§8.4): confirm, fire AND earth receive the
 // material blocks (earth needs them for the provenance audit), the blocks

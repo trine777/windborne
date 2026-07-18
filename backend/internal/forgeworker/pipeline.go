@@ -1369,6 +1369,19 @@ const firePackageContract = " Package output contract -- emit the nail as a MULT
 	"5. State convention: where and how the executing agent should record run traces in its working copy so the next run's Situation Routing can detect them. " +
 	"Optional extra files (reference notes, templates, examples) are allowed under relative paths. Never emit manifest.json or nail_pack.zip (generator-owned). Theory symbols used in ANY file must have their legend entry in SKILL.md."
 
+// fireHardGateChecklist is deliberately repeated in the final user turn.
+// Tier0 plus the full output contract is long; real-model runs showed that a
+// smith could repair the latest critique while regressing a different hard
+// gate. Keeping this compact checklist closest to generation makes the fixed
+// MaxReforge budget converge without weakening any validator or adding loops.
+const fireHardGateChecklist = "Pre-emission hard-gate checklist (verify every item before replying; do not omit a previously valid item during reforge):\n" +
+	"1. Emit complete root SKILL.md and AGENTS.md file blocks. SKILL.md starts with closed YAML frontmatter whose name is non-empty kebab-case and contains a one-line description.\n" +
+	"2. AGENTS.md contains substantive Context Probe, Situation Routing, Acceptance Self-Check, Failure Handling & Escalation, and State Convention sections. Its Situation Routing table uses the exact situation/detection/action header and includes exactly once: first run, re-run, missing or malformed inputs, partially completed prior work, leftover failure state.\n" +
+	"3. SKILL.md contains Intent & Scope, Symbol & Term Legend, Inputs & Outputs, numbered Execution Steps, Acceptance Criteria, Failure Handling & Escalation, Style & Voice when human-readable output is produced, and final Provenance.\n" +
+	"4. For any long-form human deliverable, declare its canonical skeleton with mandatory and conditional sections; every omitted conditional section has a rationale. Put an explicit numeric confidence from 0 to 1 in the agent-side validation report or accompanying metadata. Never leak confidence, omission, provenance, envelope, or theory vocabulary into the human-facing deliverable itself.\n" +
+	"5. Every numbered Execution Step ends in one canonical CJK atomic tag. Re-read the complete chain for A2 mapping, A3 state continuity, A5 state-changing 變 bridges on content-plane changes, and 外 only as the final output.\n" +
+	"6. Define every theory symbol actually used, trace every domain-bearing section to supplied material ids or user intent, and make acceptance checks measure the requested outcome at the declared audience and caliber."
+
 // confirmPrompt is the supervisor (judge-only, manual: 监工LLM) plan
 // confirmation extended with the ore-inspection duty (溯料台 +验令台
 // order-review, forge_order_loop_spec §8.2) and the rerank duty (§9.6):
@@ -1407,7 +1420,7 @@ func (p *Pipeline) dagContract() string {
 }
 
 func (p *Pipeline) firePrompt(r *run, spec, materials string, attempt int, critique, previous string) []ChatMessage {
-	user := "intent:\n" + p.userIntake(r, r.intentBrief) + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials
+	user := "intent:\n" + p.userIntake(r, r.intentBrief) + "\n\nspec:\n" + spec + "\n\nmaterials:\n" + materials + "\n\n" + fireHardGateChecklist
 	if strings.TrimSpace(r.decompScope) != "" {
 		user += "\n\n" + r.decompScope
 	}
