@@ -18,7 +18,9 @@ func (r theorySemanticLintResult) Passed() bool { return len(r.Issues) == 0 }
 
 func (r theorySemanticLintResult) Critique() string {
 	return "deterministic theory-semantics lint failed -- fix every A2/A3/A5 issue together: " +
-		strings.Join(r.Issues, "; ")
+		strings.Join(r.Issues, "; ") +
+		". A5 repair rule: the first step on a new content plane must be an explicit 變 bridge and 變 must change state. " +
+		"If that step currently preserves state, do not merely relabel 保 as 變; insert a separate state-changing 變 bridge, then update adjacent input/output states so the full A3 chain remains continuous."
 }
 
 type theoryAtomTag struct {

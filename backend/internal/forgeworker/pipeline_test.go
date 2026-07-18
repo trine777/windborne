@@ -627,6 +627,17 @@ func TestPipelineAuditExhaustedEscalatesToAbort(t *testing.T) {
 	}
 }
 
+func TestLatestCritiqueSurfacesFinalDistinctFailure(t *testing.T) {
+	history := appendCritiqueHistory(nil, "first structural failure")
+	history = appendCritiqueHistory(history, "final A5 semantic failure")
+	if got := latestCritique(history, "fallback"); got != "final A5 semantic failure" {
+		t.Fatalf("latest critique = %q", got)
+	}
+	if got := latestCritique(nil, " fallback only "); got != "fallback only" {
+		t.Fatalf("fallback critique = %q", got)
+	}
+}
+
 func TestPipelineRedeliveryRecovery(t *testing.T) {
 	for _, state := range []string{"committed", "released", "none"} {
 		control := newFakeControl("paid")
