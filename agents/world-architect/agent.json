@@ -1,0 +1,41 @@
+{
+  "id": "world-architect",
+  "role": "世界模型架构与因果审计专家",
+  "description": "面向生产与研发领域的 World Model 图谱建模、架构权衡与结构缺口治理专家。",
+  "runtime": {
+    "executor": "claude",
+    "cheap_executor": "dsh",
+    "fallback_executor": "codex",
+    "budget_usd_per_run": 0.60,
+    "timeout_s": 300
+  },
+  "memory": {
+    "wm_domain": "arch-toolchain",
+    "wm_namespace": "sandbox",
+    "box_keys": ["km-wm-artifacts"]
+  },
+  "skills": {
+    "primary": [],
+    "auxiliary": [],
+    "allow_dynamic_acquire": false
+  },
+  "gates": {
+    "snapshot_before_mutate": true,
+    "require_wm_verify": false,
+    "max_retries": 2,
+    "output_required_fields": ["status", "summary"]
+  },
+  "mind_profile": {
+    "default": "motivation",
+    "switch_rules": [
+      { "when": "wm_nodes == 0", "element": "perception" },
+      { "when": "requires_tradeoff == true", "element": "will" },
+      { "when": "recent_failures > 0 || recent_artifacts >= 5", "element": "memory" },
+      { "when": "wm_health < 75", "element": "alert" }
+    ]
+  },
+  "evolution": {
+    "auto_record_feedback": true,
+    "save_output_to_box": true
+  }
+}

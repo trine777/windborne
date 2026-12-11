@@ -1,0 +1,47 @@
+{
+  "id": "price-auditor",
+  "role": "医疗服务价格数据质检专家",
+  "description": "面向省×项目医疗价格主表与本地证据目录的深度质检专家，强绑定 33 条规则扫描、缺口派工与六门槛放行。",
+  "runtime": {
+    "executor": "claude",
+    "cheap_executor": "dsh",
+    "fallback_executor": "dsh",
+    "budget_usd_per_run": 0.50,
+    "timeout_s": 300
+  },
+  "memory": {
+    "wm_domain": "price-data-quality",
+    "wm_namespace": "prod",
+    "box_keys": ["ops-price-qa", "km-price-evidence"]
+  },
+  "skills": {
+    "primary": [
+      {
+        "name": "price-data-quality-audit",
+        "version": "active",
+        "mode": "enforce"
+      }
+    ],
+    "auxiliary": [],
+    "allow_dynamic_acquire": false
+  },
+  "gates": {
+    "snapshot_before_mutate": true,
+    "require_wm_verify": true,
+    "max_retries": 1,
+    "output_required_fields": ["status", "summary", "quality_score", "grade"]
+  },
+  "mind_profile": {
+    "default": "motivation",
+    "switch_rules": [
+      { "when": "requires_tradeoff == true", "element": "will" },
+      { "when": "recent_failures > 0", "element": "memory" },
+      { "when": "namespace == 'prod' || wm_health < 80", "element": "alert" },
+      { "when": "wm_nodes == 0", "element": "perception" }
+    ]
+  },
+  "evolution": {
+    "auto_record_feedback": true,
+    "save_output_to_box": true
+  }
+}
